@@ -67,9 +67,6 @@ private theorem head_size : (Wire.putU32 (ByteArray.emptyWithCapacity 132) k).si
 private theorem ext_self (a : ByteArray) (n : Nat) (h : a.size = n) : a.extract 0 n = a := by
   subst h; exact ByteArray.extract_zero_size
 
-private theorem ext_empty (a : ByteArray) (i : Nat) : a.extract i i = ByteArray.empty := by
-  apply ByteArray.ext; simp
-
 /-- Cutting a 4 + 32 + 32 + 64 byte layout apart gives the three parts back. -/
 private theorem cut (h a b c : ByteArray) (hh : h.size = 4) (ha : a.size = 32) (hb : b.size = 32) (hc : c.size = 64) :
     ((h ++ a ++ b) ++ c).extract 4 36 = a ∧ ((h ++ a ++ b) ++ c).extract 36 68 = b ∧
@@ -81,15 +78,15 @@ private theorem cut (h a b c : ByteArray) (hh : h.size = 4) (ha : a.size = 32) (
     have : (h ++ a ++ b).extract 36 68 = b := by
       apply ByteArray.extract_append_eq_right <;> simp [ByteArray.size_append, hh, ha, hb]
     have h0 : (h ++ a ++ b).size = 68 := by simp [ByteArray.size_append, hh, ha, hb]
-    rw [this, h0]; simp [ext_empty]
+    rw [this, h0]; simp
   have e3 : ((h ++ a ++ b) ++ c).extract 4 36 = a := by
     rw [ByteArray.extract_append]
     have h0 : (h ++ a ++ b).size = 68 := by simp [ByteArray.size_append, hh, ha, hb]
     rw [h0, ByteArray.extract_append]
     have : (h ++ a).extract 4 36 = a := by
-      apply ByteArray.extract_append_eq_right <;> simp [ByteArray.size_append, hh, ha]
+      apply ByteArray.extract_append_eq_right <;> simp [hh, ha]
     have h1 : (h ++ a).size = 36 := by simp [ByteArray.size_append, hh, ha]
-    rw [this, h1]; simp [ext_empty]
+    rw [this, h1]; simp
   exact ⟨e3, e2, e1, by simp [ByteArray.size_append, hh, ha, hb, hc]⟩
 
 /-- The kind field of the encoding reads back as the low 32 bits of the kind put there. -/
