@@ -53,7 +53,7 @@ def hashed (epoch : UInt64) (slots pow : Nat) : String := Id.run do
 
 def main : IO Unit := do
   -- the generator and the uniform draw
-  let mut rng := ChaCha.Rng.seeded seed16
+  let mut rng := ChaCha.Rng.seeded seed16 20
   let mut line := ""
   for _ in [0:10] do
     let (v, next) := LeaderSchedule.below rng 294533
@@ -75,7 +75,7 @@ def main : IO Unit := do
   for v in voters do
     total := total + v.stake
     totals := totals.push total
-  let mut r2 := ChaCha.Rng.seeded seed16
+  let mut r2 := ChaCha.Rng.seeded seed16 20
   for _ in [0:10] do
     let (chosen, next) := LeaderSchedule.below r2 total
     r2 := next

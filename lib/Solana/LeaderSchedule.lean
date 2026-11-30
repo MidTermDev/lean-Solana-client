@@ -125,7 +125,7 @@ def draw (voters : Array Snapshot.Voter) (epoch : UInt64) (slots repeat_ : Nat) 
   let mut seed := ByteArray.emptyWithCapacity 32
   for i in [0:32] do
     seed := seed.push (if i < 8 then (epoch >>> (8 * i).toUInt64).toUInt8 else 0)
-  let mut rng := ChaCha.Rng.seeded seed
+  let mut rng := ChaCha.Rng.seeded seed 20
   let mut out : Array Nat := Array.emptyWithCapacity (slots / repeat_)
   for _ in [0:slots / repeat_] do
     let (chosen, next) := below rng total

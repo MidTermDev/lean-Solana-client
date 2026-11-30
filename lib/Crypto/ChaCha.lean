@@ -16,8 +16,9 @@ namespace ChaCha
 /-- Word `i` of a key: four bytes, the least significant first (zero past the end). -/
 @[inline] def word (key : ByteArray) (i : Nat) : UInt32 := (Fast.le32 key (4 * i)).toUInt32
 
-/-- The ChaCha20 block for a key of 32 bytes and a 64-bit block counter (the nonce is zero): 16 words. -/
-def block (key : ByteArray) (counter : UInt64) : Vector UInt32 16 := Id.run do
+/-- The ChaCha block for a key of 32 bytes and a 64-bit block counter (the nonce is zero), after `rounds`
+rounds (20 for ChaCha20, 8 for ChaCha8): 16 words. -/
+def block (key : ByteArray) (counter : UInt64) (rounds : Nat) : Vector UInt32 16 := Id.run do
   let c0 : UInt32 := 0x61707865
   let c1 : UInt32 := 0x3320646e
   let c2 : UInt32 := 0x79622d32
@@ -48,7 +49,7 @@ def block (key : ByteArray) (counter : UInt64) : Vector UInt32 16 := Id.run do
   let mut x13 := n1
   let mut x14 : UInt32 := 0
   let mut x15 : UInt32 := 0
-  for _ in [0:10] do
+  for _ in [0:rounds / 2] do
     -- four quarter rounds down the columns
     x0 := x0 + x4
     x12 := rotl (x12 ^^^ x0) 16
@@ -124,16 +125,17 @@ structure Rng where
   counter : UInt64
   words : Vector UInt32 16
   index : Nat
+  rounds : Nat
 
-/-- A generator seeded with 32 bytes. -/
-def Rng.seeded (seed : ByteArray) : Rng := ⟨seed, 1, block seed 0, 0⟩
+/-- A generator seeded with 32 bytes (`ChaCha8Rng` with `rounds` 8). -/
+def Rng.seeded (seed : ByteArray) (rounds : Nat) : Rng := ⟨seed, 1, block seed 0 rounds, 0, rounds⟩
 
 /-- The next 32 bits of the stream. -/
 def Rng.next32 (r : Rng) : UInt32 × Rng :=
   if h : r.index < 16 then (r.words[r.index], { r with index := r.index + 1 })
   else
-    let words := block r.key r.counter
-    (words[0], ⟨r.key, r.counter + 1, words, 1⟩)
+    let words := block r.key r.counter r.rounds
+    (words[0], ⟨r.key, r.counter + 1, words, 1, r.rounds⟩)
 
 /-- The next 64 bits: two words of the stream, the first the low half. -/
 def Rng.next64 (r : Rng) : UInt64 × Rng :=
