@@ -18,3 +18,6 @@ To host your own:
     vercel deploy --prod
 
 The node's address lives only in that environment variable, not in the repository.
+
+If the Vercel project is connected to the GitHub repository, set its Root Directory to `web` (Project
+Settings → Build and Deployment), so that every push builds this site rather than the repository's root.
