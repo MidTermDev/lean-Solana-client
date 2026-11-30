@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Lean Client: ⊢ (the turnstile, "proves") ending in ∎ (the end of a proof) -->
+  <rect x="1" y="1" width="30" height="30" rx="8" fill="#f4f9ff" stroke="#2b8cf0" stroke-opacity=".45" stroke-width="1.2"/>
+  <path d="M10.5 8.5v15M10.5 16h9.5" fill="none" stroke="#2b8cf0" stroke-width="2" stroke-linecap="round"/>
+  <rect x="21.5" y="13.5" width="5" height="5" rx="1" fill="#2b8cf0"/>
+  <style>@media (prefers-color-scheme: dark) { rect:first-of-type { fill: #07111e; stroke: #5fb2ff; } path { stroke: #5fb2ff; } rect:last-of-type { fill: #5fb2ff; } }</style>
+</svg>

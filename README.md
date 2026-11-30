@@ -1,8 +1,11 @@
-<h1 align="center">lean-solana-client</h1>
+<p align="center"><img src="web/logo.svg" width="72" alt=""></p>
+
+<h1 align="center">Lean Client</h1>
 
 <p align="center">
-  <b>A Solana client written in Lean 4, compiled by its own zero-dependency Lean&nbsp;→&nbsp;machine-code compiler,<br>
-  with processes that talk over nothing but shared memory and a raw futex.</b>
+  <b>An open-source Solana validator client written in Lean 4,<br>
+  where every array access is proven in bounds by Lean's kernel before it ships.</b><br>
+  Compiled by its own zero-dependency Lean&nbsp;→&nbsp;machine-code compiler, with processes that talk over nothing but shared memory and a raw futex.
 </p>
 
 <p align="center">
@@ -10,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b><a href="https://leansvm.com">leansvm.com</a></b>: a node running this code, live on mainnet
+  <b><a href="https://leansvm.com">leansvm.com</a></b>: what it is, and a reference node running it on mainnet
 </p>
 
 <p align="center">
