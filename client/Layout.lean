@@ -111,6 +111,11 @@ def blocksUnlinked : Nat := 230
 def blocksScheduled : Nat := 231
 /-- 1 once net-rx has taken the AF_XDP program off the card (see `netRx`): net-tx then sends through the kernel. -/
 def xdpOff : Nat := 232
+/-- Shreds passed on down their trees (copies sent), when this node's place gives it nodes to send to. -/
+def shredsRetransmitted : Nat := 233
+/-- Others' repair requests answered (packets sent), and pings sent to those not yet known. -/
+def repairsServed : Nat := 234
+def repairPings : Nat := 235
 
 end M
 
@@ -176,6 +181,8 @@ structure Shared where
   tvuSock : UInt64
   /-- Shreds on their way to the follow tiles: one ring per tile, a slot's shreds always on the same one. -/
   toBlocks : Array Ipc.Ring
+  /-- Repair requests on their way to the repair tile (`RepairTile`), tagged with where they came from. -/
+  toRepair : Ipc.Ring
   /-- A small shared table of the blocks verified so far, so that a tile can find the parent of a
   block another tile verified (see `FollowTile`). -/
   seenBase : UInt64

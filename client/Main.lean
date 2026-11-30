@@ -15,6 +15,7 @@ import Solana.LeaderSchedule
 import BlockTile
 import TurbineTile
 import FollowTile
+import RepairTile
 import Net.Dns
 
 /-!
@@ -390,7 +391,8 @@ def main : IO Unit := do
   let sh : Shared :=
     { metrics := metrics, sock := sock, toVerify := toVerify, toGossip := toGossip,
       toNet := toNet, gossipWaiter := gossipWaiter, directory := directory, httpFd := httpFd,
-      tvuSock := tvuSock, toBlocks := toBlocks, seenBase := seenBase, xdp := xdp, ring := net != "socket" }
+      tvuSock := tvuSock, toBlocks := toBlocks, toRepair := (← Ipc.Ring.create 1024 256 (← Ipc.Waiter.create)),
+      seenBase := seenBase, xdp := xdp, ring := net != "socket" }
   let startMs ← IO.monoMsNow
   metrics.set M.startMs startMs.toUInt64
 
@@ -430,6 +432,12 @@ def main : IO Unit := do
       if child7 then
         followTile sh cfg sh.toBlocks[k] k
         return
+  if cfg.spool != "" then
+    let (p8, child8) ← spawn pids
+    pids := p8
+    if child8 then
+      repairTile sh cfg
+      return
   if cfg.blockInterval != 0 && tvuSock == noFd then
     let (p5, child5) ← spawn pids
     pids := p5

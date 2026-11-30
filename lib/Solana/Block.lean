@@ -277,18 +277,22 @@ def contents (shreds : Array ByteArray) : Contents := Id.run do
 /-- The Merkle root of the set a shred belongs to. -/
 def rootOf (shred : ByteArray) : ByteArray := Shred.merkleRoot shred (Shred.parse shred)
 
-/-- A block's id, which votes and certificates name it by: the root of a Merkle tree over the roots of
-its sets of 32 shreds and, last, a leaf that says what it is built on (the parent's slot and id) and
-how many sets there are. -/
-def id (shreds : Array ByteArray) (parent : UInt64) (parentId : ByteArray) : ByteArray := Id.run do
+/-- The tree of a block's id (`id`), every level, the root last: what proofs of its parts are made from. -/
+def idTree (shreds : Array ByteArray) (parent : UInt64) (parentId : ByteArray) : Array ByteArray := Id.run do
   let sets := (shreds.size + 31) / 32
   let mut leaves : Array ByteArray := Array.emptyWithCapacity (sets + 1)
   for h : k in [0:sets] do
     have : k < sets := h.upper
     leaves := leaves.push (rootOf shreds[32 * k])
   leaves := leaves.push (Sha256.hash (Fast.push32 (Fast.push64 (ByteArray.emptyWithCapacity 44) parent ++ parentId) sets.toUInt64))
-  let nodes := Shred.tree leaves
-  return if h : 0 < nodes.size then nodes[nodes.size - 1] else ByteArray.empty
+  return Shred.tree leaves
+
+/-- A block's id, which votes and certificates name it by: the root of a Merkle tree over the roots of
+its sets of 32 shreds and, last, a leaf that says what it is built on (the parent's slot and id) and
+how many sets there are. -/
+def id (shreds : Array ByteArray) (parent : UInt64) (parentId : ByteArray) : ByteArray :=
+  let nodes := idTree shreds parent parentId
+  if h : 0 < nodes.size then nodes[nodes.size - 1] else ByteArray.empty
 
 /-! ## Making a block
 

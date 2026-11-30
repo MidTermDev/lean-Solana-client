@@ -1,6 +1,7 @@
 import Layout
 import Net.Udp
 import Solana.Shred
+import Solana.Repair
 
 /-!
 # net-rx and net-tx
@@ -38,6 +39,10 @@ def netRx (sh : Shared) : IO Unit := do
         -- Gossip and shreds share this socket. A gossip message starts with its kind, a number from 0 to 5;
         -- a shred starts with a signature and has one of two exact sizes.
         routeShred sh dg.data
+        continue
+      if Repair.isRequest dg.data then
+        -- so do others' repair requests, each kind of an exact size and numbered past gossip's
+        let _ ← sh.toRepair.push (packAddr dg.ip dg.port) dg.data
         continue
       sh.metrics.add M.rxPackets 1
       sh.metrics.add M.rxBytes dg.data.size.toUInt64

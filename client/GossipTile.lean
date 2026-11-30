@@ -124,7 +124,8 @@ random peers, each for a random partition of the hash space. -/
 def pullRound (sh : Shared) (cfg : Config) (st : State) (rng : UInt64) : IO UInt64 := do
   let wall ← Sys.nowMs
   let contact := Gossip.signValue cfg.seed cfg.pubkey
-    (Gossip.contactInfo cfg.pubkey wall cfg.outsetUs cfg.shredVersion cfg.publicIp cfg.port cfg.tvuPort cfg.votePort)
+    (Gossip.contactInfo cfg.pubkey wall cfg.outsetUs cfg.shredVersion cfg.publicIp cfg.port cfg.tvuPort cfg.votePort
+      (if cfg.spool != "" then cfg.port else 0))
   let maskBits := maskBitsFor st.prefixes.size
   sh.metrics.set M.maskBits maskBits
   let mut r := rng

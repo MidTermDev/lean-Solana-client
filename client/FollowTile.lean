@@ -3,6 +3,7 @@ import Layout
 import Directory
 import Solana.Block
 import RunBlock
+import Solana.Turbine
 
 /-!
 # Following the chain
@@ -266,6 +267,45 @@ def finish (m : Ipc.Metrics) (seenBase : UInt64) (spool : String) (s : Slot) (ca
 
 end Follow
 
+/-- The nodes without stake that take shreds, by identity, in the order of Agave's retransmit list: the
+directory's with this shred version and an address for shreds, by key from the greatest, each address and
+each machine (IP) once, the staked taking theirs first (Agave's `dedup_tvu_addrs`). -/
+def unstakedPeers (snap : Directory.Snapshot) (nodes : Array Snapshot.Voter) (version : UInt64) : Array ByteArray := Id.run do
+  let mut ips : Array UInt32 := Array.emptyWithCapacity 8192
+  let mut staked : Vector Bool snap.count := Vector.replicate snap.count false
+  -- the staked first, in their order: their addresses are taken whatever follows
+  for v in nodes do
+    for hr : row in [0:snap.count] do
+      if snap.keys.extract (32 * row) (32 * row + 32) == v.vote then
+        staked := staked.set row true hr.upper
+        let tvu := snap.field row Nodes.fTvu
+        if tvu != 0 then
+          ips := ips.push (addrIp tvu)
+  -- the rest, by key from the greatest (all weigh nothing: the order of the stake order's ties)
+  let mut rest : Array Snapshot.Voter := Array.emptyWithCapacity snap.count
+  for hr : row in [0:snap.count] do
+    let tvu := snap.field row Nodes.fTvu
+    if !staked[row]'hr.upper && snap.field row Nodes.fShred == version && tvu != 0 then
+      rest := rest.push ⟨snap.keys.extract (32 * row) (32 * row + 32), Wire.putU64 ByteArray.empty tvu, 0,
+        ByteArray.empty, ByteArray.empty, 0⟩
+  let mut out : Array ByteArray := Array.emptyWithCapacity rest.size
+  for v in LeaderSchedule.sorted rest do
+    let ip := addrIp (Wire.u64 v.node 0)
+    let mut seen := false
+    for x in ips do
+      seen := seen || x == ip
+    if !seen then
+      ips := ips.push ip
+      out := out.push v.vote
+  return out
+
+/-- Where the directory says a node takes shreds (packed address), or 0. -/
+def tvuOf (snap : Directory.Snapshot) (key : ByteArray) : UInt64 := Id.run do
+  for row in [0:snap.count] do
+    if snap.keys.extract (32 * row) (32 * row + 32) == key then
+      return snap.field row Nodes.fTvu
+  return 0
+
 open Follow in
 /-- Receives shreds from the turbine tile and turns them into verified blocks. -/
 def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO Unit := do
@@ -296,6 +336,10 @@ def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO
   let mut repairPeers : Array RunBlock.Peer := Array.emptyWithCapacity 16
   -- when the signer of a slot's shreds was last looked for among every key known (no schedule)
   let mut searched : UInt64 := 0
+  -- for passing shreds on (`Turbine.children`): the epoch's staked nodes in turbine order, and this node's place
+  let mut treeEpoch : UInt64 := 0xFFFFFFFFFFFFFFFF
+  let mut treeNodes : Array Snapshot.Voter := Array.emptyWithCapacity 0
+  let mut mine := 0
   repeat
     let now ← Sys.nowMs
     if now - refreshed > 3000 then
@@ -436,6 +480,36 @@ def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO
           if !accept || !fits then
             m.add M.shredsRejected 1
           else
+            -- passed on down its tree, when this node's place in it gives it nodes to send to (shreds that came
+            -- by repair never are: they do not come this way)
+            if cfg.stateDir != "" && schedule.size != 0 && h.slot / 432000 != treeEpoch then
+              treeEpoch := h.slot / 432000
+              let b ← Sys.readFile s!"{cfg.stateDir}/live/stakes-{treeEpoch}.bin" 0x1000000
+              treeNodes := Turbine.nodes (Snapshot.EpochStakes.ofBytes b).voters
+              mine := treeNodes.size
+              for hk : k in [0:treeNodes.size] do
+                if treeNodes[k].vote == cfg.pubkey then
+                  mine := k
+            if mine < treeNodes.size && schedule.size != 0 then
+              let mut leaderAt := treeNodes.size
+              for hk : k in [0:treeNodes.size] do
+                if treeNodes[k].vote == s.leader then
+                  leaderAt := k
+              let r0 := Turbine.rng s.leader h.slot h.isData h.index true
+              let (first, _) := Turbine.weighted treeNodes leaderAt r0 201
+              let mut placed := false
+              for k in first do
+                placed := placed || k == mine
+              if placed then
+                let kids := Turbine.children treeNodes leaderAt mine r0 (unstakedPeers snap treeNodes cfg.shredVersion)
+                -- (the last sets carry the signature of whoever passed them on, over the same root)
+                let copy := if h.resigned then p.extract 0 (p.size - 64) ++ Ed25519.sign cfg.seed cfg.pubkey root else p
+                for kid in kids do
+                  let addr := tvuOf snap kid
+                  if addr != 0 then
+                    port.send (addrIp addr) (addrPort addr) copy
+                    m.add M.shredsRetransmitted 1
+                port.flush
             if h.isData then
               s := put s h.index.toNat p h.flags
             else if hc : (h.parentOffset == 32 && h.flags == 32) ∧ h.size.toNat < 32 then

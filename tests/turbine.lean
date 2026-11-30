@@ -49,6 +49,11 @@ def main : IO Unit := do
   IO.println s!"epoch 1100: {nodes.size} staked nodes"
   let file ← IO.FS.readBinFile "tests/blocks/mainnet-relayed-1100.shreds"
   let mut first := 0
+  let mut same := 0
+  -- 4,600 nodes without stake, as many as take shreds on mainnet
+  let mut unstaked : Array ByteArray := Array.emptyWithCapacity 4600
+  for i in [0:4600] do
+    unstaked := unstaked.push (Sha256.hash (Wire.putU64 ByteArray.empty i.toUInt64))
   for k in [0:file.size / 1267] do
     let leader := file.extract (1267 * k) (1267 * k + 32)
     let relayer := file.extract (1267 * k + 32) (1267 * k + 64)
@@ -68,4 +73,17 @@ def main : IO Unit := do
       first := first + 1
     let root := if h : 0 < order.size then (nodes[order[0]]!).vote else ByteArray.empty
     IO.println s!"  slot {h.slot} shred {h.index}: relayed by node {at_} of its tree (its signature valid: {signed}); root {Base58.encode root}"
-  IO.println s!"{first} of {file.size / 1267} relayed by one of the nodes the root sends to"
+    -- retransmitting: the same draws, by the Fenwick tree; and whom the relaying node and the root send to
+    let (fast, _) := Turbine.weighted nodes leaderAt (Turbine.rng leader h.slot true h.index true) nodes.size
+    let mut equal := fast.size == order.size
+    for hj : j in [0:min fast.size order.size] do
+      if fast[j]! != order[j]! then
+        equal := false
+    if equal then
+      same := same + 1
+    let kids := Turbine.children nodes leaderAt relayerAt (Turbine.rng leader h.slot true h.index true) unstaked
+    let fromRoot := Turbine.children nodes leaderAt (order[0]!) (Turbine.rng leader h.slot true h.index true) unstaked
+    let staked := if h2 : 200 + at_ < order.size ∧ 400 + at_ < order.size then
+      kids.size >= 2 && kids[0]! == nodes[order[200 + at_]]!.vote && kids[1]! == nodes[order[400 + at_]]!.vote else false
+    IO.println s!"    the relaying node sends to {kids.size} (its first two staked, every 200th after it: {staked}); the root to {fromRoot.size}, the relaying node among them where its place says: {fromRoot[at_ - 1]! == relayer}"
+  IO.println s!"{first} of {file.size / 1267} relayed by one of the nodes the root sends to; the Fenwick draws equal the plain ones for {same}"

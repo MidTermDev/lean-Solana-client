@@ -4,15 +4,27 @@ shuffle, seed 48: 10 3 14 18 0 9 19 6 2 1 17 7 13 15 20 12 4 8
 shuffle, seed 37: 3 15 10 6 19 17 2 0 9 20 1 14 7 8 12 18 4 13
 epoch 1100: 655 staked nodes
   slot 475248932 shred 289: relayed by node 91 of its tree (its signature valid: true); root A1vqhA2fS6K7CvHsJKX1ACcHJFEmyRg4KuR5pctHANy4
+    the relaying node sends to 25 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475282741 shred 257: relayed by node 162 of its tree (its signature valid: true); root 6y7V8dL673XFzm9QyC5vvh3itWkp7wztahBd2yDqsyrK
+    the relaying node sends to 25 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475296406 shred 256: relayed by node 143 of its tree (its signature valid: true); root DRpbCBMxVnDK7maPM5tGv6MvB3v1sRMC86PZ8okm21hy
+    the relaying node sends to 25 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475307704 shred 227: relayed by node 194 of its tree (its signature valid: true); root Fd7btgySsrjuo25CJCj7oE7VPMyezDhnx7pZkj2v69Nk
+    the relaying node sends to 25 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475327387 shred 288: relayed by node 30 of its tree (its signature valid: true); root AX1PTWsdzFiPcJoXGs4G2bvbWBidKqv5xzGvCPV9xjg9
+    the relaying node sends to 26 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475333017 shred 353: relayed by node 183 of its tree (its signature valid: true); root 8gDfqHXZ5ektqQQrLrCGtSzYRwkWQrm3ANnAvQCt2LoM
+    the relaying node sends to 25 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475346715 shred 1027: relayed by node 189 of its tree (its signature valid: true); root 5ejbTALcBsKQ7Cj1iSuu2mY5jqbYHqh9gF5ERXLiYj1z
+    the relaying node sends to 25 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475625685 shred 321: relayed by node 98 of its tree (its signature valid: true); root C8Bey3LKVJHVqN6xPTeW8WJfUgFQAeGNBpT4Rp99JP1k
+    the relaying node sends to 25 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475625686 shred 297: relayed by node 50 of its tree (its signature valid: true); root HbidP4hpQdwhkzrxder3x3VNPt6DQnE25gFG46napD2p
+    the relaying node sends to 26 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475625687 shred 320: relayed by node 170 of its tree (its signature valid: true); root sTepQGoReJq2tBKStL19DT6nnGHcGiAvFjyYaokLyuM
+    the relaying node sends to 25 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475625688 shred 289: relayed by node 44 of its tree (its signature valid: true); root Awes4Tr6TX8JDzEhCZY2QVNimT6iD1zWHzf1vNyGvpLM
+    the relaying node sends to 26 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
   slot 475625689 shred 320: relayed by node 58 of its tree (its signature valid: true); root GoeW4aFK4dGoekJySgUynWDxBZiQJqm8GDAF4H53tDK9
-12 of 12 relayed by one of the nodes the root sends to
+    the relaying node sends to 25 (its first two staked, every 200th after it: true); the root to 200, the relaying node among them where its place says: true
+12 of 12 relayed by one of the nodes the root sends to; the Fenwick draws equal the plain ones for 12
