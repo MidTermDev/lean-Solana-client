@@ -1,3 +1,4 @@
+import Crypto.Sha256
 import Solana.LeaderSchedule
 
 /-!
