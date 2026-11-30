@@ -1,7 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- Lean Client: ⊢ (the turnstile, "proves") ending in ∎ (the end of a proof) -->
-  <rect x="1" y="1" width="30" height="30" rx="8" fill="#f4f9ff" stroke="#2b8cf0" stroke-opacity=".45" stroke-width="1.2"/>
-  <path d="M10.5 8.5v15M10.5 16h9.5" fill="none" stroke="#2b8cf0" stroke-width="2" stroke-linecap="round"/>
-  <rect x="21.5" y="13.5" width="5" height="5" rx="1" fill="#2b8cf0"/>
-  <style>@media (prefers-color-scheme: dark) { rect:first-of-type { fill: #07111e; stroke: #5fb2ff; } path { stroke: #5fb2ff; } rect:last-of-type { fill: #5fb2ff; } }</style>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 883 883"><rect width="883" height="883" fill="#0002fd"/><path transform="translate(120 140)" fill="#fff" shape-rendering="crispEdges" d="M172 0h109v34h-109zM108 34h173v33h-173zM74 67h172v33h-172zM37 100h176v30h-176zM37 130h135v36h-135zM342 130h232v36h-232zM0 166h140v31h-140zM315 166h293v31h-293zM0 197h140v34h-140zM281 197h362v34h-362zM0 231h140v29h-140zM246 231h163v29h-163zM539 231h104v29h-104zM0 260h140v37h-140zM213 260h163v37h-163zM539 260h104v37h-104zM0 297h140v70h-140zM213 297h129v70h-129zM0 367h140v32h-140zM0 399h376v34h-376zM0 433h376v31h-376zM539 433h104v31h-104zM37 464h372v34h-372zM506 464h137v34h-137zM37 498h606v12h-606zM213 510h395v28h-395zM281 538h293v31h-293zM315 569h224v33h-224z"/></svg>

@@ -1,7 +1,62 @@
 {
   "rewrites": [
-    { "source": "/api/summary.json", "destination": "/api/proxy?p=summary.json" },
-    { "source": "/api/nodes.json", "destination": "/api/proxy?p=nodes.json" },
-    { "source": "/metrics", "destination": "/api/proxy?p=metrics" }
+    {
+      "source": "/api/summary.json",
+      "destination": "/api/proxy?p=summary.json"
+    },
+    {
+      "source": "/api/nodes.json",
+      "destination": "/api/proxy?p=nodes.json"
+    },
+    {
+      "source": "/metrics",
+      "destination": "/api/proxy?p=metrics"
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "leansvm.com"
+        }
+      ],
+      "destination": "https://leanclient.app/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.leansvm.com"
+        }
+      ],
+      "destination": "https://leanclient.app/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.leanclient.app"
+        }
+      ],
+      "destination": "https://leanclient.app/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "leansol.vercel.app"
+        }
+      ],
+      "destination": "https://leanclient.app/:path*",
+      "permanent": true
+    }
   ]
 }

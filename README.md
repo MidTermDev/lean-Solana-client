@@ -1,4 +1,4 @@
-<p align="center"><img src="web/logo.svg" width="72" alt=""></p>
+<p align="center"><img src="web/logo.png" width="96" alt="Lean Client"></p>
 
 <h1 align="center">Lean Client</h1>
 
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b><a href="https://leansvm.com">leansvm.com</a></b>: what it is, and a reference node running it on mainnet
+  <b><a href="https://leanclient.app">leanclient.app</a></b>: what it is, and a reference node running it on mainnet
 </p>
 
 <p align="center">
@@ -200,7 +200,7 @@ It listens on `127.0.0.1` unless you say otherwise (`--metrics 0.0.0.0:9184`). T
 
 ### Run a public node
 
-The node behind [leansvm.com](https://leansvm.com) is this binary under systemd, with a key file so it keeps its identity across restarts:
+The node behind [leanclient.app](https://leanclient.app) is this binary under systemd, with a key file so it keeps its identity across restarts:
 
 ```sh
 leansol --plain --identity identity.key --port 8001 --tiles 2 --fanout 3 --metrics 0.0.0.0:9184
