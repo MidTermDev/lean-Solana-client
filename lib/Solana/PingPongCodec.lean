@@ -5,7 +5,8 @@ import Solana.Gossip
 # Ping and pong: a decoder, and `decode (encode x) = some x`
 
 A ping and a pong are both 132 bytes: a 4-byte kind, the sender's key (32 bytes), a 32-byte token (ping)
-or its hash (pong), and a 64-byte signature. `Repair.ping`, `Repair.pong` and `Gossip.pong` (kind 5) write them, as proved below; `Repair.isPing`
+or its hash (pong), and a 64-byte signature. `Repair.ping`, `Repair.pong` and `Gossip.pong` (kind 5) write them, as proved below
+(given 32-byte keys and hashes and 64-byte signatures, which the link theorems take as hypotheses); `Repair.isPing`
 and `Repair.pongGenuine` only check them in place. Here a record is read out whole, or refused, and what
 `encodePing`/`encodePong` write is read back as the same record. Signatures are carried, not checked.
 Checked by Lean's kernel: no `sorry`, no extra axiom, no `native_decide`. Not imported by the client.
@@ -24,7 +25,8 @@ structure PingRec where
   tokenSz : token.size = 32
   sigSz : sig.size = 64
 
-/-- A pong: the sender, the hash of the ping's token, that hash signed. Its kind is always 7. -/
+/-- A pong: the sender, the hash of the ping's token, that hash signed. The kind is not stored:
+`encodePong` writes 7 (repair), `encodeGossipPong` writes 5 (gossip). -/
 structure PongRec where
   sender : ByteArray
   hash : ByteArray
