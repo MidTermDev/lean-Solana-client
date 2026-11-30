@@ -1,10 +1,11 @@
 import Solana.WireRoundTrip
+import Solana.Gossip
 
 /-!
 # Ping and pong: a decoder, and `decode (encode x) = some x`
 
 A ping and a pong are both 132 bytes: a 4-byte kind, the sender's key (32 bytes), a 32-byte token (ping)
-or its hash (pong), and a 64-byte signature. `Repair.ping` and `Repair.pong` write them; `Repair.isPing`
+or its hash (pong), and a 64-byte signature. `Repair.ping`, `Repair.pong` and `Gossip.pong` (kind 5) write them, as proved below; `Repair.isPing`
 and `Repair.pongGenuine` only check them in place. Here a record is read out whole, or refused, and what
 `encodePing`/`encodePong` write is read back as the same record. Signatures are carried, not checked.
 Checked by Lean's kernel: no `sorry`, no extra axiom, no `native_decide`. Not imported by the client.
@@ -67,7 +68,7 @@ private theorem ext_self (a : ByteArray) (n : Nat) (h : a.size = n) : a.extract 
   subst h; exact ByteArray.extract_zero_size
 
 private theorem ext_empty (a : ByteArray) (i : Nat) : a.extract i i = ByteArray.empty := by
-  apply ByteArray.ext; simp [ByteArray.size_extract]
+  apply ByteArray.ext; simp
 
 /-- Cutting a 4 + 32 + 32 + 64 byte layout apart gives the three parts back. -/
 private theorem cut (h a b c : ByteArray) (hh : h.size = 4) (ha : a.size = 32) (hb : b.size = 32) (hc : c.size = 64) :
@@ -117,8 +118,8 @@ theorem decode_encodePing (x : PingRec) : decodePing (encodePing x) = some x := 
     rw [kind_read]
     exact kind_id _
   unfold decodePing
-  rw [dif_pos (by unfold encodePing; exact c4)]
-  rw [dif_pos (by rw [hk]; exact x.kindOk)]
+  rw [dite_eq_left (by unfold encodePing; exact c4)]
+  rw [dite_eq_left (by rw [hk]; exact x.kindOk)]
   congr 1
   unfold encodePing at *
   cases x
@@ -132,7 +133,7 @@ theorem decode_encodePong (x : PongRec) : decodePong (encodePong x) = some x := 
     rw [kind_read]
     rfl
   unfold decodePong
-  rw [dif_pos (by unfold encodePong; exact c4), if_pos hk]
+  rw [dite_eq_left (by unfold encodePong; exact c4), ite_eq_left hk]
   congr 1
   unfold encodePong at *
   cases x
@@ -156,5 +157,64 @@ theorem ping_is_encodePing (asked : UInt64) (seed pubkey token : ByteArray) (hp 
       = encodePing ⟨pingKind asked, pubkey, token, Ed25519.sign seed pubkey token, pingKind_lt asked, hp, ht, hs⟩ := by
   unfold ping encodePing pingKind
   split <;> (try split) <;> rfl
+
+/-! ## The gossip pong
+
+`Gossip.pong` answers a gossip ping with the same 132-byte layout as a repair pong, but kind 5
+(`Protocol::PongMessage`). It hashes the whole token rather than bytes 36..68 of a ping. -/
+
+def encodeGossipPong (x : PongRec) : ByteArray :=
+  (Wire.putU32 (ByteArray.emptyWithCapacity 132) 5 ++ x.sender ++ x.hash) ++ x.sig
+
+/-- Read a gossip pong, or `none` if it is not exactly 132 bytes with kind 5. -/
+def decodeGossipPong (p : ByteArray) : Option PongRec :=
+  if hs : p.size = 132 then
+    if Wire.u32 p 0 = 5 then
+      some { sender := p.extract 4 36, hash := p.extract 36 68, sig := p.extract 68 132,
+             senderSz := by simp [ByteArray.size_extract, hs], hashSz := by simp [ByteArray.size_extract, hs],
+             sigSz := by simp [ByteArray.size_extract, hs] }
+    else none
+  else none
+
+/-- What `encodeGossipPong` writes is read back as the same pong. -/
+theorem decode_encodeGossipPong (x : PongRec) : decodeGossipPong (encodeGossipPong x) = some x := by
+  obtain ⟨c1, c2, c3, c4⟩ := cut _ x.sender x.hash x.sig head_size x.senderSz x.hashSz x.sigSz
+  have hk : Wire.u32 (encodeGossipPong x) 0 = 5 := by
+    unfold encodeGossipPong
+    rw [kind_read]
+    rfl
+  unfold decodeGossipPong
+  rw [dite_eq_left (by unfold encodeGossipPong; exact c4), ite_eq_left hk]
+  congr 1
+  unfold encodeGossipPong at *
+  cases x
+  simp only [c1, c2, c3]
+
+/-- A repair pong is never read as a gossip pong, nor the other way round. -/
+theorem decodeGossipPong_encodePong (x : PongRec) : decodeGossipPong (encodePong x) = none := by
+  have hk : Wire.u32 (encodePong x) 0 = 7 := by
+    unfold encodePong
+    rw [kind_read]
+    rfl
+  unfold decodeGossipPong
+  split
+  · rw [ite_eq_right (by rw [hk]; decide)]
+  · rfl
+
+theorem decodePong_encodeGossipPong (x : PongRec) : decodePong (encodeGossipPong x) = none := by
+  have hk : Wire.u32 (encodeGossipPong x) 0 = 5 := by
+    unfold encodeGossipPong
+    rw [kind_read]
+    rfl
+  unfold decodePong
+  split
+  · rw [ite_eq_right (by rw [hk]; decide)]
+  · rfl
+
+/-- The existing `Gossip.pong` writes exactly what `encodeGossipPong` writes for the pong it describes. -/
+theorem gossipPong_is_encodeGossipPong (seed pubkey token : ByteArray) (hp : pubkey.size = 32)
+    (hh : (pongHash token).size = 32) (hs : (Ed25519.sign seed pubkey (pongHash token)).size = 64) :
+    Gossip.pong seed pubkey token
+      = encodeGossipPong ⟨pubkey, pongHash token, Ed25519.sign seed pubkey (pongHash token), hp, hh, hs⟩ := rfl
 
 end Repair
