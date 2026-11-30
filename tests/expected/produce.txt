@@ -1,0 +1,7 @@
+7 of 7 pieces made again exactly (the header, 5 entry batches, the footer)
+320 data shreds and 320 coding shreds made; 320 of 320 data shreds the leader's past the signature
+10 of 10 Merkle roots verify against the leader's signature
+blockhash 5U3rLHoYgCru8XfDw8zbNqih2ykDodxkUtKaxc5q6PWb (the block's: true)
+block id 71pTG4bToFG4LfPB9fAXcsZwjhMvRABLT7UaZo5Ly1eG (the block's: true)
+the block made, checked with our key as the leader's: valid
+and with the real leader's: the set starting at shred 0 is not signed by any known node

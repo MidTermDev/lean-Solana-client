@@ -1,4 +1,5 @@
 import Crypto.Sha256
+import Crypto.Ed25519
 import Crypto.ReedSolomon
 import Solana.Wire
 
@@ -222,5 +223,82 @@ def recoverSet (data code : Array ByteArray) : Array ByteArray := Id.run do
         p := p.push 0
       out := out.set i p
   return out.toArray
+
+/-- `b` with zeros after it up to `n` bytes. -/
+def padded (b : ByteArray) (n : Nat) : ByteArray := Id.run do
+  let mut p := b
+  while p.size < n do
+    p := p.push 0
+  return p
+
+/-- One set as a leader makes it: 32 data shreds holding `data` (`capacity` bytes each, the rest empty),
+the last of them flagged `ending` besides `flags`, and 32 coding shreds computed from them; all under one
+Merkle tree whose root is signed with `seed` (public key `key`). `index` is that of the set's first data
+shred, and of its first coding shred too. A re-signed set leaves each shred room for a relaying node's
+signature. Returns the 64 shreds and the root. -/
+def makeSet (seed key : ByteArray) (slot offset version flags ending index : UInt64) (resigned : Bool)
+    (chained data : ByteArray) : Array ByteArray × ByteArray := Id.run do
+  let cap := capacity true 6 resigned
+  let shard := 24 + cap
+  let mut pieces : Array ByteArray := Array.emptyWithCapacity 32
+  for k in [0:32] do
+    let chunk := data.extract (k * cap) ((k + 1) * cap)
+    let f := if k == 31 then flags ||| ending else flags
+    let head := Fast.push16 (Fast.push32 (Fast.push16 (Fast.push32 (Fast.push64
+      (ByteArray.empty.push (if resigned then 0xB6 else 0x96)) slot) (index + k.toUInt64)) version) index) offset
+    pieces := pieces.push (padded (Fast.push16 (head.push f.toUInt8) (88 + chunk.size).toUInt64 ++ chunk) shard)
+  let mut leaves : Array ByteArray := Array.emptyWithCapacity 64
+  for piece in pieces do
+    leaves := leaves.push (Sha256.hash (leafPrefix ++ piece ++ chained))
+  let m := ReedSolomon.matrix3264
+  let mut codes : Array ByteArray := Array.emptyWithCapacity 32
+  for j in [0:32] do
+    let row := if h : 32 + j < m.size then m[32 + j] else ByteArray.empty
+    let head := Fast.push16 (Fast.push16 (Fast.push16 (Fast.push32 (Fast.push16 (Fast.push32 (Fast.push64
+      (ByteArray.empty.push (if resigned then 0x76 else 0x66)) slot) (index + j.toUInt64)) version) index) 32) 32) j.toUInt64
+    let code := head ++ ReedSolomon.combine row pieces shard
+    codes := codes.push code
+    leaves := leaves.push (Sha256.hash (leafPrefix ++ code ++ chained))
+  let nodes := tree leaves
+  let root := if h : 0 < nodes.size then nodes[nodes.size - 1] else ByteArray.empty
+  let signature := Ed25519.sign seed key root
+  let room := if resigned then padded ByteArray.empty 64 else ByteArray.empty
+  let mut out : Array ByteArray := Array.emptyWithCapacity 64
+  for h : k in [0:pieces.size] do
+    out := out.push (signature ++ pieces[k] ++ chained ++ path nodes k 64 ++ room)
+  for h : j in [0:codes.size] do
+    out := out.push (signature ++ codes[j] ++ chained ++ path nodes (32 + j) 64 ++ room)
+  return (out, root)
+
+/-- A leader's shreds for one piece of its block (an entry batch or a block marker), cut as Agave cuts
+them: a full set while more than a set's worth is left, then a last set with the rest, whose last data
+shred says the piece is complete, or, with `last`, the slot. The slot's last set is re-signed (and so,
+if what is left does not fit one, the full set before it). `tick` is how far the slot's clock had gone,
+`index` the index of the first data shred and `chained` the root of the set before. Returns the shreds
+and the root of the last set. -/
+def make (seed key : ByteArray) (slot parent version tick index : UInt64) (last : Bool) (chained data : ByteArray) :
+    Array ByteArray × ByteArray := Id.run do
+  let full := 32 * capacity true 6 false
+  let signed := 32 * capacity true 6 true
+  let lastSize := if last then signed else full
+  let flags := if tick > 63 then 63 else tick
+  let mut out : Array ByteArray := Array.emptyWithCapacity 128
+  let mut root := chained
+  let mut at_ := 0
+  let mut next := index
+  while data.size - at_ > lastSize do
+    let resigned := data.size - at_ <= full
+    let size := if resigned then signed else full
+    let (shreds, r) := makeSet seed key slot (slot - parent) version flags 0 next resigned root (data.extract at_ (at_ + size))
+    for x in shreds do
+      out := out.push x
+    root := r
+    at_ := at_ + size
+    next := next + 32
+  let (shreds, r) := makeSet seed key slot (slot - parent) version flags (if last then flagLastInSlot else flagDataComplete)
+    next last root (data.extract at_ data.size)
+  for x in shreds do
+    out := out.push x
+  return (out, r)
 
 end Shred

@@ -290,4 +290,61 @@ def id (shreds : Array ByteArray) (parent : UInt64) (parentId : ByteArray) : Byt
   let nodes := Shred.tree leaves
   return if h : 0 < nodes.size then nodes[nodes.size - 1] else ByteArray.empty
 
+/-! ## Making a block
+
+A leader's block is a stream of pieces, each cut into shreds on its own: a header naming the parent, the
+entry batches, a footer with the bank hash, and one tick to end it. -/
+
+/-- A block marker: an empty entry count, the marker's version, its kind and length, and its contents
+after their own version. -/
+def marker (kind : UInt8) (contents : ByteArray) : ByteArray :=
+  Fast.push16 ((Fast.push16 (Fast.push64 (ByteArray.emptyWithCapacity 64) 0) 1).push kind) (contents.size + 1).toUInt64
+    ++ (ByteArray.empty.push 1) ++ contents
+
+/-- The header: the block's parent and the parent's id. -/
+def header (parent : UInt64) (parentId : ByteArray) : ByteArray :=
+  marker 1 (Fast.push64 (ByteArray.emptyWithCapacity 40) parent ++ parentId)
+
+/-- The footer: the bank hash after the block, when it was made (nanoseconds), the producer's name, and the
+certificates, as `Alpenglow.parse` reads them (three absent ones are three zero bytes). -/
+def footer (bankHash : ByteArray) (time : UInt64) (producer certificates : ByteArray) : ByteArray :=
+  marker 0 (Fast.push64 bankHash time ++ (ByteArray.empty.push producer.size.toUInt8) ++ producer ++ certificates)
+
+/-- A batch of entries, one for each group of transactions (each as it is sent), chained on from the hash
+`previous`; an empty group is a tick. Every entry counts one hash, as under Alpenglow. Returns the batch and
+the last entry's hash. -/
+def entries (previous : ByteArray) (groups : Array (Array ByteArray)) : ByteArray × ByteArray := Id.run do
+  let mut out := Fast.push64 (ByteArray.emptyWithCapacity 65536) groups.size.toUInt64
+  let mut hash := previous
+  for g in groups do
+    let mut signatures : Array ByteArray := Array.emptyWithCapacity (2 * g.size)
+    for tx in g do
+      for s in (Tx.parseAt tx 0).1.signatures do
+        signatures := signatures.push s
+    hash := Entry.expected hash 1 signatures
+    out := Fast.push64 (Fast.push64 out 1 ++ hash) g.size.toUInt64
+    for tx in g do
+      out := out ++ tx
+  return (out, hash)
+
+/-- A block's shreds: `pieces` (made as above, the footer last), each cut by `Shred.make`, then the tick
+that ends the slot after `blockhash`, the hash of the last entry. The shreds of the pieces up to the
+footer say that none of the slot's 64 ticks has passed; the footer and the tick, that all have. The first
+set chains to `chained`, the root of the parent's last set. Returns the shreds and the blockhash. -/
+def make (seed key : ByteArray) (slot parent version : UInt64) (chained blockhash : ByteArray) (pieces : Array ByteArray) :
+    Array ByteArray × ByteArray := Id.run do
+  let (tick, hash) := entries blockhash #[#[]]
+  let mut out : Array ByteArray := Array.emptyWithCapacity 512
+  let mut root := chained
+  let mut index : UInt64 := 0
+  for h : k in [0:pieces.size + 1] do
+    let piece := if h : k < pieces.size then pieces[k] else tick
+    let (shreds, r) := Shred.make seed key slot parent version (if k + 1 >= pieces.size then 64 else 0) index
+      (k == pieces.size) root piece
+    for p in shreds do
+      out := out.push p
+    root := r
+    index := index + (shreds.size / 2).toUInt64
+  return (out, hash)
+
 end Block
