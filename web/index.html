@@ -690,7 +690,7 @@ leanc: build/leansol: 1262 functions, 1526753 bytes</pre>
           <div class="stage"><h3>Shipped</h3><span class="tag">today</span></div>
           <ul>
             <li><b>Its own compiler, with proofs</b>Lean 4 to x86-64. Every array access checked by Lean's kernel, and the build refuses unproven code.</li>
-            <li><b>Gossip, turbine and repair</b>Every record and every shred verified, and missing ones rebuilt.</li>
+            <li><b>Gossip, turbine and repair</b>Every record and every shred verified, missing ones rebuilt, shreds passed on down their trees, and others' repair requests answered.</li>
             <li><b>Mainnet's state and execution</b>Snapshots, the accounts store, and blocks executed to mainnet's bank hashes.</li>
             <li><b>A VM that matches Agave</b>sBPF v0 to v3, a lazy block-chaining JIT, the native programs and whole transactions.</li>
             <li><b>Alpenglow</b>Certificates checked, blocks executed before they're final, and a vote service that speaks QUIC.</li>
@@ -703,7 +703,6 @@ leanc: build/leansol: 1262 functions, 1526753 bytes</pre>
           <ul>
             <li><b>Producing blocks</b>Lead a slot: take transactions over QUIC, schedule and execute them, build the block, then shred and broadcast it.</li>
             <li><b>Parallel execution</b>Transactions that touch different accounts, on different cores.</li>
-            <li><b>A full turbine and repair citizen</b>Retransmit shreds down the tree and answer others' repair requests.</li>
           </ul>
         </div>
         <div class="card px">
