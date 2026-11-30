@@ -160,6 +160,8 @@ def json (sh : Shared) (cfg : Config) (withNodes : Bool) : IO String := do
       s := s ++ (if rpc == 0 then "\"rpc\": null, " else s!"\"rpc\": \"{Ip.toString (addrIp rpc)}:{addrPort rpc}\", ")
       let votes := snap.field row Nodes.fVotes
       s := s ++ (if votes == 0 then "\"votes\": null, " else s!"\"votes\": \"{Ip.toString (addrIp votes)}:{addrPort votes}\", ")
+      let tvu := snap.field row Nodes.fTvu
+      s := s ++ (if tvu == 0 then "\"shreds\": null, " else s!"\"shreds\": \"{Ip.toString (addrIp tvu)}:{addrPort tvu}\", ")
       -- the full snapshot the node announces: a snapshot is named after its slot and this hash
       let full := snap.field row Nodes.fFullSlot
       if full != 0 then

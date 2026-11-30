@@ -10,6 +10,7 @@ import Solana.LtHash
 import Solana.LeaderSchedule
 import Solana.Alpenglow
 import Solana.Epoch
+import Solana.Turbine
 import RunBlock
 
 /-!
@@ -43,6 +44,10 @@ def usage : String :=
   "                 whose bank hash differs is not built on; one the chain makes final stops it.\n" ++
   "  --votes PORT   tell a vote service on 127.0.0.1:PORT (UDP) of each block executed, each block made\n" ++
   "                 final, and the validators of each epoch (written to STATE/replay/signers-EPOCH.bin)\n" ++
+  "  --identity FILE with --live: the node's identity key (32 bytes). In the slots the schedule gives it, it\n" ++
+  "                 leads: it makes each block (empty for now), executes it, and sends its shreds out\n" ++
+  "  --shadow N     with --live: for every Nth window of four slots, make the block this node would make as\n" ++
+  "                 its leader, execute and check it, and say so; nothing is sent or kept\n" ++
   "  --until SLOT   with --live: save the state and stop once this slot is reached\n" ++
   "  --resume       without --live: start from the state --live last saved instead of the snapshot's,\n" ++
   "                 leaving it as it is (not while a run with --live is going)\n" ++
@@ -1242,7 +1247,7 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   if o.timing && hearChecker.size != 0 then
     IO.println s!"timing: waited {((← Sys.nowUs) - waited) / 1000} ms for the signature checks"
   let took := (← Sys.nowMs) - started
-  if !o.live || bankHash != block.bankHash then
+  if !o.live || (block.bankHash.size == 32 && bankHash != block.bankHash) then
     IO.println s!"slot {slot}: {block.transactions.size} transactions ({failedCount} failed), {signatures} signatures, {Fmt.thousands units} compute units, {touched.size} accounts changed ({votes.size} vote accounts by the footer), fees {fees} · {took} ms"
     if o.lines then
       IO.println s!"footer: final slot {certs.finalSlot} ({certs.finalBits.size} bitmaps), reward slot {certs.rewardSlot} ({certs.rewardBits.size} bitmaps), leader reward {leaderReward} to {leaderCredited}, migration epoch {migrationEpoch}"
@@ -1276,6 +1281,83 @@ def descendants (tree : Array Chain) (c : Chain) : Array Chain := Id.run do
 
 /-- How many blocks a chain may run ahead of the final one. -/
 def aheadMost : Nat := 32
+
+/-! ## Leading
+
+When the schedule names this node to lead the slots of a window, it makes their blocks: each built on the
+one before, the first on the block that ended the window before, as soon as that block has been executed
+here. A block is made empty (a header, a footer and the tick that ends the slot), executed like any other
+block, and its bank hash written in its footer. -/
+
+/-- The name this client gives in its blocks' footers. -/
+def producer : ByteArray := "lean-client".toUTF8
+
+/-- This node's block for `slot`, built on chain `c`, whose block's last set of shreds has root `chained`:
+made now, signed with `seed` (public key `key`), and executed. Returns its shreds, data then coding, set by
+set; the block, as one waiting that has been executed; and what executing it gave. -/
+def lead (world : World) (c : Chain) (o : Options) (seed key chained : ByteArray) (slot version : UInt64) :
+    IO (Array ByteArray × Waiting × Executed) := do
+  let time := (← Sys.nowUs) * 1000
+  -- (no certificates: three absent ones)
+  let certs := ((ByteArray.emptyWithCapacity 3).push 0 |>.push 0).push 0
+  let block : Block.Contents := ⟨"", Array.emptyWithCapacity 0, Sha256.hash c.latest, ByteArray.empty, time, certs, c.id⟩
+  let w : Waiting := ⟨slot, c.slot, ByteArray.empty, version, Alpenglow.parse certs, true, block, true⟩
+  let r ← step world c w o false (Array.emptyWithCapacity 0) (Array.emptyWithCapacity 0)
+  let pieces := #[Block.header c.slot c.id, Block.footer r.chain.bankHash time producer certs]
+  let (shreds, _) := Block.make seed key slot c.slot version chained c.latest pieces
+  let mut data : Array ByteArray := Array.emptyWithCapacity shreds.size
+  for p in shreds do
+    if (Shred.parse p).isData then
+      data := data.push p
+  let id := Block.id data c.slot c.id
+  return (shreds, { w with id := id, block := { block with bankHash := r.chain.bankHash } },
+    { r with chain := { r.chain with id := id } })
+
+/-- Where each validator takes shreds, by identity, as the node's directory says: the address packed as
+`ip <<< 16 ||| port`. -/
+def shredBook (nodeIp : UInt32) (nodePort : UInt16) : IO (Array (ByteArray × UInt64)) := do
+  let b ← RunBlock.httpGet nodeIp nodePort "/nodes.json"
+  let mut out : Array (ByteArray × UInt64) := Array.emptyWithCapacity 4096
+  let key := "\"identity\": ".toUTF8
+  let mut at_ := RunBlock.findAt b key 0
+  while at_ < b.size do
+    let id := Base58.decode (RunBlock.jsonField b "identity" at_)
+    let (ip, port) := RunBlock.parseAddr (RunBlock.jsonField b "shreds" at_)
+    if id.size == 32 && ip != 0 && port != 0 then
+      out := out.push (id, (ip.toUInt64 <<< 16) ||| port.toUInt64)
+    at_ := RunBlock.findAt b key (at_ + 1)
+  return out
+
+def addressOf (book : Array (ByteArray × UInt64)) (id : ByteArray) : UInt64 := Id.run do
+  for x in book do
+    if x.1 == id then
+      return x.2
+  return 0
+
+/-- Sends a block's shreds as its leader (`key`, at position `me` of the epoch's `nodes` in turbine order):
+each to the root of its tree, and to `next` (the leader four slots on; 0 for none). Returns how many shreds
+had a root with an address. -/
+def broadcast (sock : UInt64) (shreds : Array ByteArray) (nodes : Array Snapshot.Voter) (me : Nat) (key : ByteArray)
+    (book : Array (ByteArray × UInt64)) (next : UInt64) : IO Nat := do
+  let mut sent := 0
+  for p in shreds do
+    let h := Shred.parse p
+    let order := Turbine.tree nodes me (Turbine.rng key h.slot h.isData h.index true) 1
+    let root := if hr : 0 < order.size then (if hn : order[0] < nodes.size then nodes[order[0]].vote else ByteArray.empty) else ByteArray.empty
+    let addr := addressOf book root
+    if addr != 0 then
+      let _ ← Sys.sendTo sock (addr >>> 16).toUInt32 (addr &&& 0xFFFF).toUInt16 p
+      sent := sent + 1
+    if next != 0 && next != addr then
+      let _ ← Sys.sendTo sock (next >>> 16).toUInt32 (next &&& 0xFFFF).toUInt16 p
+  return sent
+
+/-- Position of `key` among `nodes` (their `vote` holds the identity), or `nodes.size`. -/
+def positionOf (nodes : Array Snapshot.Voter) (key : ByteArray) : Nat := Id.run do
+  for h : k in [0:nodes.size] do
+    if nodes[k].vote == key then
+      return k
+  return nodes.size
 
 def bytes32 (b : ByteArray) : ByteArray := if b.size == 32 then b else Sbpf.zeros ByteArray.empty 32
 
@@ -1332,6 +1414,8 @@ def main : IO Unit := do
   let mut trace := Sbpf.notFound
   let mut cap : UInt64 := 0
   let mut traceSlot : UInt64 := 0
+  let mut identityFile := ""
+  let mut shadow : UInt64 := 0
   let mut i := 2
   while i < args.size do
     let a := RunProgram.part args i
@@ -1383,6 +1467,10 @@ def main : IO Unit := do
         cap := RunBlock.number v
       else if a == "--at" then
         traceSlot := RunBlock.number v
+      else if a == "--identity" then
+        identityFile := v
+      else if a == "--shadow" then
+        shadow := RunBlock.number v
       else
         fail s!"unknown option {a}\n{usage}"
       i := i + 2
@@ -1555,7 +1643,71 @@ def main : IO Unit := do
   let mut signers : Alpenglow.Signers := Alpenglow.signers 0 (Array.emptyWithCapacity 0)
   let mut certified : UInt64 := 0
   let o : Options := ⟨live, lines, timing, follow, trace, traceSlot, cap⟩
+  -- ---- leading: the key, the schedule (who leads each slot), the epoch's nodes in turbine order and
+  -- where they take shreds; the next block to make, on which chain, after which set of shreds, and when
+  let leadSeed ← if identityFile != "" then Sys.readFile identityFile 64 else pure (Sha256.hash "a shadow leader".toUTF8)
+  if leadSeed.size != 32 then
+    fail s!"{identityFile} does not hold a 32-byte key"
+    return
+  let leadKey := Ed25519.publicKey leadSeed
+  let leading := identityFile != ""
+  let shredSock ← if leading then Sys.udpSocket else pure 0
+  let mut leaders := LeaderSchedule.table final.manifest 0
+  let mut nodes : Array Snapshot.Voter := Array.emptyWithCapacity 0
+  let mut nodesEpoch : UInt64 := 0
+  let mut book : Array (ByteArray × UInt64) := Array.emptyWithCapacity 0
+  let mut bookAt : UInt64 := 0
+  let mut leadNext : UInt64 := 0
+  let mut leadChain := final
+  let mut leadRoot := ByteArray.empty
+  let mut leadAt : UInt64 := 0
+  let mut leadVersion : UInt64 := 0
+  let mut leadReal := false
+  let mut made : UInt64 := 0
   repeat
+    -- ---- a block to make as the slot's leader (or as if this node were)
+    if leadNext != 0 && (← Sys.nowMs) >= leadAt then
+      let started ← Sys.nowMs
+      let slot := leadNext
+      leadNext := 0
+      let epoch := epochOf final.manifest slot
+      if nodes.size == 0 || nodesEpoch != epoch then
+        nodes := Turbine.nodes (stakesOf final.manifest epoch).voters
+        nodesEpoch := epoch
+      if started - bookAt >= 60000 || book.size == 0 then
+        book ← shredBook nodeIp nodePort
+        bookAt := started
+      let (shreds, w, r) ← lead world leadChain o leadSeed leadKey leadRoot slot leadVersion
+      let mut data : Array ByteArray := Array.emptyWithCapacity shreds.size
+      for p in shreds do
+        if (Shred.parse p).isData then
+          data := data.push p
+      let check := Block.verify data leadKey 0 leadChain.latest leadRoot
+      let ok := r.error == "" && check.error == ""
+      let me := positionOf nodes leadKey
+      let took := (← Sys.nowMs) - started
+      if leadReal && ok then
+        let next := addressOf book (LeaderSchedule.leaderAt leaders (slot + 4))
+        let sent ← broadcast shredSock shreds nodes me leadKey book next
+        -- kept like a block received: saved, held as executed, built on, and told of
+        let _ ← Sys.writeFileMode s!"{blocksDir}/{slot}.block" (RunBlock.pack { Block.failed "" with leader := leadKey } leadChain.latest leadRoot data) 0x1a4
+        waiting := waiting.push w
+        tree := tree.push r.chain
+        tell sock votes (executedEvent w true)
+        made := made + 1
+        IO.println s!"slot {slot}: led, block {Base58.encode w.id} on slot {leadChain.slot}, {shreds.size} shreds ({sent} to their roots), bank hash {Base58.encode r.chain.bankHash} · {took} ms"
+        if (slot + 1) % 4 != 0 then
+          leadNext := slot + 1
+          leadChain := r.chain
+          leadRoot := if hd : 0 < data.size then Block.rootOf data[data.size - 1] else ByteArray.empty
+          leadAt := started + 200
+      else if leadReal then
+        IO.println s!"slot {slot}: as its leader, could not make a valid block: {if r.error != "" then r.error else check.error}"
+      else
+        let order := Turbine.tree nodes me (Turbine.rng leadKey slot true 0 true) 1
+        let root := if hr : 0 < order.size then (if hn : order[0] < nodes.size then nodes[order[0]].vote else ByteArray.empty) else ByteArray.empty
+        let addr := addressOf book root
+        IO.println s!"slot {slot}: as its leader this node would make block {Base58.encode w.id} on slot {leadChain.slot}: {shreds.size} shreds, bank hash {Base58.encode r.chain.bankHash}, {if ok then "valid" else s!"NOT VALID ({if r.error != "" then r.error else check.error})"}, in {took} ms; its first shred to {Base58.encode root} at {if addr == 0 then "no known address" else s!"{Ip.toString (addr >>> 16).toUInt32}:{addr &&& 0xFFFF}"}"
     if (count != 0 && n == count) || (until_ != 0 && final.slot >= until_) then
       break
     -- (the vote service is told again every ten seconds, in case it started since)
@@ -1738,6 +1890,21 @@ def main : IO Unit := do
       tell sock votes (executedEvent x valid)
       if valid then
         tree := tree.push r.chain
+        -- the block that ends a window: the next window's leader builds on it
+        if (x.slot + 1) % 4 == 0 then
+          let s := x.slot + 1
+          if LeaderSchedule.leaderAt leaders s == ByteArray.empty then
+            leaders := LeaderSchedule.table final.manifest 0
+          let ours := leading && LeaderSchedule.leaderAt leaders s == leadKey
+          if ours || (shadow != 0 && (s / 4) % shadow == 0) then
+            let file ← Sys.readFile s!"{blocksDir}/{x.slot}.block" 0x8000000
+            if file.size >= 104 + Shred.dataPayload then
+              leadNext := s
+              leadChain := r.chain
+              leadRoot := Block.rootOf (file.extract (file.size - Shred.dataPayload) file.size)
+              leadAt := 0
+              leadVersion := x.version
+              leadReal := ours
       else
         invalid := invalid + 1
         IO.println s!"slot {x.slot}: {if r.error != "" then r.error else "its bank hash is not the one its footer states"}, so it is not built on"

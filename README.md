@@ -57,7 +57,7 @@ All of it — SHA-256, SHA-512, Ed25519, the bloom filters, the wire formats, th
 
 It **executes the chain**: from a snapshot of mainnet it runs block after block and arrives at the bank hashes their leaders signed, tens of thousands in a row, through the turn of an epoch (see [Replay](#replay) and [Execute the chain](#execute-the-chain)); it **verifies real blocks** and follows the chain (see [Verify blocks](#verify-blocks)), **loads the chain's state** from a snapshot, checking every account (see [Hold the state](#hold-the-state)), **runs on-chain programs** locally with `leansol run`, and applies whole signed **transactions** with `leansol tx`: see [Run on-chain programs](#run-on-chain-programs).
 
-**What it is not, yet:** a validator that votes. It executes and verifies; its voting side (`leansol vote`, see [Speak to validators](#speak-to-validators)) runs in shadow, saying what it would vote, until its vote account has stake; it does not produce blocks. See [Limits and roadmap](#limits-and-roadmap) for exactly where the line is.
+**What it is not, yet:** a validator that votes. It executes and verifies; its voting side (`leansol vote`, see [Speak to validators](#speak-to-validators)) runs in shadow, saying what it would vote, until its vote account has stake; it makes the blocks of its leader slots, empty for now (see [Leading](#leading)). See [Limits and roadmap](#limits-and-roadmap) for exactly where the line is.
 
 ## Quick start
 
@@ -475,6 +475,22 @@ Under Alpenglow a block is final when validators holding four fifths of the stak
 A check takes about 19 ms. The report of [`tests/bls.lean`](tests/bls.lean) (points, hashes, signatures alone and added up, the thresholds) is reproduced line for line by blstrs, the library the validators use (`make oracle`); the 600 blocks of the test set carry 599 real certificates, all of which hold, and with one bit of one bitmap flipped the replay stops at that block.
 
 **What is still missing.** Feature activations (they happen only at a turn; none was pending); which features are on is taken to be what mainnet has today (the vote program and the memory model depend on several); and the log of changes only grows (8.5 GB over the first 170,000 slots), so a store wants reloading from a snapshot now and then.
+
+### Leading
+
+When the schedule names a validator to lead a window of four slots, it makes their blocks. With `--identity FILE` the executor does: as soon as it has executed the block that ends the window before, it builds the next block on it, executes it like any block it receives, writes the bank hash it arrives at into the block's footer, and cuts, signs and sends the block; then the next slot's, every 200 ms, each on the one before. Its blocks are saved, executed and voted on here like any other.
+
+- **The block** ([`lib/Solana/Block.lean`](lib/Solana/Block.lean)): a header naming the parent and its id, the entry batches chained from the parent's blockhash, a footer with the bank hash, the time and the certificates, and the tick that ends the slot. [`tests/produce.lean`](tests/produce.lean) reads a mainnet block's pieces back and makes the block again under a key of its own: every data shred comes out the leader's byte for byte past the signature, so each of its Merkle roots verifies against the real leader's signature, and the block id is the same. Over 87 recent blocks all 77 from Agave leaders came out the same.
+- **The shreds** ([`lib/Solana/Shred.lean`](lib/Solana/Shred.lean), `Shred.make`): full sets of 32 data shreds while more than a set's worth is left, then one padded with empty shreds; 32 coding shreds each by Reed-Solomon; one Merkle tree over the 64, its root signed; each set chained to the one before; the slot's last set re-signed, with room for each relaying node's signature.
+- **Where they go** ([`lib/Solana/Turbine.lean`](lib/Solana/Turbine.lean)): each shred to the root of its tree, drawn by stake from the epoch's nodes with ChaCha8 seeded by the shred, and to the leader four slots on. [`tests/turbine.lean`](tests/turbine.lean) checks the draw against Agave's own test vectors and against mainnet: this node held no stake in epoch 1100, so every shred it was sent came from one of the 200 nodes the root sends to, and every one of 400 relayed shreds was signed by a node our tree puts there.
+
+With `--shadow N` the executor makes, for every Nth window, the block it would make as that window's leader, executes and checks it, and says so, without sending it:
+
+```console
+slot 475632540: as its leader this node would make block 8xao1i4fFN8SNtMSK5MWDWLNJgdZRaC17YixfDK9aCX9 on slot 475632539: 192 shreds, bank hash Fvp2oJPLyZUCAcb6Gjb1Xa6wetgj3gMQyyvY1xN6E7sY, valid, in 7 ms; its first shred to HEL1USMZKAL2odpNBj2oCjffnFGaYwmbGmyewGv1e2TU at 64.130.38.6:8002
+```
+
+**What is still missing.** Its blocks are empty: no transactions are taken in yet (that needs a QUIC server on the port wallets send to). Their footers carry no certificates, so the block earns no leader reward. The first block of a window is built on the block that ended the window before once it is executed here, which is the parent the window's votes need whenever that block is notarized; if the votes settle on another parent, or the window before produced nothing, the window is missed (Agave would rebuild on the parent the votes name). And the node does not yet relay others' shreds on to the nodes below it in their trees, which a staked validator is expected to do.
 
 ## Speak to validators
 
@@ -1216,7 +1232,7 @@ lakefile.toml     lets the official toolchain check all of the above
 
 Being straightforward about what this is:
 
-- **Not a voting validator yet.** It verifies gossip; it receives and verifies every block; it holds mainnet's state as of a snapshot, verified account by account; and from there it [executes the chain](#execute-the-chain), block by block, to the bank hashes mainnet's leaders signed, through the turn of an epoch. Its [voting side](#speak-to-validators) is written and runs in shadow; the executor executes each block before it is final and reports it; to vote for real it needs the node to advertise its vote port and stake behind its vote account. It does not produce blocks, and does not cast the weaker second votes that only help the chain past faults.
+- **Not a voting validator yet.** It verifies gossip; it receives and verifies every block; it holds mainnet's state as of a snapshot, verified account by account; and from there it [executes the chain](#execute-the-chain), block by block, to the bank hashes mainnet's leaders signed, through the turn of an epoch. Its [voting side](#speak-to-validators) is written and runs in shadow; the executor executes each block before it is final and reports it; to vote for real it needs the node to advertise its vote port and stake behind its vote account. It [leads](#leading) its slots with empty blocks (it takes no transactions in yet), and does not cast the weaker second votes that only help the chain past faults.
 - **It stops when it does not know.** Mainnet uses things no test set holds: a dozen of them stopped the executor in its first 47,000 blocks, five more in the next 250,000, and there will be more (feature activations are not followed). It stops at the first final block whose bank hash differs, with the state as last saved, rather than carry on wrong.
 - **The executor is not part of the node yet.** The node saves verified blocks (`--spool`) and the executor is a second process reading them. It does not notice a transaction that was already processed, and its log of changes only grows.
 - **Translated programs are kept.** A program's machine code stays in memory for as long as the process runs: about 35 bytes for each sBPF instruction, more than half a gigabyte over 600 blocks. Nothing is evicted yet.
