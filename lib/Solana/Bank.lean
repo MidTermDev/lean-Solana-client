@@ -192,8 +192,20 @@ def Bank.get (bank : Bank) (key : ByteArray) : Sbpf.Account :=
     let s := sysvar bank key
     if s.key.size == 32 then s else ⟨key, Sbpf.systemProgram, 0, ByteArray.empty, false⟩
 
-/-- Addresses a transaction can never write to, whatever it asks for: the sysvars and the built-in programs. -/
-def reserved (key : ByteArray) : Bool :=
+/-- The first eight bytes of each reserved address (`reserved` asks these first: nearly every key misses). -/
+def reservedHeads : Array UInt64 := Id.run do
+  let mut out : Array UInt64 := Array.emptyWithCapacity 32
+  for key in #[Sbpf.systemProgram, Sbpf.computeBudgetProgram, Sbpf.nativeLoader, Sbpf.loaderId, Sbpf.sysvarOwner,
+      Sbpf.clockSysvar, Sbpf.rentSysvar, Sbpf.epochScheduleSysvar, Sbpf.epochRewardsSysvar, Sbpf.slotHashesSysvar,
+      Sbpf.stakeHistorySysvar, Sbpf.lastRestartSlotSysvar, instructionsSysvar, feesSysvar, recentBlockhashesSysvar,
+      slotHistorySysvar, ed25519Program, secp256k1Program, secp256r1Program, lookupTableProgram, voteProgram, stakeProgram,
+      configProgram, loaderV2, loaderV1, loaderV4, Sbpf.zkProofProgram, zkTokenProgram, featureProgram, stakeConfig,
+      rewardsSysvar] do
+    out := out.push (Wire.u64 key 0)
+  return out
+
+/-- `reserved`, asked of every reserved address in full. -/
+def reservedFully (key : ByteArray) : Bool :=
   key == Sbpf.systemProgram || key == Sbpf.computeBudgetProgram || key == Sbpf.nativeLoader || key == Sbpf.loaderId
   || key == Sbpf.sysvarOwner || key == Sbpf.clockSysvar || key == Sbpf.rentSysvar || key == Sbpf.epochScheduleSysvar
   || key == Sbpf.epochRewardsSysvar || key == Sbpf.slotHashesSysvar || key == Sbpf.stakeHistorySysvar
@@ -202,6 +214,14 @@ def reserved (key : ByteArray) : Bool :=
   || key == secp256r1Program || key == lookupTableProgram || key == voteProgram || key == stakeProgram
   || key == configProgram || key == loaderV2 || key == loaderV1 || key == loaderV4 || key == Sbpf.zkProofProgram
   || key == zkTokenProgram || key == featureProgram || key == stakeConfig || key == rewardsSysvar
+
+/-- Addresses a transaction can never write to, whatever it asks for: the sysvars and the built-in programs. -/
+def reserved (key : ByteArray) : Bool := Id.run do
+  let head := Wire.u64 key 0
+  let mut maybe := false
+  for h in reservedHeads do
+    maybe := maybe || h == head
+  return maybe && reservedFully key
 
 /-- Key `k` of a transaction; empty past the end (where a transaction's indexes are checked before
 they are used). -/

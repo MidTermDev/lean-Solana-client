@@ -273,9 +273,11 @@ partial def execute (m : Machine) (st0 : State) (programId : ByteArray) (metas :
 partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId : ByteArray) (metas : Array Meta)
     (data : ByteArray) (depth : Nat) : State := Id.run do
   let entry := st0.accounts
+  -- which of the instruction's accounts repeat an earlier one
+  let repeated := repeats metas
   let mut entrySum : UInt64 := 0
   for hi : i in [0:metas.size] do
-    if !(isRepeat metas i) then
+    if !(if h : i < repeated.size then repeated[i] else false) then
       entrySum := entrySum + (accountOf entry (metas[i]'(hi.upper)).index).lamports
   if loaded.error != "" then
     return st0.stop unsupportedInstruction loaded.error
@@ -297,10 +299,10 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
   -- The program's memory: stack, heap, then its input. The stack and the heap start as zeros, and the
   -- input is written straight after them.
   let packedInput := if p.packed then serializePacked accounts metas data programId else ByteArray.empty
-  let inputSize := if p.packed then packedInput.size.toUInt64 else serializedSize accounts metas data
+  let inputSize := if p.packed then packedInput.size.toUInt64 else serializedSize accounts metas repeated data
   let mut mem := Fast.zeroed (stackBytes + p.heap) ((stackBytes + p.heap).toUInt64 + inputSize + 64).toNat
   mem := if p.packed then mem ++ packedInput else serializeOnto mem accounts metas data programId
-  let mut input : Input := ⟨mem.size - (stackBytes + p.heap), zonesOf accounts metas programId p.packed⟩
+  let mut input : Input := ⟨mem.size - (stackBytes + p.heap), zonesOf accounts metas repeated programId p.packed⟩
   -- The registers, and after them what the program's translation into machine code keeps (`Jit`: the
   -- layout of `cpu`), which includes the saved registers of every call in progress inside the program.
   let mut regs := Vector.replicate Jit.cpuWords (0 : UInt64)
@@ -1107,7 +1109,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
         if ha : o > mem.size ∨ index >= accounts.size ∨ index >= entry.size then
           -- (never: the input was laid out from these accounts, in this memory)
           status := missingAccount
-        else if isRepeat metas i then
+        else if (if h : i < repeated.size then repeated[i] else false) then
           o := o + (if p.packed then 1 else 8)
         else if p.packed then
           -- the first loader's layout: balance and data can change, size and owner cannot

@@ -1042,8 +1042,11 @@ def programAccount (id : ByteArray) : Account :=
   ⟨id, loaderId, 1141440, zeros ByteArray.empty 36, true⟩
 
 def findAccount (accounts : Array Account) (key : ByteArray) : Nat := Id.run do
+  -- (keys that differ nearly always differ in their first eight bytes: one comparison of words)
+  let head := Wire.u64 key 0
   for hi : i in [0:accounts.size] do
-    if (accounts[i]'(hi.upper)).key == key then
+    let a := accounts[i]'(hi.upper)
+    if Wire.u64 a.key 0 == head && a.key == key then
       return i
   return notFound
 
@@ -1054,6 +1057,27 @@ def rights (metas : Array Meta) (index : Nat) : UInt64 := Id.run do
     if mt.index == index then
       r := r ||| 1 ||| (if mt.signer then 2 else 0) ||| (if mt.writable then 4 else 0)
   return r
+
+/-- For each of `metas`, whether an earlier one names the same account (`isRepeat` for all of them at
+once, in one pass). -/
+def repeats (metas : Array Meta) : Array Bool := Id.run do
+  let mut seen : Vector UInt64 4 := Vector.replicate 4 0
+  let mut out : Array Bool := Array.emptyWithCapacity metas.size
+  for hi : i in [0:metas.size] do
+    let k := (metas[i]'hi.upper).index
+    if k < 256 then
+      let w := (k / 64) % 4
+      let bit := (1 : UInt64) <<< (k % 64).toUInt64
+      out := out.push (seen[w]'(Nat.mod_lt _ (by decide)) &&& bit != 0)
+      seen := seen.set w (seen[w]'(Nat.mod_lt _ (by decide)) ||| bit) (Nat.mod_lt _ (by decide))
+    else
+      let mut again := false
+      for hj : j in [0:i] do
+        if hj2 : j < metas.size then
+          if metas[j].index == k then
+            again := true
+      out := out.push again
+  return out
 
 /-- True when an earlier reference in `metas` names the same account as reference `i`. -/
 def isRepeat (metas : Array Meta) (i : Nat) : Bool := Id.run do
@@ -1260,12 +1284,12 @@ def findInfo (infos : Array Info) (key : ByteArray) : Option Info := Id.run do
   end_ - end_ % 8
 
 /-- Where each account's data lies in the input of `programId` (see `Input`), for either layout. -/
-def zonesOf (accounts : Array Account) (metas : Array Meta) (programId : ByteArray) (packed : Bool) : Array UInt64 := Id.run do
+def zonesOf (accounts : Array Account) (metas : Array Meta) (repeated : Array Bool) (programId : ByteArray) (packed : Bool) : Array UInt64 := Id.run do
   let mut zones : Array UInt64 := Array.emptyWithCapacity (4 * metas.size)
   let mut o : UInt64 := 8
   for hi : i in [0:metas.size] do
     let mt := metas[i]'(hi.upper)
-    if isRepeat metas i then
+    if (if h : i < repeated.size then repeated[i] else false) then
       o := o + (if packed then 1 else 8)
     else
       let a := accountOf accounts mt.index
@@ -1338,10 +1362,10 @@ def serialize (accounts : Array Account) (metas : Array Meta) (instruction progr
   serializeOnto (ByteArray.emptyWithCapacity 16384) accounts metas instruction programId
 
 /-- How many bytes `serialize` will produce. -/
-def serializedSize (accounts : Array Account) (metas : Array Meta) (instruction : ByteArray) : UInt64 := Id.run do
+def serializedSize (accounts : Array Account) (metas : Array Meta) (repeated : Array Bool) (instruction : ByteArray) : UInt64 := Id.run do
   let mut size : UInt64 := 8
   for hi : i in [0:metas.size] do
-    size := size + (if isRepeat metas i then 8 else (accountSpan (accountOf accounts (metas[i]'(hi.upper)).index).data.size).toUInt64)
+    size := size + (if (if h : i < repeated.size then repeated[i] else false) then 8 else (accountSpan (accountOf accounts (metas[i]'(hi.upper)).index).data.size).toUInt64)
   return size + 8 + instruction.size.toUInt64 + 32
 
 end Sbpf
