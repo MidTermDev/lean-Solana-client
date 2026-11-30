@@ -35,9 +35,11 @@ structure PongRec where
   hashSz : hash.size = 32
   sigSz : sig.size = 64
 
+/-- The 132 bytes of a ping: kind (4, little-endian), sender, token, signature. -/
 def encodePing (x : PingRec) : ByteArray :=
   (Wire.putU32 (ByteArray.emptyWithCapacity 132) x.kind.toUInt64 ++ x.sender ++ x.token) ++ x.sig
 
+/-- The 132 bytes of a repair pong: kind 7, sender, hash, signature. -/
 def encodePong (x : PongRec) : ByteArray :=
   (Wire.putU32 (ByteArray.emptyWithCapacity 132) 7 ++ x.sender ++ x.hash) ++ x.sig
 
@@ -162,6 +164,7 @@ theorem ping_is_encodePing (asked : UInt64) (seed pubkey token : ByteArray) (hp 
 `Gossip.pong` answers a gossip ping with the same 132-byte layout as a repair pong, but kind 5
 (`Protocol::PongMessage`). It hashes the whole token rather than bytes 36..68 of a ping. -/
 
+/-- The 132 bytes of a gossip pong: kind 5, sender, hash, signature. -/
 def encodeGossipPong (x : PongRec) : ByteArray :=
   (Wire.putU32 (ByteArray.emptyWithCapacity 132) 5 ++ x.sender ++ x.hash) ++ x.sig
 
