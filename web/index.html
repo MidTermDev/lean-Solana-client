@@ -697,13 +697,14 @@ leanc: build/leansol: 1262 functions, 1526753 bytes</pre>
             <li><b>io_uring networking</b>Receives always waiting in the kernel, sends passed in batches.</li>
             <li><b>Feature activations from the chain</b>Mainnet's feature gates followed as they turn on, as Agave does, without a release.</li>
             <li><b>Producing blocks</b>Transactions taken over QUIC, checked against every rule a block is rejected for, the most fee first, and sent down turbine in batches while the slot runs.</li>
+            <li><b>Leader rewards</b>Reward certificates of the votes it hears in its footers, so the blocks it leads earn the leader's share.</li>
           </ul>
         </div>
         <div class="card px next">
           <div class="stage"><h3>Next</h3><span class="tag">building</span></div>
           <ul>
             <li><b>Parallel execution</b>Transactions that touch different accounts, on different cores.</li>
-            <li><b>Leader rewards</b>Reward certificates in its footers, so the blocks it leads earn the leader's share.</li>
+            <li><b>Leading on the voted parent</b>The first block of a window built on whichever parent the votes make ready, as Agave does.</li>
           </ul>
         </div>
         <div class="card px">

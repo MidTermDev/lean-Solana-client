@@ -23,6 +23,9 @@ namespace VoteService
 
 def slotsPerEpoch : UInt64 := 432000
 
+/-- How many slots after a slot the block comes whose footer rewards those who voted in it. -/
+def rewardDelay : UInt64 := 8
+
 /-- A validator of an epoch: its vote account, its identity, its BLS key (48 bytes), its stake. -/
 structure Member where
   vote : ByteArray
@@ -158,10 +161,10 @@ def Outbox.due (o : Outbox) (now : UInt64) : Outbox × Array ByteArray := Id.run
 
 /-- The epoch and rank of the validator whose connection a vote of `slot` came on (proven to be `node`),
 if the vote is to be counted (spec 7.3): not this validator's own (`self`); for a slot after the root
-and at most 40 past the highest slot that has been ready to be built on; from a validator of the
-slot's epoch. -/
+(or less than eight before it, for the rewards of the block that many slots on), and at most 40 past
+the highest slot that has been ready to be built on; from a validator of the slot's epoch. -/
 def rankFor (epochs : Array Epoch) (self node : ByteArray) (slot root highest : UInt64) : Option (Epoch × Nat) := Id.run do
-  if node == self || slot <= root || slot > (if highest > root then highest else root) + 40 then
+  if node == self || slot + rewardDelay <= root || slot > (if highest > root then highest else root) + 40 then
     return none
   match find epochs (slot / slotsPerEpoch) with
   | none => return none
@@ -203,11 +206,11 @@ def Pool.knows (p : Pool) (kind : UInt8) (slot : UInt64) (block : ByteArray) : B
       return true
   return false
 
-/-- Forgets what is about the slots before `root`. -/
+/-- Forgets what is about the slots before `root`, but the votes of those whose rewards are still to come. -/
 def Pool.prune (p : Pool) (root : UInt64) : Pool := Id.run do
   let mut tallies : Array Tally := Array.emptyWithCapacity p.tallies.size
   for t in p.tallies do
-    if t.slot >= root then
+    if t.slot + rewardDelay > root then
       tallies := tallies.push t
   let mut known : Array Voter.Act := Array.emptyWithCapacity p.known.size
   for c in p.known do
@@ -218,12 +221,13 @@ def Pool.prune (p : Pool) (root : UInt64) : Pool := Id.run do
 /-- A vote of the validator of rank `rank` in the slot's epoch `e` (found by `rankFor`). It is counted
 once; not if it contradicts what that validator voted in the slot before (a block and a skip exclude
 each other, and so do final and skip; spec 7.4); and the weaker second votes are not counted. Returns
-the certificate the votes of its kind now make, if that is new and holds. -/
+the certificate the votes of its kind now make, if that is new and holds (none for a slot at or before the
+root, whose votes are kept only for rewards). -/
 def Pool.vote (p : Pool) (e : Epoch) (rank : Nat) (m : Votes.Message) (version : UInt64) : Pool × Option Votes.Message := Id.run do
   let bit : UInt8 := if m.kind == 1 then 1 else if m.kind == 2 then 2 else if m.kind == 3 then 4 else 0
   let excluded : UInt8 := if bit == 4 then 7 else bit ||| 4
   let count := e.members.size
-  if bit == 0 || m.slot < p.root then
+  if bit == 0 || m.slot + rewardDelay <= p.root then
     return (p, none)
   if h : e.members.size ≤ rank then
     return (p, none)
@@ -251,7 +255,7 @@ def Pool.vote (p : Pool) (e : Epoch) (rank : Nat) (m : Votes.Message) (version :
   let kind : UInt8 := if fast then 8 else if m.kind == 1 then 9 else if m.kind == 2 then 7 else 11
   let mut made : Option Votes.Message := none
   let mut known := p.known
-  if reached != 0 && heard.made &&& (reached ||| 4) == 0 && !(p.knows kind m.slot m.block) then
+  if m.slot > p.root && reached != 0 && heard.made &&& (reached ||| 4) == 0 && !(p.knows kind m.slot m.block) then
     let mut roles : Array Nat := Array.emptyWithCapacity count
     for r in ranks do
       roles := roles.push r.toNat
@@ -266,6 +270,30 @@ def Pool.vote (p : Pool) (e : Epoch) (rank : Nat) (m : Votes.Message) (version :
   let t2 : Tally := ⟨t.slot, marks, heards⟩
   let tallies := if h : at_ < p.tallies.size then p.tallies.set at_ t2 else p.tallies.push t2
   return (⟨p.root, tallies, known⟩, made)
+
+/-- The reward certificates of `slot` as a footer carries them, from the votes heard (`e`: its epoch's
+validators): who voted to skip it, and who voted for the block most of the stake voted for; each only if
+it holds (a false signature among the votes added up leaves it out), absent (a zero byte) if not. -/
+def Pool.rewards (p : Pool) (e : Epoch) (slot version : UInt64) : ByteArray := Id.run do
+  let mut skip := ByteArray.empty.push 0
+  let mut notar := ByteArray.empty.push 0
+  let mut best : UInt64 := 0
+  for t in p.tallies do
+    if t.slot == slot then
+      for x in t.heard do
+        if (x.kind == 3 || (x.kind == 1 && x.stake > best)) && x.stake != 0 && !x.signature.isInfinity then
+          let mut roles : Array Nat := Array.emptyWithCapacity x.ranks.size
+          for r in x.ranks do
+            roles := roles.push r.toNat
+          let bitmap := Votes.bitmapOf roles
+          let signature := x.signature.toBytes true
+          if Alpenglow.signedStake e.signers bitmap signature (Alpenglow.vote x.kind slot x.block version) != 0 then
+            if x.kind == 3 then
+              skip := Alpenglow.rewardCert 3 slot ByteArray.empty signature bitmap
+            else
+              notar := Alpenglow.rewardCert 1 slot x.block signature bitmap
+              best := x.stake
+  return skip ++ notar
 
 /-- A certificate that arrived (spec 7.6): 1 if it is new and holds, for a slot from the root to 30,000
 past it, checked against the validators of the slot's epoch; 2 if it does not hold; 0 if it is passed

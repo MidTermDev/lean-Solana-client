@@ -46,6 +46,21 @@ def whose (epochs : Array Epoch) (node : ByteArray) (slot root : UInt64) : Strin
 def vote (signer : Nat) (kind : UInt8) (slot : UInt64) (block : ByteArray) : Votes.Message :=
   Votes.cast (secretOf signer) kind slot block 50093
 
+/-- The reward certificates of `slot` from the votes in `p`: whose votes each names, whether all hold. -/
+def rewards (p : Pool) (e : Epoch) (slot : UInt64) : String := Id.run do
+  let c := Alpenglow.parse ((ByteArray.empty.push 0) ++ p.rewards e slot 50093)
+  if c.rewardBits.size == 0 then
+    return "none"
+  let mut s := ""
+  for h : k in [0:c.rewardBits.size] do
+    let mut who := ""
+    for r in [0:e.members.size] do
+      if Alpenglow.named c.rewardBits[k] r then
+        who := who ++ s!" {r}"
+    let kind := c.rewardKinds[k]!
+    s := s ++ s!"{if kind == 3 then "skip" else if c.rewardBlock == Sha256.hash "A".toUTF8 then "for A" else "for B"} by ranks{who}; "
+  return s ++ s!"they hold: {Alpenglow.rewardsProven c e.signers 50093}"
+
 def say (m : Option Votes.Message) : String :=
   match m with
   | none => "no certificate"
@@ -137,7 +152,19 @@ def main : IO Unit := do
     let wrong := { c with signature := (vote 0 3 slot ByteArray.empty).signature }
     IO.println s!"with another signature: {(fresh.certificate es wrong version).2} (does not hold)"
     IO.println s!"for the slot before the root: {(fresh.certificate es { c with slot := root - 1 } version).2}; 30,001 past it: {(fresh.certificate es { c with slot := root + 30001 } version).2}"
-  IO.println s!"after the root moves past the first slot: {(p.prune (slot + 1)).tallies.size} slots of votes, {(p.prune (slot + 1)).known.size} certificates"
+  IO.println s!"after the root moves past the first slot: {(p.prune (slot + 1)).tallies.size} slots of votes, {(p.prune (slot + 1)).known.size} certificates; past it by eight: {(p.prune (slot + 8)).tallies.size} slots of votes"
+
+  -- the reward certificates the leader eight slots on puts in its footer, of the votes heard
+  IO.println s!"the rewards of slot {slot}: {rewards p e0 slot}"
+  IO.println s!"of the next slot: {rewards p e0 (slot + 1)}"
+  IO.println s!"of the slot after, with a false signature among the votes for A: {rewards p e0 (slot + 2)}"
+  -- votes for two blocks: the one with more stake behind it is rewarded; votes come in for a slot the root
+  -- has passed, as long as the block that rewards them is still to come
+  let (q1, _) := { p with root := slot + 6 }.vote e0 0 (vote 0 1 (slot + 3) blockA) version
+  let (q2, _) := q1.vote e0 1 (vote 1 1 (slot + 3) blockB) version
+  let (q3, made) := q2.vote e0 2 (vote 2 1 (slot + 3) blockB) version
+  IO.println s!"with the root past it, validator 0 votes for A, 1 and 2 for B: {say made}; the rewards: {rewards q3 e0 (slot + 3)}"
+  IO.println s!"a vote eight slots before the root: {(({ p with root := slot + 11 }.vote e0 0 (vote 0 3 (slot + 3) ByteArray.empty) version).1.tallies.size)} slots of votes, as before"
 
   -- the record of votes, across a restart
   let me := nodeOf 3

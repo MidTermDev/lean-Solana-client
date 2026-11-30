@@ -1644,6 +1644,25 @@ def finalEvent (c : Chain) : ByteArray := (ByteArray.emptyWithCapacity 41).push 
 
 def signersEvent (epoch : UInt64) : ByteArray := (ByteArray.emptyWithCapacity 9).push 3 ++ u64 epoch
 
+/-- That this node is about to lead the window from `slot` (the vote service then writes the reward
+certificates of its footers: `rewardsFor`). -/
+def leadEvent (slot : UInt64) : ByteArray := (ByteArray.emptyWithCapacity 9).push 4 ++ u64 slot
+
+/-- The certificates of the footer of this node's block for `slot`: none that it is final, and the reward
+certificates the vote service wrote for the slot eight before (`STATE/replay/rewards.bin`: each slot, the
+length, the footer's bytes) if they hold for the slot's validators `s`; empty for none at all. -/
+def rewardsFor (stateDir : String) (slot version : UInt64) (s : Alpenglow.Signers) : IO ByteArray := do
+  let f ← Sys.readFile s!"{stateDir}/replay/rewards.bin" 0x100000
+  let mut o := 0
+  while o + 12 <= f.size do
+    let len := (Wire.u32 f (o + 8)).toNat
+    if Wire.u64 f o + 8 == slot && o + 12 + len <= f.size then
+      let certs := (ByteArray.empty.push 0) ++ f.extract (o + 12) (o + 12 + len)
+      let c := Alpenglow.parse certs
+      return if c.error == "" && c.rewardSlot + 8 == slot && Alpenglow.rewardsProven c s version then certs else ByteArray.empty
+    o := o + 12 + len
+  return ByteArray.empty
+
 /-- The validators whose votes count in an epoch, in the order certificates name them (rank 0 first):
 each one's vote account, identity, BLS key and stake (120 bytes). -/
 def signersBytes (e : Snapshot.EpochStakes) : ByteArray := Id.run do
@@ -2008,7 +2027,10 @@ def main : IO Unit := do
           live := true, sock := shredSock, nodes := nodes, me := me, book := book,
           next := addressOf book (LeaderSchedule.leaderAt leaders (target + 4)), intake := (if ready then intake else noStream.intake),
           deadline := leadWindow + 200 * (target % 4 + 1) - 56 }
-      let (w, r) ← lead world leadChain o stream leadRoot 0 ByteArray.empty
+      -- (the footer rewards those who voted eight slots before, as the vote service found them)
+      signers := signersFor final.manifest signers (target - 8)
+      let rewards ← if votes != 0 then rewardsFor stateDir (target) leadVersion signers else pure ByteArray.empty
+      let (w, r) ← lead world leadChain o stream leadRoot 0 rewards
       let data := r.stream.data
       let check := Block.verify data leadKey 0 leadChain.latest leadRoot
       let ok := r.error == "" && check.error == ""
@@ -2156,6 +2178,10 @@ def main : IO Unit := do
         -- as this node would lead it, offered with the previous block's again: none of those may go in, and the
         -- block made, executed as a validator would execute it, must give the bank hash in its footer. With
         -- --transactions, half its own come to the intake just before, to be taken while the block is made.)
+        -- (and the reward certificates the block's own leader made must hold here)
+        let rewarded ← if live || shadow == 0 || n % shadow != 0 || w.final.rewardSlot == 0 then pure "" else do
+          signers := signersFor final.manifest signers w.final.rewardSlot
+          pure s!"; its leader's {w.final.rewardBits.size} reward certificates of slot {w.final.rewardSlot} {if Alpenglow.rewardsProven w.final signers w.version then "hold" else "DO NOT HOLD"}"
         let tried : Option (Executed × String × Executed × UInt64) ← if live || shadow == 0 || n % shadow != 0 then pure none else do
           let mut offered : Array ByteArray := Array.emptyWithCapacity (2 * w.block.transactions.size)
           let half := if intake.base != 0 then w.block.transactions.size / 2 else w.block.transactions.size
@@ -2187,7 +2213,7 @@ def main : IO Unit := do
           let again_ := lc.2.2.2
           previous := w.block.transactions
           let same := lr.chain.bankHash == replayed.chain.bankHash && replayed.kept.size == lr.kept.size
-          IO.println s!"slot {w.slot}: led again from its {w.block.transactions.size} transactions and the previous block's, most fee first: {lr.kept.size.toUInt64 - again_} of its own went in, {again_} of the others{if again_ == 0 then "" else " (ALREADY PROCESSED)"}, in {lr.stream.count} shreds; executed as made, {if same then "the bank hash it states" else "A DIFFERENT BANK HASH"}; {if lr.error != "" then lr.error else if lc.2.1 != "" then lc.2.1 else "the block is valid"}"
+          IO.println s!"slot {w.slot}: led again from its {w.block.transactions.size} transactions and the previous block's, most fee first: {lr.kept.size.toUInt64 - again_} of its own went in, {again_} of the others{if again_ == 0 then "" else " (ALREADY PROCESSED)"}, in {lr.stream.count} shreds; executed as made, {if same then "the bank hash it states" else "A DIFFERENT BANK HASH"}; {if lr.error != "" then lr.error else if lc.2.1 != "" then lc.2.1 else "the block is valid"}{rewarded}"
         signaturesBad := signaturesBad + r.bad
         if checkers != 0 then
           signaturesChecked := signaturesChecked + r.signatures
@@ -2273,6 +2299,7 @@ def main : IO Unit := do
           if ours || (shadow != 0 && (s / 4) % shadow == 0) then
             let file ← Sys.readFile s!"{blocksDir}/{x.slot}.block" 0x8000000
             if file.size >= 104 + Shred.dataPayload then
+              tell sock votes (leadEvent s)
               leadNext := s
               leadChain := r.chain
               leadRoot := Block.rootOf (file.extract (file.size - Shred.dataPayload) file.size)

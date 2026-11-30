@@ -484,6 +484,29 @@ def main : IO Unit := do
         -- a block proven final: it has a certificate that it is notarized too (one that it is final is that and more)
         side := { side with notes := mark (chain side.notes side.st b side.printed) b.slot 0 ByteArray.empty 32 ByteArray.empty false }
         side ← ({ side with st := (side.st.certificate 9 b.slot b.id now).certificate 8 b.slot b.id now }).act cfg now
+      else if kind == 4 && d.size == 9 && started then
+        -- the executor is about to lead the window from this slot: the reward certificates its four footers
+        -- carry, of the slots eight before, from the votes heard (STATE/replay/rewards.bin: each slot, the
+        -- length, the footer's bytes)
+        let first := Wire.u64 d 1
+        let mut out := ByteArray.emptyWithCapacity 4096
+        let mut said := ""
+        for k in [0:4] do
+          let slot := first + k.toUInt64 - rewardDelay
+          match find side.epochs (slot / slotsPerEpoch) with
+          | none => pure ()
+          | some e =>
+            let certs := side.pool.rewards e slot cfg.version
+            out := Fast.push32 (Wire.putU64 out slot) certs.size.toUInt64 ++ certs
+            let parsed := Alpenglow.parse ((ByteArray.empty.push 0) ++ certs)
+            let mut voters := 0
+            for b in parsed.rewardBits do
+              for r in [0:e.members.size] do
+                if Alpenglow.named b r then
+                  voters := voters + 1
+            said := said ++ s!" {slot}: {voters}"
+        let _ ← Sys.writeFileAtomic s!"{stateDir}/replay/rewards.bin" out
+        IO.println s!"leading from slot {first}: reward certificates written, voters named for slot{said}"
       else if kind == 3 && d.size == 9 && started then
         let epoch := Wire.u64 d 1
         if (find side.epochs epoch).isNone && epoch + 1 >= side.st.root / slotsPerEpoch then

@@ -39,21 +39,30 @@ structure Certs where
   /-- 0 if the footer rewards nothing -/
   rewardSlot : UInt64
   rewardBits : Array ByteArray
+  /-- for each of those bitmaps: what was voted (3 to skip the slot, 1 for its block `rewardBlock`), and
+  the aggregate signature -/
+  rewardKinds : Array UInt8
+  rewardBlock : ByteArray
+  rewardSignatures : Array ByteArray
   deriving Inhabited
 
 /-- Reads the certificates that follow the producer's name in a footer. -/
 def parse (c : ByteArray) : Certs := Id.run do
   let none_ : Array ByteArray := Array.emptyWithCapacity 0
-  let bad : Certs := ⟨"the footer's certificates do not parse", 0, ByteArray.empty, none_, none_, 0, none_⟩
+  let bad : Certs := ⟨"the footer's certificates do not parse", 0, ByteArray.empty, none_, none_, 0, none_, Array.emptyWithCapacity 0,
+    ByteArray.empty, none_⟩
   let mut finalSlot : UInt64 := 0
   let mut finalBlock := ByteArray.empty
   let mut finalBits : Array ByteArray := Array.emptyWithCapacity 2
   let mut finalSignatures : Array ByteArray := Array.emptyWithCapacity 2
   let mut rewardSlot : UInt64 := 0
   let mut rewardBits : Array ByteArray := Array.emptyWithCapacity 2
+  let mut rewardKinds : Array UInt8 := Array.emptyWithCapacity 2
+  let mut rewardBlock := ByteArray.empty
+  let mut rewardSignatures : Array ByteArray := Array.emptyWithCapacity 2
   let mut o := 0
   if c.size == 0 then
-    return ⟨"", 0, ByteArray.empty, none_, none_, 0, none_⟩
+    return ⟨"", 0, ByteArray.empty, none_, none_, 0, none_, Array.emptyWithCapacity 0, ByteArray.empty, none_⟩
   -- finality: slot, block, an aggregate (signature, bitmap), optionally a second aggregate
   if Wire.u8 c o == 1 then
     if o + 139 > c.size then
@@ -89,17 +98,21 @@ def parse (c : ByteArray) : Certs := Id.run do
         return bad
       let slot := Wire.u64 c (o + 1)
       if rewardSlot != 0 && slot != rewardSlot then
-        return ⟨"the footer's reward certificates are for different slots", 0, ByteArray.empty, none_, none_, 0, none_⟩
+        return { bad with error := "the footer's reward certificates are for different slots" }
       rewardSlot := slot
       let len := (Wire.varint c (o + head)).toNat
       let start := Wire.skipVarint c (o + head)
       if start > c.size || len > c.size - start then
         return bad
       rewardBits := rewardBits.push (c.extract start (start + len))
+      rewardKinds := rewardKinds.push (if kind == 0 then 3 else 1)
+      rewardSignatures := rewardSignatures.push (c.extract (o + head - 96) (o + head))
+      if kind == 1 then
+        rewardBlock := c.extract (o + 9) (o + 41)
       o := start + len
     else
       o := o + 1
-  return ⟨"", finalSlot, finalBlock, finalBits, finalSignatures, rewardSlot, rewardBits⟩
+  return ⟨"", finalSlot, finalBlock, finalBits, finalSignatures, rewardSlot, rewardBits, rewardKinds, rewardBlock, rewardSignatures⟩
 
 /-- Does a bitmap name the validator of this rank? A bitmap is a kind byte (0: one bit each), the number of bits, and the bits. -/
 def named (bitmap : ByteArray) (rank : Nat) : Bool :=
@@ -237,6 +250,23 @@ def finalProven (c : Certs) (s : Signers) (version : UInt64) : Bool :=
     fifths s c.finalBits[0] c.finalSignatures[0] (vote 2 c.finalSlot ByteArray.empty version) >= 3
       && fifths s c.finalBits[1] c.finalSignatures[1] block >= 3
   else false
+
+/-- A reward certificate as a footer carries it: that the validators `bitmap` names voted `kind` (3 to skip
+`slot`, 1 for its block `block`), their signatures added up (`signature`, compressed). -/
+def rewardCert (kind : UInt8) (slot : UInt64) (block signature bitmap : ByteArray) : ByteArray :=
+  Wire.putVarint (Wire.putU64 (ByteArray.empty.push 1) slot ++ (if kind == 1 then block else ByteArray.empty) ++ signature)
+    bitmap.size.toUInt64 ++ bitmap
+
+/-- Do a footer's reward certificates hold: each signature the named validators' signatures of their vote
+added up? (No share of the stake is needed.) -/
+def rewardsProven (c : Certs) (s : Signers) (version : UInt64) : Bool := Id.run do
+  for h : k in [0:c.rewardBits.size] do
+    let kind := if hk : k < c.rewardKinds.size then c.rewardKinds[k] else 0
+    let signature := if hs : k < c.rewardSignatures.size then c.rewardSignatures[k] else ByteArray.empty
+    let message := vote kind c.rewardSlot (if kind == 1 then c.rewardBlock else ByteArray.empty) version
+    if signedStake s c.rewardBits[k] signature message == 0 then
+      return false
+  return true
 
 -- ------------------------------------------------------------ vote accounts
 

@@ -15,7 +15,7 @@ at 3000 ms: 0 go, 0 wait
 300 more: 250 wait, 50 dropped
 a vote from validator 1's connection: counted as rank 1 of epoch 1100
 one from this validator's own (3): not counted; from validator 4, not of epoch 1100: not counted
-for the root's slot: not counted; 40 past the highest ready: counted as rank 1 of epoch 1100; 41 past: not counted
+for the root's slot: counted as rank 1 of epoch 1100; 40 past the highest ready: counted as rank 1 of epoch 1100; 41 past: not counted
 for a slot of epoch 1101, from validator 4: counted as rank 2 of epoch 1101
 validator 0 votes for A: no certificate; stake for A 50
 the same vote again: no certificate; stake for A 50
@@ -31,7 +31,12 @@ the same certificate received: 0 (known: not used or sent again)
 received where it is not known: 1 (it holds: used and sent on); again: 0
 with another signature: 2 (does not hold)
 for the slot before the root: 0; 30,001 past it: 0
-after the root moves past the first slot: 2 slots of votes, 2 certificates
+after the root moves past the first slot: 3 slots of votes, 2 certificates; past it by eight: 2 slots of votes
+the rewards of slot 475200100: skip by ranks 1 2 3; for A by ranks 0; they hold: true
+of the next slot: for B by ranks 0 1 2; they hold: true
+of the slot after, with a false signature among the votes for A: none
+with the root past it, validator 0 votes for A, 1 and 2 for B: no certificate; the rewards: for B by ranks 1 2; they hold: true
+a vote eight slots before the root: 3 slots of votes, as before
 before the restart, the votes: 1 (1 in slot 475200100)
 the record: 81 bytes
 after it, block B of the same slot: 0 votes
