@@ -872,6 +872,37 @@ exit_group(0)                           = ?
 
 Four syscalls, start to finish. There is no dynamic loader, no libc initialisation, nothing running that you did not write.
 
+## Verify your Lean program
+
+**Lean Verify** gives programs written in Lean the "verified" mark that Solscan and the Solana Explorer show for
+programs whose source is public ([leanclient.app/verify](https://leanclient.app/verify)).
+
+That mark comes from [solana-verify](https://github.com/Ellipsis-Labs/solana-verifiable-build): OtterSec's verifier
+rebuilds a program from its repository in a Docker image and compares the result with the bytes on chain. It only
+knows how to build Rust: it runs `cargo build-sbf`. The Lean Verify image (`ghcr.io/midtermdev/lean-verify:<Lean
+version>`, built from [`verify/`](verify)) holds the official Lean toolchain and answers `cargo build-sbf` with your
+repository's own build, so the same verifier rebuilds Lean programs. When that build checks your proofs
+(`lake build`), a proof that fails leaves nothing to match.
+
+From your program's repository (the image's tag is the version in `lean-toolchain`):
+
+```sh
+alias lean-verify='docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/build" ghcr.io/midtermdev/lean-verify:4.36.0'
+lean-verify init my_program 'lake build && lake exe lean-svm build My.Program My.entrypoint -o "$OUT"'
+lean-verify check <PROGRAM>      # builds here and compares with the chain, as the verifier will
+git add verify && git commit -m "Lean Verify" && git push
+```
+
+`init` writes `verify/`: the build command (`build.sh`) and the two Cargo files solana-verify looks for, with no
+Rust in them. When `check` finds the program on chain is this build, it prints the two commands that publish it,
+for the [solana-verify CLI](https://github.com/Ellipsis-Labs/solana-verifiable-build) and the program's upgrade
+authority: the first records the build on chain (a few thousandths of a SOL of rent), the second asks OtterSec's
+verifier to repeat it. A minute or two later the program shows as verified; `lean-verify status <PROGRAM>` says
+what the verifier says. [Lean AMM](https://github.com/MidTermDev/lean-amm) is verified this way.
+
+The mark means one thing: the bytes on chain are exactly what the repository builds. It is not an audit and proves
+nothing about the code. Proofs do that; a build that checks them is what ties them to the program on chain.
+
 ## How it works
 
 ### 1. `leanc`: Lean → x86-64, with nothing in between
@@ -1213,6 +1244,7 @@ lib/
   Encoding/         hex, Base58, Base64, Zstandard decompression, tar
 client/           the tiles, the dashboard, the JSON/Prometheus export, main
 web/              the public site for a running node (static page + one proxy function)
+verify/           Lean Verify: the image in which solana-verify builds Lean programs (Solscan's "verified")
 deploy/           a systemd unit for a long-running node
 tests/            programs + outputs produced by official Lean
   blocks/           a block and a set of shreds from mainnet, as test input

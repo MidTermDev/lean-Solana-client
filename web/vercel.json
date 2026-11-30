@@ -11,6 +11,10 @@
     {
       "source": "/metrics",
       "destination": "/api/proxy?p=metrics"
+    },
+    {
+      "source": "/verify",
+      "destination": "/verify.html"
     }
   ],
   "redirects": [

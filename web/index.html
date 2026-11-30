@@ -220,6 +220,9 @@
   .steps p { margin: 0; font-size: 15px; color: var(--ink-2); }
   .steps code { font-size: 13px; color: var(--ink); }
 
+  .promo { display: block; margin-top: 20px; text-decoration: none; }
+  .promo u { color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
+
   /* developer cards: a command each, with a copy button */
   .cmd { margin-top: 20px; display: flex; align-items: stretch; background: var(--paper-2); min-width: 0; }
   .cmd code { flex: 1; padding: 12px 14px; font-size: 13px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
@@ -384,6 +387,7 @@
     <a class="link opt" href="#why">Why proofs</a>
     <a class="link opt" href="#build">Build with it</a>
     <a class="link opt" href="#inside">Inside</a>
+    <a class="link opt" href="/verify">Verify</a>
     <a class="link mid" href="#node">Live node</a>
     <a class="link opt" href="#roadmap">Roadmap</a>
     <a class="btn solid gh" href="https://github.com/MidTermDev/lean-Solana-client">GitHub</a>
@@ -527,6 +531,9 @@ leanc: build/leansol: 1262 functions, 1526753 bytes</pre>
           <p>leanc compiles its subset of Lean 4 to static executables, with the same proof obligations for your code as for ours.</p>
           <div class="cmd"><code>build/leanc -I rt -I lib -o app app.lean</code></div></div>
       </div>
+      <a class="card px lift promo" href="/verify"><span class="tag">new · lean verify</span><h3>Get your Lean program verified on Solscan</h3>
+        <p>The verifier behind Solscan's and the Explorer's mark only built Rust. Lean Verify rebuilds programs written in Lean, proofs
+          checked on the way, and shows the bytes on chain are exactly their source. <u>leanclient.app/verify</u></p></a>
     </div>
   </section>
 
