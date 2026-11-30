@@ -1668,16 +1668,16 @@ def main : IO Unit := do
     -- ---- a block to make as the slot's leader (or as if this node were)
     if leadNext != 0 && (← Sys.nowMs) >= leadAt then
       let started ← Sys.nowMs
-      let slot := leadNext
+      let target := leadNext
       leadNext := 0
-      let epoch := epochOf final.manifest slot
+      let epoch := epochOf final.manifest target
       if nodes.size == 0 || nodesEpoch != epoch then
         nodes := Turbine.nodes (stakesOf final.manifest epoch).voters
         nodesEpoch := epoch
       if started - bookAt >= 60000 || book.size == 0 then
         book ← shredBook nodeIp nodePort
         bookAt := started
-      let (shreds, w, r) ← lead world leadChain o leadSeed leadKey leadRoot slot leadVersion
+      let (shreds, w, r) ← lead world leadChain o leadSeed leadKey leadRoot target leadVersion
       let mut data : Array ByteArray := Array.emptyWithCapacity shreds.size
       for p in shreds do
         if (Shred.parse p).isData then
@@ -1687,27 +1687,27 @@ def main : IO Unit := do
       let me := positionOf nodes leadKey
       let took := (← Sys.nowMs) - started
       if leadReal && ok then
-        let next := addressOf book (LeaderSchedule.leaderAt leaders (slot + 4))
+        let next := addressOf book (LeaderSchedule.leaderAt leaders (target + 4))
         let sent ← broadcast shredSock shreds nodes me leadKey book next
         -- kept like a block received: saved, held as executed, built on, and told of
-        let _ ← Sys.writeFileMode s!"{blocksDir}/{slot}.block" (RunBlock.pack { Block.failed "" with leader := leadKey } leadChain.latest leadRoot data) 0x1a4
+        let _ ← Sys.writeFileMode s!"{blocksDir}/{target}.block" (RunBlock.pack { Block.failed "" with leader := leadKey } leadChain.latest leadRoot data) 0x1a4
         waiting := waiting.push w
         tree := tree.push r.chain
         tell sock votes (executedEvent w true)
         made := made + 1
-        IO.println s!"slot {slot}: led, block {Base58.encode w.id} on slot {leadChain.slot}, {shreds.size} shreds ({sent} to their roots), bank hash {Base58.encode r.chain.bankHash} · {took} ms"
-        if (slot + 1) % 4 != 0 then
-          leadNext := slot + 1
+        IO.println s!"slot {target}: led, block {Base58.encode w.id} on slot {leadChain.slot}, {shreds.size} shreds ({sent} to their roots), bank hash {Base58.encode r.chain.bankHash} · {took} ms"
+        if (target + 1) % 4 != 0 then
+          leadNext := target + 1
           leadChain := r.chain
           leadRoot := if hd : 0 < data.size then Block.rootOf data[data.size - 1] else ByteArray.empty
           leadAt := started + 200
       else if leadReal then
-        IO.println s!"slot {slot}: as its leader, could not make a valid block: {if r.error != "" then r.error else check.error}"
+        IO.println s!"slot {target}: as its leader, could not make a valid block: {if r.error != "" then r.error else check.error}"
       else
-        let order := Turbine.tree nodes me (Turbine.rng leadKey slot true 0 true) 1
+        let order := Turbine.tree nodes me (Turbine.rng leadKey target true 0 true) 1
         let root := if hr : 0 < order.size then (if hn : order[0] < nodes.size then nodes[order[0]].vote else ByteArray.empty) else ByteArray.empty
         let addr := addressOf book root
-        IO.println s!"slot {slot}: as its leader this node would make block {Base58.encode w.id} on slot {leadChain.slot}: {shreds.size} shreds, bank hash {Base58.encode r.chain.bankHash}, {if ok then "valid" else s!"NOT VALID ({if r.error != "" then r.error else check.error})"}, in {took} ms; its first shred to {Base58.encode root} at {if addr == 0 then "no known address" else s!"{Ip.toString (addr >>> 16).toUInt32}:{addr &&& 0xFFFF}"}"
+        IO.println s!"slot {target}: as its leader this node would make block {Base58.encode w.id} on slot {leadChain.slot}: {shreds.size} shreds, bank hash {Base58.encode r.chain.bankHash}, {if ok then "valid" else s!"NOT VALID ({if r.error != "" then r.error else check.error})"}, in {took} ms; its first shred to {Base58.encode root} at {if addr == 0 then "no known address" else s!"{Ip.toString (addr >>> 16).toUInt32}:{addr &&& 0xFFFF}"}"
     if (count != 0 && n == count) || (until_ != 0 && final.slot >= until_) then
       break
     -- (the vote service is told again every ten seconds, in case it started since)
