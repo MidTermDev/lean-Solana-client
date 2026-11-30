@@ -13,7 +13,8 @@ single transaction, makes Agave's validators reject the whole block (Agave v4.4.
   transactions `Bank.process` charges go in);
 * the block's limits (`Costs`): 50,000,000 units in all, 20,000,000 on any account written, 50,000,000
   bytes of accounts created; a transaction goes in only if its cost as estimated before it runs fits
-  (`cost`, from its limits; never under Agave's), and then counts its actual cost.
+  (`cost`, from its limits; never under Agave's), and then counts its actual cost;
+* which go first is the leader's choice: the most fee for the block they take (`priority`), as Agave's.
 -/
 
 namespace Leader
@@ -79,21 +80,6 @@ def allocated (tx : Tx.Transaction) : UInt64 := Id.run do
       sum := sum + min space 10485760
   return min sum 20971520
 
-/-- The account data a transaction may load: 64 MiB unless it says less. -/
-def loadedLimit (tx : Tx.Transaction) : UInt64 := Id.run do
-  let m := tx.message
-  if m.v1 then
-    -- (in the message, after a priority fee and a unit limit if they are there; none if it is not)
-    let mask := Wire.u32 m.config 0
-    let at_ := 4 + (if mask &&& 3 != 0 then 8 else 0) + (if mask &&& 4 != 0 then 4 else 0)
-    return if mask &&& 8 != 0 then min (Wire.u32 m.config at_) 67108864 else 0
-  let mut loaded : UInt64 := 67108864
-  for ix in m.instructions do
-    let program := if h : ix.program < m.keys.size then m.keys[ix.program] else ByteArray.empty
-    if program == Sbpf.computeBudgetProgram && Wire.u8 ix.data 0 == 4 then
-      loaded := min (Wire.u32 ix.data 1) 67108864
-  return loaded
-
 /-- A transaction's cost, running `units` and loading `loaded` bytes of accounts: its signatures (the
 precompiles' too), the accounts it would write, its instructions' data, its units, and those bytes (a
 page of 32 KiB at least). Estimated before it runs with its unit limit and `loadedLimit`; actual after. -/
@@ -115,6 +101,46 @@ def cost (tx : Tx.Transaction) (units loaded : UInt64) : UInt64 := Id.run do
   for l in m.lookups do
     writes := writes + l.writable.size.toUInt64
   return signatures + 300 * writes + (min data 65535) / 4 + units + max 8 ((loaded + 32767) / 32768 * 8)
+
+/-- What a leader gains from a transaction for each unit of the block it takes, as Agave's scheduler ranks
+them: the fee it keeps (the priority fee, and half the fee per signature; the other half is burned), in
+millionths of a lamport per unit of the transaction's cost as estimated before it runs. -/
+def priority (tx : Tx.Transaction) : UInt64 :=
+  let b := Bank.budget tx.message tx.message.keys
+  if b.error != "" then 0
+  else min (b.priority + 2500 * b.signatures) 0xFFFFFFFFFF * 1000000 / (cost tx b.limit b.loadedLimit + 1)
+
+/-- The positions of `keys` from the highest key to the lowest, equal ones in the order given (a merge sort,
+bottom up). -/
+def order (keys : Array UInt64) : Array Nat := Id.run do
+  let n := keys.size.toUInt64
+  let mut a : Array Nat := Array.emptyWithCapacity keys.size
+  for i in [0:keys.size] do
+    a := a.push i
+  let mut width : UInt64 := 1
+  while width < n do
+    let mut b : Array Nat := Array.emptyWithCapacity keys.size
+    let mut lo : UInt64 := 0
+    while lo < n do
+      let mid := min (lo + width) n
+      let hi := min (lo + 2 * width) n
+      let mut i := lo
+      let mut j := mid
+      while i < mid || j < hi do
+        let x := if h : i.toNat < a.size then a[i.toNat] else 0
+        let y := if h : j.toNat < a.size then a[j.toNat] else 0
+        let kx := if h : x < keys.size then keys[x] else 0
+        let ky := if h : y < keys.size then keys[y] else 0
+        if j >= hi || (i < mid && kx >= ky) then
+          b := b.push x
+          i := i + 1
+        else
+          b := b.push y
+          j := j + 1
+      lo := hi
+    a := b
+    width := 2 * width
+  return a
 
 /-- The costs of a block so far: in all, of the accounts created, and on each account written (the
 first eight bytes of its key, which can only make an account's count higher than it is). -/

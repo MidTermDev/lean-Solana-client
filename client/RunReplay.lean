@@ -13,6 +13,7 @@ import Solana.Epoch
 import Solana.Turbine
 import Solana.Leader
 import Solana.Table
+import Ipc
 import RunBlock
 
 /-!
@@ -52,8 +53,8 @@ def usage : String :=
   "                 its leader, execute and check it, and say so; nothing is sent or kept. Without --live:\n" ++
   "                 make every Nth block again from its own transactions as this node would lead it, and say\n" ++
   "                 whether all went in and left the accounts as the block did\n" ++
-  "  --transactions PORT  with --live: take transactions on 127.0.0.1:PORT (UDP), one a datagram, as the node's\n" ++
-  "                 TPU passes them on, and put those that may go in the blocks this node leads\n" ++
+  "  --transactions FILE  with --live: take the transactions the node's TPU passes on in the ring kept in FILE\n" ++
+  "                 (the node's --transactions), and put those that may go in the blocks this node leads\n" ++
   "  --until SLOT   with --live: save the state and stop once this slot is reached\n" ++
   "  --resume       without --live: start from the state --live last saved instead of the snapshot's,\n" ++
   "                 leaving it as it is (not while a run with --live is going)\n" ++
@@ -840,15 +841,134 @@ structure Options where
   cache : Bool
   choose : Bool
 
+def addressOf (book : Array (ByteArray × UInt64)) (id : ByteArray) : UInt64 := Id.run do
+  for x in book do
+    if x.1 == id then
+      return x.2
+  return 0
+
+/-- Sends a block's shreds as its leader (`key`, at position `me` of the epoch's `nodes` in turbine order):
+each to the root of its tree, and to `next` (the leader four slots on; 0 for none). Returns how many shreds
+had a root with an address. -/
+def broadcast (sock : UInt64) (shreds : Array ByteArray) (nodes : Array Snapshot.Voter) (me : Nat) (key : ByteArray)
+    (book : Array (ByteArray × UInt64)) (next : UInt64) : IO Nat := do
+  let mut sent := 0
+  for p in shreds do
+    let h := Shred.parse p
+    let order := Turbine.tree nodes me (Turbine.rng key h.slot h.isData h.index true) 1
+    let root := if hr : 0 < order.size then (if hn : order[0] < nodes.size then nodes[order[0]].vote else ByteArray.empty) else ByteArray.empty
+    let addr := addressOf book root
+    if addr != 0 then
+      let _ ← Sys.sendTo sock (addr >>> 16).toUInt32 (addr &&& 0xFFFF).toUInt16 p
+      sent := sent + 1
+    if next != 0 && next != addr then
+      let _ ← Sys.sendTo sock (next >>> 16).toUInt32 (next &&& 0xFFFF).toUInt16 p
+  return sent
+
+/-- A block being made by this node as the slot's leader, sent as it is made (`lead`): who makes it, for
+which slot; where its shreds go (`live`: sent at all; the epoch's `nodes` in turbine order, this node's
+place `me` among them, where each takes shreds `book`, and the leader four slots on, `next`); how far it has
+got (the next shred's index, the root of the last set, the hash of the last entry, the data shreds made and
+how many shreds in all, and the entries not yet sent with their bytes); the transactions offered, as sent
+and when each came (ms); where more come from (`intake`) and until when (ms; 0: only those offered); and the
+time it is made at (nanoseconds; 0 for when it ends) and the bounds on it. An empty `seed`: none. -/
+structure Stream where
+  seed : ByteArray
+  key : ByteArray
+  slot : UInt64
+  parent : UInt64
+  version : UInt64
+  live : Bool
+  sock : UInt64
+  nodes : Array Snapshot.Voter
+  me : Nat
+  book : Array (ByteArray × UInt64)
+  next : UInt64
+  index : UInt64
+  root : ByteArray
+  hash : ByteArray
+  data : Array ByteArray
+  count : UInt64
+  groups : Array (Array ByteArray)
+  bytes : UInt64
+  offered : Array ByteArray
+  times : Array UInt64
+  intake : Ipc.Ring
+  deadline : UInt64
+  time : UInt64
+  low : UInt64
+  high : UInt64
+  deriving Inhabited
+
+def noStream : Stream :=
+  ⟨ByteArray.empty, ByteArray.empty, 0, 0, 0, false, 0, Array.emptyWithCapacity 0, 0, Array.emptyWithCapacity 0, 0, 0,
+    ByteArray.empty, ByteArray.empty, Array.emptyWithCapacity 0, 0, Array.emptyWithCapacity 0, 0, Array.emptyWithCapacity 0,
+    Array.emptyWithCapacity 0, ⟨0, 0, 0, ⟨0⟩⟩, 0, 0, 0, 0⟩
+
+/-- The block of `slot` on `parent` that `seed` (public key `key`) makes from the transactions `offered`
+(which came at `times`), sent nowhere, waiting for nothing more. -/
+def Stream.start (seed key : ByteArray) (slot parent version : UInt64) (offered : Array ByteArray) (times : Array UInt64) : Stream :=
+  { noStream with
+    seed := seed, key := key, slot := slot, parent := parent, version := version, offered := offered, times := times,
+    data := Array.emptyWithCapacity 1024, groups := Array.emptyWithCapacity 16 }
+
+/-- `piece` cut into shreds (`Shred.make`: whole sets, chained on; with `ticks` of the slot passed; the slot's
+last if `last`), and sent at once if the stream is live. -/
+def Stream.cut (s : Stream) (piece : ByteArray) (ticks : UInt64) (last : Bool) : IO Stream := do
+  let (shreds, root) := Shred.make s.seed s.key s.slot s.parent s.version ticks s.index last s.root piece
+  let mut data := s.data
+  for p in shreds do
+    if (Shred.parse p).isData then
+      data := data.push p
+  if s.live then
+    let _ ← broadcast s.sock shreds s.nodes s.me s.key s.book s.next
+  return { s with root := root, index := s.index + (shreds.size / 2).toUInt64, data := data, count := s.count + shreds.size.toUInt64 }
+
+/-- The entries waiting, as one batch, chained on from the last entry, and sent. -/
+def Stream.flush (s : Stream) : IO Stream := do
+  if s.groups.size == 0 then
+    return s
+  let (batch, last) := Block.entries s.hash s.groups
+  { s with hash := last, groups := Array.emptyWithCapacity 16, bytes := 0 }.cut batch 0 false
+
+/-- `tx` (as sent) in the entries waiting: in the last, or a new one when that holds 64. -/
+def Stream.add (s : Stream) (tx : ByteArray) : Stream :=
+  let last : Array ByteArray := if h : 0 < s.groups.size then s.groups[s.groups.size - 1] else Array.emptyWithCapacity 0
+  if h : 0 < s.groups.size ∧ last.size < 64 then
+    { s with groups := s.groups.set (s.groups.size - 1) (last.push tx) (by omega), bytes := s.bytes + tx.size.toUInt64 }
+  else
+    { s with groups := s.groups.push ((Array.emptyWithCapacity 64 : Array ByteArray).push tx), bytes := s.bytes + 48 + tx.size.toUInt64 }
+
+/-- The bytes past which a batch of entries is sent: two sets' worth, less one transaction. -/
+def batchBytes : UInt64 := 2 * 30816 - 1232
+
+/-- Transactions arriving at the stream's `intake` (as sent): those that come within 10 ms of the first, or
+none if none comes before `till` (ms). -/
+def Stream.take (s : Stream) (till : UInt64) : IO (Array ByteArray) := do
+  let mut got : Array ByteArray := Array.emptyWithCapacity 64
+  let mut stop := till
+  repeat
+    let now ← Sys.nowMs
+    if now >= stop || got.size >= 4096 then
+      break
+    match ← s.intake.recv (stop - now) with
+    | none => pure ()
+    | some m =>
+      if got.size == 0 then
+        stop := min till (now + 10)
+      got := got.push m.data
+  return got
+
 /-- A block executed: the chain it leaves; why it cannot be a block (empty if it can: its bank hash is
 another matter); its signatures, and how many of them did not verify; the positions of the transactions
-that were charged (as a leader: that were chosen). -/
+that were charged (as a leader: that were chosen, of `stream.offered`); and as a leader, its block as made. -/
 structure Executed where
   chain : Chain
   error : String
   signatures : UInt64
   bad : UInt64
   kept : Array Nat
+  stream : Stream
 
 /-- Inflation as the features turned on after slot `since` leave it (`Features.inflation`). -/
 def inflationAfter (m : Snapshot.Manifest) (slots0 : Array UInt64) (since : UInt64) : ByteArray := Id.run do
@@ -870,8 +990,11 @@ def codeBudget : Nat := 268435456
 
 /-- Executes block `w` on its parent's chain `c`, over the final world, which it only reads. The chain it
 leaves has one layer more: what the block changed. The signature checkers, if any, check the block's
-signatures meanwhile. -/
-def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bool) (askChecker hearChecker : Array UInt64) : IO Executed := do
+signatures meanwhile. As a leader (`Options.choose`, and `stream0`), the block's transactions are those of
+`stream0.offered` that may go in, and more as they come until the stream's deadline; they go out in batches
+as they are chosen, and the block's blockhash and time are the stream's. -/
+def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bool) (askChecker hearChecker : Array UInt64)
+    (stream0 : Stream) : IO Executed := do
   let slot := w.slot
   let parent := c.slot
   let block := w.block
@@ -999,8 +1122,35 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
           done := done.insert k
   let mut costs := Leader.Costs.empty
   let mut entryBytes : UInt64 := 0
-  for ht : t in [0:block.transactions.size] do
-    let tx := block.transactions[t]'ht.upper
+  let streaming := o.choose && stream0.seed.size != 0
+  let mut stream := stream0
+  let mut candidates := block.transactions
+  let mut upto := 0
+  while upto < candidates.size || streaming do
+    if upto >= candidates.size then
+      -- (a leader: what was chosen goes out, and more is waited for, until the slot's time is up; those that
+      -- come are tried most fee for the block first)
+      stream ← stream.flush
+      let now ← Sys.nowMs
+      if now >= stream.deadline || stream.intake.base == 0 then
+        break
+      let got ← stream.take (min (now + 50) stream.deadline)
+      let mut parsed : Array Tx.Transaction := Array.emptyWithCapacity got.size
+      let mut keys : Array UInt64 := Array.emptyWithCapacity got.size
+      for b in got do
+        let p := (Tx.parseAt b 0).1
+        parsed := parsed.push p
+        keys := keys.push (Leader.priority p)
+      let came ← Sys.nowMs
+      for k in Leader.order keys do
+        if h : k < parsed.size ∧ k < got.size then
+          candidates := candidates.push (parsed[k]'h.1)
+          stream := { stream with offered := stream.offered.push (got[k]'h.2), times := stream.times.push came }
+      continue
+    let t := upto
+    upto := upto + 1
+    let tx := if h : t < candidates.size then candidates[t] else Tx.failed ""
+    let raw := if h : t < stream.offered.size then stream.offered[t] else ByteArray.empty
     let msg := tx.message
     -- its accounts: those it names, those it takes from address tables, the tables, and the code of its programs
     let mut keys := msg.keys
@@ -1042,14 +1192,14 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     let bank : Bank.Bank := ⟨{ machine with cap := capped }, accounts, (if known then msg.blockhash else latest), 5000⟩
     -- (as a leader: at most 64 accounts, not processed before, and room for its entry)
     let key := if o.cache || o.choose then Leader.key tx else 0
-    let size := if o.choose then tx.serialize.size.toUInt64 + 56 else 0
+    let size := if o.choose then raw.size.toUInt64 + 56 else 0
     if o.choose && (keys.size > 64 || done.contains key || entryBytes + size > Leader.entryBytesMost) then
       continue
     let receipt := bank.process tx false
     -- (as a leader: only what is charged, and fits in what is left of the block's limits; its estimated cost
     -- counts until it has run, its actual cost after)
     if o.choose then
-      let cost := Leader.cost tx receipt.limit (Leader.loadedLimit tx)
+      let cost := Leader.cost tx receipt.limit (Bank.budget msg keys).loadedLimit
       let allocated := Leader.allocated tx
       let writes := Leader.writable tx keys
       if !receipt.charged || !costs.fits cost allocated writes then
@@ -1057,6 +1207,9 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
       costs := costs.add (Leader.cost tx (min receipt.units receipt.limit) receipt.loaded) allocated writes
       done := done.insert key
       entryBytes := entryBytes + size
+      stream := stream.add raw
+      if stream.bytes >= batchBytes then
+        stream ← stream.flush
     if receipt.charged then
       kept := kept.push t
       if (o.cache || o.choose) && known then
@@ -1159,6 +1312,11 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
           IO.println s!"      data now {Hex.encode now.data}"
       Sys.exit 0
   -- ---- the block's end
+  -- (a leader's block: its blockhash is that of the entries sent, and it is made now, within the bounds)
+  let nowUs ← Sys.nowUs
+  let time := if block.producedAt != 0 then block.producedAt else max stream.low (min (nowUs * 1000) stream.high)
+  let block := if streaming then { block with blockhash := Sha256.hash stream.hash, producedAt := time } else block
+  stream := { stream with time := time }
   let mut closing : Array Sbpf.Account := Array.emptyWithCapacity 8
   -- the footer says when the block was produced: the clock takes the second, and an account keeps the nanoseconds
   let clockNow ← world.get Sbpf.clockSysvar
@@ -1168,9 +1326,9 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   -- them), and who made the previous block final (their roots advance)
   let certs := Alpenglow.parse block.certificates
   if certs.error != "" then
-    return ⟨c, certs.error, 0, 0, Array.emptyWithCapacity 0⟩
+    return ⟨c, certs.error, 0, 0, Array.emptyWithCapacity 0, noStream⟩
   if certs.rewardSlot != 0 && certs.rewardSlot + 8 != slot then
-    return ⟨c, s!"its footer rewards slot {certs.rewardSlot}, which is not eight slots back", 0, 0, Array.emptyWithCapacity 0⟩
+    return ⟨c, s!"its footer rewards slot {certs.rewardSlot}, which is not eight slots back", 0, 0, Array.emptyWithCapacity 0, noStream⟩
   -- (the vote accounts it credits, and for each the account and its state as the footer leaves it)
   let mut voteKeys : Array ByteArray := Array.emptyWithCapacity 1024
   let mut votes : Array (Sbpf.Account × Alpenglow.VoteState) := Array.emptyWithCapacity 1024
@@ -1358,7 +1516,7 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   machine := machine.trim codeBudget slot
   let next : Chain := ⟨slot, w.id, w.parent, block.parentId, bankHash, sum, block.blockhash, recent, supply, height, machine, manifest,
     leaderVotes, leaderCollectors, rankedOrder, rankedEpoch, owing, owingFrom, c.layers.push world.top, processed⟩
-  return ⟨next, "", signatures, bad, kept⟩
+  return ⟨next, "", signatures, bad, kept, stream⟩
 
 /-- Position in `tree` of the chain of block `id` of `slot`, or `Sbpf.notFound`. -/
 def chainAt (tree : Array Chain) (slot : UInt64) (id : ByteArray) : Nat := Id.run do
@@ -1387,66 +1545,67 @@ def aheadMost : Nat := 32
 
 When the schedule names this node to lead the slots of a window, it makes their blocks: each built on the
 one before, the first on the block that ended the window before, as soon as that block has been executed
-here. A block holds the transactions received (`--transactions`) that may go in (`Leader`): they are
-chosen by executing them all as a leader does, then the block of those chosen (a header, their entries, a
-footer and the tick that ends the slot) is executed like any other block, and its bank hash written in
-its footer. -/
+here. A block holds the transactions received (`--transactions`) that may go in (`Leader`), the most fee
+for the block they take first. It is made as it is executed (`step`, choosing, with a `Stream`): the header
+goes out at once, the transactions in batches as they are chosen, more taken as they come until the slot's
+time is up; then the footer with the bank hash and the tick that ends the slot. -/
 
 /-- The name this client gives in its blocks' footers. -/
 def producer : ByteArray := "lean-client".toUTF8
 
-/-- This node's block for `slot`, built on chain `c`, whose block's last set of shreds has root `chained`:
-made from what of `pool` (transactions as sent) may go in, at `at_` (nanoseconds; 0 for now), with the
-footer's certificates `certs` (empty for none), signed with `seed` (public key `key`), and executed. Returns its shreds, data then coding, set by set; the block, as one
-waiting that has been executed; and what executing it gave (`kept`: which of `pool` went in). -/
-def lead (world : World) (c : Chain) (o0 : Options) (seed key chained : ByteArray) (slot version at_ : UInt64)
-    (certs0 : ByteArray) (pool : Array ByteArray) : IO (Array ByteArray × Waiting × Executed) := do
+/-- This node's block for `stream.slot` on chain `c`, whose block's last set of shreds has root `chained`:
+made from what of `stream.offered` may go in (and, with an intake, what comes before the stream's deadline),
+at `at_` (nanoseconds; 0 for when it is done), with the footer's certificates `certs` (empty for none),
+executed, and sent as it is made if the stream is live. Returns the block, as one waiting that has been
+executed, and what executing it gave (`kept`: which of `stream.offered` went in; `stream`: the block as made,
+its data shreds in `data`). -/
+def lead (world : World) (c : Chain) (o0 : Options) (stream0 : Stream) (chained : ByteArray) (at_ : UInt64)
+    (certs0 : ByteArray) : IO (Waiting × Executed) := do
   -- (nothing said of each block made)
-  let o := { o0 with live := true }
+  let o := { o0 with live := true, choose := true }
   -- its time: within what validators allow, after the parent's and at most 400 ms a slot later
   let parentClock ← ({ world with below := c.layers, top := Held.empty 16 } : World).get nanosecondClock
   let parentNs := if parentClock.lamports != 0 then Wire.u64 parentClock.data 0
     else c.machine.clock.unixTimestamp * 1000000000
-  let now ← Sys.nowUs
-  let time := max (parentNs + 1) (min (if at_ != 0 then at_ else now * 1000) (parentNs + 400000000 * (slot - c.slot)))
   -- (no certificates: three absent ones)
   let certs := if certs0.size != 0 then certs0 else ((ByteArray.emptyWithCapacity 3).push 0 |>.push 0).push 0
-  let mut offered : Array Tx.Transaction := Array.emptyWithCapacity pool.size
-  for b in pool do
-    offered := offered.push (Tx.parseAt b 0).1
-  let block : Block.Contents := ⟨"", offered, Sha256.hash c.latest, ByteArray.empty, time, certs, c.id⟩
-  let w0 : Waiting := ⟨slot, c.slot, ByteArray.empty, version, Alpenglow.parse certs, true, block, true⟩
-  let chosen : Executed ← if pool.size == 0 then pure ⟨c, "", 0, 0, Array.emptyWithCapacity 0⟩
-    else step world c w0 { o with choose := true } false (Array.emptyWithCapacity 0) (Array.emptyWithCapacity 0)
-  -- those chosen, in entries of 64 at most, chained on from the parent's blockhash
-  let mut taken : Array Tx.Transaction := Array.emptyWithCapacity chosen.kept.size
-  let mut groups : Array (Array ByteArray) := Array.emptyWithCapacity (chosen.kept.size / 64 + 1)
-  let mut group : Array ByteArray := Array.emptyWithCapacity 64
-  for k in chosen.kept do
-    if h : k < pool.size then
-      if hk : k < offered.size then
-        taken := taken.push offered[k]
-      group := group.push pool[k]
-      if group.size == 64 then
-        groups := groups.push group
-        group := Array.emptyWithCapacity 64
-  if group.size != 0 then
-    groups := groups.push group
-  let (batch, last) := Block.entries c.latest groups
-  let w : Waiting := { w0 with block := { block with transactions := taken, blockhash := Sha256.hash last } }
-  let r0 ← step world c w o false (Array.emptyWithCapacity 0) (Array.emptyWithCapacity 0)
-  -- (executed again as a validator would, every one chosen must be charged again)
-  let r := if r0.error == "" && r0.kept.size != taken.size then { r0 with error := s!"{taken.size - r0.kept.size} of the transactions chosen were not charged when the block was executed" } else r0
-  let pieces := if groups.size == 0 then #[Block.header c.slot c.id, Block.footer r.chain.bankHash time producer certs]
-    else #[Block.header c.slot c.id, batch, Block.footer r.chain.bankHash time producer certs]
-  let (shreds, _) := Block.make seed key slot c.slot version chained last pieces
-  let mut data : Array ByteArray := Array.emptyWithCapacity shreds.size
-  for p in shreds do
-    if (Shred.parse p).isData then
-      data := data.push p
-  let id := Block.id data c.slot c.id
-  return (shreds, { w with id := id, block := { w.block with bankHash := r.chain.bankHash } },
-    { r with chain := { r.chain with id := id }, kept := chosen.kept })
+  -- the transactions offered, the most fee for the block first
+  let mut parsed : Array Tx.Transaction := Array.emptyWithCapacity stream0.offered.size
+  let mut keys : Array UInt64 := Array.emptyWithCapacity stream0.offered.size
+  for b in stream0.offered do
+    let p := (Tx.parseAt b 0).1
+    parsed := parsed.push p
+    keys := keys.push (Leader.priority p)
+  let mut offered : Array Tx.Transaction := Array.emptyWithCapacity parsed.size
+  let mut raws : Array ByteArray := Array.emptyWithCapacity parsed.size
+  let mut times : Array UInt64 := Array.emptyWithCapacity parsed.size
+  for k in Leader.order keys do
+    if h : k < parsed.size ∧ k < stream0.offered.size then
+      offered := offered.push (parsed[k]'h.1)
+      raws := raws.push (stream0.offered[k]'h.2)
+      times := times.push (if ht : k < stream0.times.size then stream0.times[k] else 0)
+  -- the header goes out first, chained to the parent's last set
+  let s0 := { stream0 with
+    parent := c.slot, root := chained, hash := c.latest, index := 0, offered := raws, times := times,
+    low := parentNs + 1, high := parentNs + 400000000 * (stream0.slot - c.slot) }
+  let s1 ← s0.cut (Block.header c.slot c.id) 0 false
+  let block : Block.Contents := ⟨"", offered, Sha256.hash c.latest, ByteArray.empty, (if at_ != 0 then max s0.low (min at_ s0.high) else 0),
+    certs, c.id⟩
+  let w0 : Waiting := ⟨stream0.slot, c.slot, ByteArray.empty, stream0.version, Alpenglow.parse certs, true, block, true⟩
+  let r ← step world c w0 o false (Array.emptyWithCapacity 0) (Array.emptyWithCapacity 0) s1
+  -- then the footer, with the bank hash, and the tick that ends the slot
+  let s2 ← r.stream.cut (Block.footer r.chain.bankHash r.stream.time producer certs) 64 false
+  let (tick, _) := Block.entries s2.hash #[#[]]
+  let s3 ← s2.cut tick 64 true
+  let id := Block.id s3.data c.slot c.id
+  let mut taken : Array Tx.Transaction := Array.emptyWithCapacity r.kept.size
+  for k in r.kept do
+    -- (those that came during the slot are not among `offered`; the block holds them by their bytes)
+    if h : k < s3.offered.size then
+      taken := taken.push (Tx.parseAt s3.offered[k] 0).1
+  let made := { block with
+    transactions := taken, blockhash := Sha256.hash r.stream.hash, bankHash := r.chain.bankHash, producedAt := r.stream.time }
+  return ({ w0 with id := id, block := made }, { r with chain := { r.chain with id := id }, stream := s3 })
 
 /-- Where each validator takes shreds, by identity, as the node's directory says: the address packed as
 `ip <<< 16 ||| port`. -/
@@ -1462,30 +1621,6 @@ def shredBook (nodeIp : UInt32) (nodePort : UInt16) : IO (Array (ByteArray × UI
       out := out.push (id, (ip.toUInt64 <<< 16) ||| port.toUInt64)
     at_ := RunBlock.findAt b key (at_ + 1)
   return out
-
-def addressOf (book : Array (ByteArray × UInt64)) (id : ByteArray) : UInt64 := Id.run do
-  for x in book do
-    if x.1 == id then
-      return x.2
-  return 0
-
-/-- Sends a block's shreds as its leader (`key`, at position `me` of the epoch's `nodes` in turbine order):
-each to the root of its tree, and to `next` (the leader four slots on; 0 for none). Returns how many shreds
-had a root with an address. -/
-def broadcast (sock : UInt64) (shreds : Array ByteArray) (nodes : Array Snapshot.Voter) (me : Nat) (key : ByteArray)
-    (book : Array (ByteArray × UInt64)) (next : UInt64) : IO Nat := do
-  let mut sent := 0
-  for p in shreds do
-    let h := Shred.parse p
-    let order := Turbine.tree nodes me (Turbine.rng key h.slot h.isData h.index true) 1
-    let root := if hr : 0 < order.size then (if hn : order[0] < nodes.size then nodes[order[0]].vote else ByteArray.empty) else ByteArray.empty
-    let addr := addressOf book root
-    if addr != 0 then
-      let _ ← Sys.sendTo sock (addr >>> 16).toUInt32 (addr &&& 0xFFFF).toUInt16 p
-      sent := sent + 1
-    if next != 0 && next != addr then
-      let _ ← Sys.sendTo sock (next >>> 16).toUInt32 (next &&& 0xFFFF).toUInt16 p
-  return sent
 
 /-- Position of `key` among `nodes` (their `vote` holds the identity), or `nodes.size`. -/
 def positionOf (nodes : Array Snapshot.Voter) (key : ByteArray) : Nat := Id.run do
@@ -1551,7 +1686,7 @@ def main : IO Unit := do
   let mut traceSlot : UInt64 := 0
   let mut identityFile := ""
   let mut shadow : UInt64 := 0
-  let mut transactionsPort : UInt16 := 0
+  let mut transactions := ""
   let mut i := 2
   while i < args.size do
     let a := RunProgram.part args i
@@ -1608,7 +1743,7 @@ def main : IO Unit := do
       else if a == "--shadow" then
         shadow := RunBlock.number v
       else if a == "--transactions" then
-        transactionsPort := (RunBlock.number v).toUInt16
+        transactions := v
       else
         fail s!"unknown option {a}\n{usage}"
       i := i + 2
@@ -1809,28 +1944,30 @@ def main : IO Unit := do
   let mut leadAt : UInt64 := 0
   let mut leadVersion : UInt64 := 0
   let mut leadReal := false
+  let mut leadWindow : UInt64 := 0
   let mut made : UInt64 := 0
   -- ---- with --transactions: those received for the blocks it leads, and when each came (ms)
-  let intake ← if transactionsPort != 0 then Sys.udpSocket else pure 0
-  if transactionsPort != 0 then
-    if Sys.isErr (← Sys.bind intake 0x7F000001 transactionsPort) then
-      fail s!"cannot take transactions on 127.0.0.1:{transactionsPort}"
-      return
-    Sys.setRecvBuffer intake 0x2000000
+  let opened : Option Ipc.Ring ← if transactions == "" then pure none else Ipc.Ring.openFile transactions 8192 4112
+  if transactions != "" && opened.isNone then
+    fail s!"cannot take transactions from {transactions}"
+    return
+  let intake : Ipc.Ring := match opened with
+    | some r => r
+    | none => noStream.intake
   let mut pool : Array ByteArray := Array.emptyWithCapacity 10000
   let mut poolAt : Array UInt64 := Array.emptyWithCapacity 10000
   -- (without --live, with --shadow: the transactions of the block led again last)
   let mut previous : Array Tx.Transaction := Array.emptyWithCapacity 0
   repeat
-    if transactionsPort != 0 then
+    if intake.base != 0 then
       let now ← Sys.nowMs
-      for _ in [0:4096] do
-        let got ← Sys.recvFromWith intake 4096 0x40
-        if got.data.size == 0 then
-          break
-        if pool.size < 10000 then
-          pool := pool.push got.data
-          poolAt := poolAt.push now
+      repeat
+        match ← intake.pop with
+        | none => break
+        | some m =>
+          if pool.size < 10000 then
+            pool := pool.push m.data
+            poolAt := poolAt.push now
       -- (a transaction's blockhash is good for about a minute: one held for two is dropped)
       if hp : 0 < poolAt.size then
         if now - poolAt[0] > 120000 then
@@ -1857,52 +1994,59 @@ def main : IO Unit := do
         bookAt := started
       -- (transactions only once the status cache holds the last 151 blocks: before, one already processed
       -- would not be known as such)
-      let offered := if leadChain.processed.size >= 151 then pool else Array.emptyWithCapacity 0
-      let (shreds, w, r) ← lead world leadChain o leadSeed leadKey leadRoot target leadVersion 0 ByteArray.empty offered
-      let mut data : Array ByteArray := Array.emptyWithCapacity shreds.size
-      for p in shreds do
-        if (Shred.parse p).isData then
-          data := data.push p
+      let ready := leadChain.processed.size >= 151
+      let offered := if ready then pool else Array.emptyWithCapacity 0
+      let me := positionOf nodes leadKey
+      -- (as the leader, the block goes out as it is made, and takes what comes until its slot's time is up: a
+      -- window's slots each end 200 ms after the one before, from when its first began, less 56 ms for the end of
+      -- the block to go out)
+      if target % 4 == 0 then
+        leadWindow := started
+      let start := Stream.start leadSeed leadKey target leadChain.slot leadVersion offered (if ready then poolAt else Array.emptyWithCapacity 0)
+      let stream := if !leadReal then start
+        else { start with
+          live := true, sock := shredSock, nodes := nodes, me := me, book := book,
+          next := addressOf book (LeaderSchedule.leaderAt leaders (target + 4)), intake := (if ready then intake else noStream.intake),
+          deadline := leadWindow + 200 * (target % 4 + 1) - 56 }
+      let (w, r) ← lead world leadChain o stream leadRoot 0 ByteArray.empty
+      let data := r.stream.data
       let check := Block.verify data leadKey 0 leadChain.latest leadRoot
       let ok := r.error == "" && check.error == ""
-      let me := positionOf nodes leadKey
       let took := (← Sys.nowMs) - started
       if leadReal && ok then
-        let next := addressOf book (LeaderSchedule.leaderAt leaders (target + 4))
-        let sent ← broadcast shredSock shreds nodes me leadKey book next
         -- kept like a block received: saved, held as executed, built on, and told of
         let _ ← Sys.writeFileMode s!"{blocksDir}/{target}.block" (RunBlock.pack { Block.failed "" with leader := leadKey } leadChain.latest leadRoot data) 0x1a4
         waiting := waiting.push w
         tree := tree.push r.chain
         tell sock votes (executedEvent w true)
         made := made + 1
-        IO.println s!"slot {target}: led, block {Base58.encode w.id} on slot {leadChain.slot}, {r.kept.size} of {offered.size} transactions, {shreds.size} shreds ({sent} to their roots), bank hash {Base58.encode r.chain.bankHash} · {took} ms"
-        -- (those that went in leave the pool)
-        if r.kept.size != 0 then
+        IO.println s!"slot {target}: led, block {Base58.encode w.id} on slot {leadChain.slot}, {r.kept.size} of {r.stream.offered.size} transactions, {r.stream.count} shreds, bank hash {Base58.encode r.chain.bankHash} · {took} ms"
+        -- (the pool: what was offered and did not go in)
+        if ready then
           let mut p : Array ByteArray := Array.emptyWithCapacity 10000
           let mut pa : Array UInt64 := Array.emptyWithCapacity 10000
           let mut j := 0
-          for hk : k in [0:pool.size] do
+          for hk : k in [0:r.stream.offered.size] do
             if hj : j < r.kept.size then
               if r.kept[j] == k then
                 j := j + 1
                 continue
-            p := p.push pool[k]
-            pa := pa.push (if h : k < poolAt.size then poolAt[k] else 0)
+            p := p.push r.stream.offered[k]
+            pa := pa.push (if h : k < r.stream.times.size then r.stream.times[k] else 0)
           pool := p
           poolAt := pa
         if (target + 1) % 4 != 0 then
           leadNext := target + 1
           leadChain := r.chain
           leadRoot := if hd : 0 < data.size then Block.rootOf data[data.size - 1] else ByteArray.empty
-          leadAt := started + 200
+          leadAt := 0
       else if leadReal then
-        IO.println s!"slot {target}: as its leader, could not make a valid block: {if r.error != "" then r.error else check.error}"
+        IO.println s!"slot {target}: as its leader, made and sent a block that is not valid: {if r.error != "" then r.error else check.error}"
       else
         let order := Turbine.tree nodes me (Turbine.rng leadKey target true 0 true) 1
         let root := if hr : 0 < order.size then (if hn : order[0] < nodes.size then nodes[order[0]].vote else ByteArray.empty) else ByteArray.empty
         let addr := addressOf book root
-        IO.println s!"slot {target}: as its leader this node would make block {Base58.encode w.id} on slot {leadChain.slot}: {r.kept.size} of {offered.size} transactions, {shreds.size} shreds, bank hash {Base58.encode r.chain.bankHash}, {if ok then "valid" else s!"NOT VALID ({if r.error != "" then r.error else check.error})"}, in {took} ms; its first shred to {Base58.encode root} at {if addr == 0 then "no known address" else s!"{Ip.toString (addr >>> 16).toUInt32}:{addr &&& 0xFFFF}"}"
+        IO.println s!"slot {target}: as its leader this node would make block {Base58.encode w.id} on slot {leadChain.slot}: {r.kept.size} of {offered.size} transactions, {r.stream.count} shreds, bank hash {Base58.encode r.chain.bankHash}, {if ok then "valid" else s!"NOT VALID ({if r.error != "" then r.error else check.error})"}, in {took} ms; its first shred to {Base58.encode root} at {if addr == 0 then "no known address" else s!"{Ip.toString (addr >>> 16).toUInt32}:{addr &&& 0xFFFF}"}"
     if (count != 0 && n == count) || (until_ != 0 && final.slot >= until_) then
       break
     -- (the vote service is told again every ten seconds, in case it started since)
@@ -2009,30 +2153,41 @@ def main : IO Unit := do
         fail s!"slot {w.slot}: the chain made final a block whose bank hash differs from the one worked out here. The state saved is that of slot {savedSlot}, and the blocks since are in {blocksDir}"
       else
         -- (without --live, --shadow N: every Nth block is made again from its own transactions, at its own time,
-        -- as this node would lead it, offered with the previous block's again; all its own must go in and none of
-        -- the others, and its bank hash be the block's own with the blockhash of the entries made)
-        let tried : Option (Executed × String × ByteArray) ← if live || shadow == 0 || n % shadow != 0 then pure none else do
+        -- as this node would lead it, offered with the previous block's again: none of those may go in, and the
+        -- block made, executed as a validator would execute it, must give the bank hash in its footer. With
+        -- --transactions, half its own come to the intake just before, to be taken while the block is made.)
+        let tried : Option (Executed × String × Executed × UInt64) ← if live || shadow == 0 || n % shadow != 0 then pure none else do
           let mut offered : Array ByteArray := Array.emptyWithCapacity (2 * w.block.transactions.size)
-          for tx in w.block.transactions do
-            offered := offered.push tx.serialize
+          let half := if intake.base != 0 then w.block.transactions.size / 2 else w.block.transactions.size
+          for hk : k in [0:w.block.transactions.size] do
+            if k < half then
+              offered := offered.push w.block.transactions[k].serialize
+            else
+              let _ ← intake.push 0 w.block.transactions[k].serialize
+          let mut earlier := Set64.create 8192
           for tx in previous do
             offered := offered.push tx.serialize
-          let (shreds, lw, lr) ← lead world final o leadSeed leadKey (Sbpf.zeros ByteArray.empty 32) w.slot w.version w.block.producedAt
-            w.block.certificates offered
-          let mut data : Array ByteArray := Array.emptyWithCapacity shreds.size
-          for p in shreds do
-            if (Shred.parse p).isData then
-              data := data.push p
-          let again ← step world final { w with block := { w.block with blockhash := lw.block.blockhash, bankHash := ByteArray.empty } } { o with live := true }
-            false (Array.emptyWithCapacity 0) (Array.emptyWithCapacity 0)
-          pure (some (lr, (Block.verify data leadKey 0 final.latest (Sbpf.zeros ByteArray.empty 32)).error, again.chain.bankHash))
-        let r ← step world final w o (n == 0) askChecker hearChecker
+            earlier := earlier.insert (Leader.key tx)
+          let start := Stream.start leadSeed leadKey w.slot final.slot w.version offered (Array.emptyWithCapacity 0)
+          let (lw, lr) ← lead world final o { start with intake := intake, deadline := (← Sys.nowMs) + 200 }
+            (Sbpf.zeros ByteArray.empty 32) w.block.producedAt w.block.certificates
+          let mut again_ : UInt64 := 0
+          for tx in lw.block.transactions do
+            if earlier.contains (Leader.key tx) then
+              again_ := again_ + 1
+          let replayed ← step world final { lw with block := { lw.block with bankHash := ByteArray.empty } } { o with live := true }
+            false (Array.emptyWithCapacity 0) (Array.emptyWithCapacity 0) noStream
+          pure (some (lr, (Block.verify lr.stream.data leadKey 0 final.latest (Sbpf.zeros ByteArray.empty 32)).error, replayed, again_))
+        let r ← step world final w o (n == 0) askChecker hearChecker noStream
         match tried with
         | none => pure ()
         | some lc =>
           let lr := lc.1
+          let replayed := lc.2.2.1
+          let again_ := lc.2.2.2
           previous := w.block.transactions
-          IO.println s!"slot {w.slot}: led again from its {w.block.transactions.size} transactions and the previous block's: {lr.kept.size} went in{if lr.kept.size == w.block.transactions.size then "" else " (NOT ALL ITS OWN, OR OTHERS TOO)"}; bank hash {if lr.chain.bankHash == lc.2.2 then "as the block's own" else "DIFFERS"}; {if lr.error != "" then lr.error else if lc.2.1 != "" then lc.2.1 else "the block is valid"}"
+          let same := lr.chain.bankHash == replayed.chain.bankHash && replayed.kept.size == lr.kept.size
+          IO.println s!"slot {w.slot}: led again from its {w.block.transactions.size} transactions and the previous block's, most fee first: {lr.kept.size.toUInt64 - again_} of its own went in, {again_} of the others{if again_ == 0 then "" else " (ALREADY PROCESSED)"}, in {lr.stream.count} shreds; executed as made, {if same then "the bank hash it states" else "A DIFFERENT BANK HASH"}; {if lr.error != "" then lr.error else if lc.2.1 != "" then lc.2.1 else "the block is valid"}"
         signaturesBad := signaturesBad + r.bad
         if checkers != 0 then
           signaturesChecked := signaturesChecked + r.signatures
@@ -2104,7 +2259,7 @@ def main : IO Unit := do
       let x := waiting[best]'hb
       waiting := waiting.set best { x with executed := true } hb
       let p := chainAt tree x.parent x.block.parentId
-      let r ← step world (if hp : p < tree.size then tree[p]'hp else final) x o false askChecker hearChecker
+      let r ← step world (if hp : p < tree.size then tree[p]'hp else final) x o false askChecker hearChecker noStream
       let valid := r.error == "" && r.chain.bankHash == x.block.bankHash
       tell sock votes (executedEvent x valid)
       if valid then

@@ -519,6 +519,11 @@ def mapMemory (len : UInt64) : IO UInt64 := do
   let p ← syscall 9 0 len 3 0x22 0xFFFFFFFFFFFFFFFF 0
   return if isErr p then 0 else p
 
+/-- Maps a file for reading and writing, shared with every process that maps it. Returns 0 on failure. -/
+def mapShared (fd len : UInt64) : IO UInt64 := do
+  let p ← syscall 9 0 len 3 1 fd 0
+  return if isErr p then 0 else p
+
 /-- Maps a whole file for reading. Returns 0 on failure. -/
 def mapFile (fd len : UInt64) : IO UInt64 := do
   let p ← syscall 9 0 len 1 2 fd 0

@@ -154,10 +154,10 @@ structure Config where
   net : String
   /-- Where every verified block is saved for `leansol replay --live` to execute; empty for nowhere. -/
   spool : String
-  /-- The UDP port transactions are taken on over QUIC (advertised in gossip), or 0 for none; and the port on
-  127.0.0.1 they are passed on to (`leansol replay --live --transactions`), or 0 for none. -/
+  /-- The UDP port transactions are taken on over QUIC (advertised in gossip), or 0 for none; and the file of
+  the ring they are passed on in (`Ipc.Ring.openFile`, `leansol replay --live --transactions`), or "" for none. -/
   tpuPort : UInt16
-  transactionsPort : UInt16
+  transactions : String
 
 /-- A tile's memory, all of it at once (`Rt.arena`): one region of `mib` MiB, mapped and touched when the
 tile starts, from which everything it ever holds is allocated. What it holds cannot grow past it. -/

@@ -95,6 +95,21 @@ def create (slots slotSize : UInt64) (w : Waiter) : IO Ring := do
   let base ← Sys.mmapShared (4096 + slots * slotSize)
   return ⟨base, slots - 1, slotSize, w⟩
 
+/-- A ring between processes that do not share a parent, kept in the file at `path` (made if it is not there;
+best on a file system in memory, such as /dev/shm), its waiter on the first page: each side opens it alike.
+None if the file cannot be had. -/
+def openFile (path : String) (slots slotSize : UInt64) : IO (Option Ring) := do
+  let fd ← Sys.openFile path 0x42
+  if Sys.isErr fd then
+    return none
+  let size := 8192 + slots * slotSize
+  Sys.truncate fd size
+  let base ← Sys.mapShared fd size
+  Sys.close fd
+  if base == 0 then
+    return none
+  return some ⟨base + 4096, slots - 1, slotSize, ⟨base⟩⟩
+
 /-- Publishes a message. Returns false (and counts a drop) when the ring is full. -/
 def push (r : Ring) (tag : UInt64) (data : ByteArray) : IO Bool := do
   let h ← Mem.load64 r.base

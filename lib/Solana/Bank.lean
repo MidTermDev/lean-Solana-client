@@ -451,6 +451,98 @@ def isBuiltin (key : ByteArray) : Bool :=
   key == Sbpf.systemProgram || key == Sbpf.computeBudgetProgram || key == Sbpf.loaderId
   || key == loaderV1 || key == loaderV2 || key == loaderV4 || key == secp256k1Program || key == ed25519Program
 
+/-- What a transaction asks to run with: its compute-unit limit, heap and account data it may load, its
+priority fee (lamports), and the signatures it pays for (its own and those its precompile instructions
+check); or why it may not run (`error`). `keys` are its accounts, those of its tables after its own. -/
+structure Budget where
+  error : String
+  limit : UInt64
+  heap : UInt64
+  loadedLimit : UInt64
+  priority : UInt64
+  signatures : UInt64
+
+def Budget.refused (why : String) : Budget := ⟨why, 0, 0, 0, 0, 0⟩
+
+def budget (msg : Tx.Message) (keys : Array ByteArray) : Budget := Id.run do
+  let mut limit : UInt64 := 0
+  let mut limitSet := false
+  let mut price : UInt64 := 0
+  let mut priceSet := false
+  let mut heap : UInt64 := 32768
+  let mut heapAt := Sbpf.notFound
+  let mut loadedSet := false
+  -- how much account data the transaction may load: 64 MiB unless it says otherwise
+  let mut loadedLimit : UInt64 := 67108864
+  let mut signatures := msg.signers.toUInt64
+  for h : i in [0:msg.instructions.size] do
+    let ix := msg.instructions[i]'h.upper
+    let program := keyAt keys ix.program
+    if program == Sbpf.computeBudgetProgram then
+      let tag := Wire.u8 ix.data 0
+      let invalid := s!"InstructionError({i}, InvalidInstructionData)"
+      if tag == 1 && ix.data.size >= 5 then
+        if heapAt != Sbpf.notFound then
+          return Budget.refused s!"DuplicateInstruction({i})"
+        heap := Wire.u32 ix.data 1
+        heapAt := i
+      else if tag == 2 && ix.data.size >= 5 then
+        if limitSet then
+          return Budget.refused s!"DuplicateInstruction({i})"
+        limit := Wire.u32 ix.data 1
+        limitSet := true
+      else if tag == 3 && ix.data.size >= 9 then
+        if priceSet then
+          return Budget.refused s!"DuplicateInstruction({i})"
+        price := Wire.u64 ix.data 1
+        priceSet := true
+      else if tag == 4 && ix.data.size >= 5 then
+        if loadedSet then
+          return Budget.refused s!"DuplicateInstruction({i})"
+        if Wire.u32 ix.data 1 == 0 then
+          return Budget.refused "InvalidLoadedAccountsDataSizeLimit"
+        loadedSet := true
+        loadedLimit := min (Wire.u32 ix.data 1) 67108864
+      else
+        return Budget.refused invalid
+    else if program == ed25519Program || program == secp256k1Program || program == secp256r1Program then
+      -- signatures these programs verify are paid for like the transaction's own
+      signatures := signatures + Wire.u8 ix.data 0
+  if heapAt != Sbpf.notFound && (heap < 32768 || heap > 262144 || heap % 1024 != 0) then
+    return Budget.refused s!"InstructionError({heapAt}, InvalidInstructionData)"
+  -- A version-1 message carries its budget itself: a mask saying which settings are present, then the
+  -- settings. What is absent is zero (the heap: the usual 32 KiB), and the priority fee is a sum, not a price.
+  let mut feeGiven : UInt64 := 0
+  if msg.v1 then
+    let mask := Wire.u32 msg.config 0
+    let mut o := 4
+    limit := 0
+    limitSet := true
+    loadedLimit := 0
+    if mask &&& 3 != 0 then
+      feeGiven := Wire.u64 msg.config o
+      o := o + 8
+    if mask &&& 4 != 0 then
+      limit := Wire.u32 msg.config o
+      o := o + 4
+    if mask &&& 8 != 0 then
+      loadedLimit := min (Wire.u32 msg.config o) 67108864
+      o := o + 4
+    if mask &&& 16 != 0 then
+      heap := Wire.u32 msg.config o
+      if heap < 32768 || heap > 262144 || heap % 1024 != 0 then
+        return Budget.refused "InvalidTransactionConfig"
+  if !limitSet then
+    -- by default: 200,000 units per instruction, 3,000 for those of built-in programs
+    for ix in msg.instructions do
+      limit := limit + (if isBuiltin (keyAt keys ix.program) then 3000 else 200000)
+  if limit > 1400000 then
+    limit := 1400000
+
+  let priority := if msg.v1 then feeGiven
+    else if price > 0xFFFFFFFFFFFFFFFF / 1400000 then 0xFFFFFFFFFFFFFFFF else (price * limit + 999999) / 1000000
+  return ⟨"", limit, heap, loadedLimit, priority, signatures⟩
+
 /-- Applies a transaction to the bank. With `verify`, the signatures are checked first. -/
 def Bank.process (bank : Bank) (tx : Tx.Transaction) (verify : Bool) : Receipt := Id.run do
   let msg := tx.message
@@ -541,83 +633,16 @@ def Bank.process (bank : Bank) (tx : Tx.Transaction) (verify : Bool) : Receipt :
       return refuse bank "BlockhashNotFound"
 
   -- 2. the compute budget the transaction asks for
-  let mut limit : UInt64 := 0
-  let mut limitSet := false
-  let mut price : UInt64 := 0
-  let mut priceSet := false
-  let mut heap : UInt64 := 32768
-  let mut heapAt := Sbpf.notFound
-  let mut loadedSet := false
-  -- how much account data the transaction may load: 64 MiB unless it says otherwise
-  let mut loadedLimit : UInt64 := 67108864
-  let mut signatures := msg.signers.toUInt64
-  for h : i in [0:msg.instructions.size] do
-    let ix := msg.instructions[i]'h.upper
-    let program := keyAt keys ix.program
-    if program == Sbpf.computeBudgetProgram then
-      let tag := Wire.u8 ix.data 0
-      let invalid := s!"InstructionError({i}, InvalidInstructionData)"
-      if tag == 1 && ix.data.size >= 5 then
-        if heapAt != Sbpf.notFound then
-          return refuse bank s!"DuplicateInstruction({i})"
-        heap := Wire.u32 ix.data 1
-        heapAt := i
-      else if tag == 2 && ix.data.size >= 5 then
-        if limitSet then
-          return refuse bank s!"DuplicateInstruction({i})"
-        limit := Wire.u32 ix.data 1
-        limitSet := true
-      else if tag == 3 && ix.data.size >= 9 then
-        if priceSet then
-          return refuse bank s!"DuplicateInstruction({i})"
-        price := Wire.u64 ix.data 1
-        priceSet := true
-      else if tag == 4 && ix.data.size >= 5 then
-        if loadedSet then
-          return refuse bank s!"DuplicateInstruction({i})"
-        if Wire.u32 ix.data 1 == 0 then
-          return refuse bank "InvalidLoadedAccountsDataSizeLimit"
-        loadedSet := true
-        loadedLimit := min (Wire.u32 ix.data 1) 67108864
-      else
-        return refuse bank invalid
-    else if program == ed25519Program || program == secp256k1Program || program == secp256r1Program then
-      -- signatures these programs verify are paid for like the transaction's own
-      signatures := signatures + Wire.u8 ix.data 0
-  if heapAt != Sbpf.notFound && (heap < 32768 || heap > 262144 || heap % 1024 != 0) then
-    return refuse bank s!"InstructionError({heapAt}, InvalidInstructionData)"
-  -- A version-1 message carries its budget itself: a mask saying which settings are present, then the
-  -- settings. What is absent is zero (the heap: the usual 32 KiB), and the priority fee is a sum, not a price.
-  let mut feeGiven : UInt64 := 0
-  if msg.v1 then
-    let mask := Wire.u32 msg.config 0
-    let mut o := 4
-    limit := 0
-    limitSet := true
-    loadedLimit := 0
-    if mask &&& 3 != 0 then
-      feeGiven := Wire.u64 msg.config o
-      o := o + 8
-    if mask &&& 4 != 0 then
-      limit := Wire.u32 msg.config o
-      o := o + 4
-    if mask &&& 8 != 0 then
-      loadedLimit := min (Wire.u32 msg.config o) 67108864
-      o := o + 4
-    if mask &&& 16 != 0 then
-      heap := Wire.u32 msg.config o
-      if heap < 32768 || heap > 262144 || heap % 1024 != 0 then
-        return refuse bank "InvalidTransactionConfig"
-  if !limitSet then
-    -- by default: 200,000 units per instruction, 3,000 for those of built-in programs
-    for ix in msg.instructions do
-      limit := limit + (if isBuiltin (keyAt keys ix.program) then 3000 else 200000)
-  if limit > 1400000 then
-    limit := 1400000
+  let asked := budget msg keys
+  if asked.error != "" then
+    return refuse bank asked.error
+  let limit := asked.limit
+  let heap := asked.heap
+  let loadedLimit := asked.loadedLimit
+  let priority := asked.priority
+  let signatures := asked.signatures
 
   -- 3. the fee: per signature, plus the price offered for every unit of the limit, in millionths of a lamport
-  let priority := if msg.v1 then feeGiven
-    else if price > 0xFFFFFFFFFFFFFFFF / 1400000 then 0xFFFFFFFFFFFFFFFF else (price * limit + 999999) / 1000000
   let fee := if priority > 0xFFFFFFFFFFFFFFFF - bank.lamportsPerSignature * signatures then 0xFFFFFFFFFFFFFFFF
     else bank.lamportsPerSignature * signatures + priority
   -- programs deployed through the loader are run from their accounts
