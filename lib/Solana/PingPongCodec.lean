@@ -143,4 +143,18 @@ theorem pong_is_encodePong (seed pubkey ping : ByteArray) (hp : pubkey.size = 32
     (hh : (pongHash (ping.extract 36 68)).size = 32) (hs : (Ed25519.sign seed pubkey (pongHash (ping.extract 36 68))).size = 64) :
     pong seed pubkey ping = encodePong ⟨pubkey, pongHash (ping.extract 36 68), Ed25519.sign seed pubkey (pongHash (ping.extract 36 68)), hp, hh, hs⟩ := rfl
 
+/-- The kind `Repair.ping` writes for a request of kind `asked`, as a `UInt32` below 3. -/
+def pingKind (asked : UInt64) : UInt32 := if asked == 11 then 1 else if asked == 12 || asked == 13 then 2 else 0
+
+theorem pingKind_lt (asked : UInt64) : pingKind asked < 3 := by
+  unfold pingKind; split <;> (try split) <;> decide
+
+/-- The existing `Repair.ping` writes exactly what `encodePing` writes for the ping it describes. -/
+theorem ping_is_encodePing (asked : UInt64) (seed pubkey token : ByteArray) (hp : pubkey.size = 32)
+    (ht : token.size = 32) (hs : (Ed25519.sign seed pubkey token).size = 64) :
+    ping asked seed pubkey token
+      = encodePing ⟨pingKind asked, pubkey, token, Ed25519.sign seed pubkey token, pingKind_lt asked, hp, ht, hs⟩ := by
+  unfold ping encodePing pingKind
+  split <;> (try split) <;> rfl
+
 end Repair
