@@ -224,12 +224,11 @@ structure Program where
   code : Array UInt64
   /-- No instruction names a register above 10 (so running one need not check). -/
   tidy : Bool
-  /-- Where the program's translation into machine code starts (`Solana.Jit`), or 0 if it has none. -/
+  /-- Where the way into the program's machine code is (`Solana.Jit`), or 0 if it has none. -/
   native : UInt64
-  /-- For each instruction, whether the translation can be entered there. -/
+  /-- For each instruction, whether a jump or call goes there (`Jit.starts`): where runs end. -/
   starts : ByteArray
-  /-- How many times the program has run since it was loaded, while it waits to be translated (`settled`
-  once the question is closed). -/
+  /-- How many times the program has run since it was loaded (`settled`: never to be translated). -/
   uses : Nat
   deriving Inhabited
 
@@ -475,28 +474,64 @@ def curveBytes (written : UInt64) (p : Ed25519.Point) : ByteArray :=
 
 def settled : Nat := 0xFFFFFFFF
 
-/-- Translates a program into machine code where that can be run (`Solana.Jit`): on a processor that has
-what the translation uses, for the versions whose instructions it knows (0 and 3), and never under the
-official Lean toolchain, where `Fast.codeLoad` declines. The program is otherwise unchanged, and means
-the same either way. -/
+/-- Gives a program a stretch of addresses for its machine code (`Solana.Jit`), with the way in written
+and nothing translated yet: its parts are translated as they first run. Only on a processor that has what
+the translation uses, for the versions whose instructions it knows (0 and 3), and never under the
+official Lean toolchain, where `Fast.codeReserve` declines. The program is otherwise unchanged, and
+means the same either way. -/
 def Program.translated (p : Program) : Program :=
-  if !Fast.compiled || !Fast.anyShift || p.error != "" || !p.tidy || (p.version != 0 && p.version != 3) then
+  if !Fast.compiled || !Fast.anyShift || p.error != "" || !p.tidy || (p.version != 0 && p.version != 3)
+      || p.count == 0 || p.count > 0x1000000 || !(Jit.frameSafe p.code) then
     { p with uses := settled }
   else
-    let (code, starts) := Jit.compile p.code p.syscalls p.calls p.count p.entry (p.version == 3) p.textAddr p.roRegion
-    let at_ := Fast.codeLoad code
-    if at_ == 0 then { p with uses := settled } else { p with native := at_, starts := starts, uses := settled }
+    let base := Fast.codeReserve (Jit.sizeOf p.count)
+    let (head, _, _) := Jit.entry p.count p.roRegion
+    if base == 0 || head.size > Jit.tableAt || Fast.codeWrite base head == 0 then { p with uses := settled }
+    else { p with native := base + Jit.entryAt.toUInt64, starts := Jit.starts p.code p.syscalls p.calls p.count (p.version == 3) }
 
-/-- Translating takes about as long as interpreting sixteen instructions for each one translated, and
-most programs on a chain run a handful of times in an hour. So a program met while following the
-chain is translated only once it has run often enough to pay for that: twice, and once more for every
-4,096 instructions it has. -/
+/-- Translates the run of `p` that begins at instruction `pc` (`Jit.trace`), adds it to the program's
+machine code, notes in its table where it is, points every jump that waited for it there, and notes the
+jumps of its own that wait. False if it does not fit or could not be written. -/
+def Program.extend (p : Program) (pc : Nat) : Bool := Id.run do
+  let base := p.native - Jit.entryAt.toUInt64
+  let (_, dispatch, leave) := Jit.entry p.count p.roRegion
+  let fill := Fast.codeRead base
+  let coldFill := Fast.codeRead (base + 8)
+  let (run, cold, waiting) := Jit.trace p.code p.syscalls p.calls p.starts p.count pc (p.version == 3) p.textAddr base
+    fill.toNat coldFill.toNat dispatch leave
+  let next := (fill + run.size.toUInt64 + 15) / 16 * 16
+  let coldNext := coldFill + cold.size.toUInt64
+  let pending := (Jit.pendingAt p.count).toUInt64
+  let mut ok := next <= (Jit.coldOf p.count).toUInt64 && coldNext <= (Jit.sizeOf p.count).toUInt64
+    && Fast.codeWrite (base + fill) run != 0 && Fast.codeWrite (base + coldFill) cold != 0
+    && Fast.codeWrite (base + Jit.tableAt.toUInt64 + 4 * pc.toUInt64) (Fast.push32 ByteArray.empty (fill - Jit.tableAt.toUInt64)) != 0
+    && Fast.codeWrite base (Fast.push64 (Fast.push64 ByteArray.empty next) coldNext) != 0
+  -- the jumps that waited for this run, newest first
+  let mut stub := if ok then Fast.codeRead (base + pending + 4 * pc.toUInt64) &&& 0xFFFFFFFF else 0
+  let mut left := p.count
+  while ok && stub != 0 && left != 0 do
+    let note := Fast.codeRead (base + stub + Jit.stubNote.toUInt64)
+    let site := note &&& 0xFFFFFFFF
+    ok := Fast.codeWrite (base + site) (Fast.push32 ByteArray.empty (fill - (site + 4))) != 0
+    stub := note >>> 32
+    left := left - 1
+  ok := ok && Fast.codeWrite (base + pending + 4 * pc.toUInt64) (Fast.push32 ByteArray.empty 0) != 0
+  -- and those of its own that wait
+  for hw : w in [0:waiting.size / 2] do
+    have : w < waiting.size / 2 := hw.upper
+    let target := waiting[2 * w]'(by omega)
+    let at_ := waiting[2 * w + 1]'(by omega)
+    ok := ok && Fast.codeWrite (base + pending + 4 * target) (Fast.push32 ByteArray.empty at_) != 0
+  return ok
+
+/-- Notes that a program has run once more; the first time, gives it its stretch for machine code. -/
 def Program.used (p : Program) : Program :=
-  if p.native != 0 || p.uses == settled then p
-  else if p.uses + 1 >= 2 + p.count / 4096 then p.translated
-  else { p with uses := p.uses + 1 }
+  if p.uses == settled then p
+  else if p.native == 0 then p.translated
+  else { p with uses := if p.uses < 0xFFFFFFF0 then p.uses + 1 else p.uses }
 
-/-- Loads a program: parses it, and translates it at once if this machine can run the translation. -/
+/-- Loads a program: parses it, and makes it ready to be translated as it runs, if this machine can run
+the translation. -/
 def load (image : ByteArray) : Program := (parse image).translated
 
 -- ------------------------------------------------------------------- memory
@@ -956,6 +991,47 @@ def Machine.add (m : Machine) (id : ByteArray) (p : Program) : Machine := Id.run
 
 /-- Where the program registered under `id` is in `programs`, or `notFound`. -/
 def Machine.find (m : Machine) (id : ByteArray) : Nat := keyAt m.index m.ids id
+
+/-- Keeps the programs' translated machine code within `budget` bytes, by pick-two eviction (as Agave's
+program cache does, and as toly suggested): while there is more, of two programs with code, picked at
+random, the one that has run less often gives its code back (`Jit.empty`) and starts counting again. It
+keeps its stretch of addresses, so every machine that shares the program can still use it: whatever runs
+again is translated again. `seed` picks. -/
+def Machine.trim (m : Machine) (budget : Nat) (seed : UInt64) : Machine := Id.run do
+  let mut held : Array Nat := Array.emptyWithCapacity 256
+  let mut total : UInt64 := 0
+  for hi : i in [0:m.programs.size] do
+    let p := m.programs[i]'hi.upper
+    if p.native != 0 then
+      let bytes := Jit.held (p.native - Jit.entryAt.toUInt64) p.count
+      if bytes != 0 then
+        held := held.push i
+        total := total + bytes
+  let mut programs := m.programs
+  let mut r := seed ||| 1
+  while total > budget.toUInt64 && held.size >= 2 do
+    r := r ^^^ (r <<< 13)
+    r := r ^^^ (r >>> 7)
+    r := r ^^^ (r <<< 17)
+    let one := (r % held.size.toUInt64).toNat
+    let two := ((r >>> 32) % held.size.toUInt64).toNat
+    if h : one < held.size ∧ two < held.size then
+      let a := held[one]'h.1
+      let b := held[two]'h.2
+      let usesA := if ha : a < programs.size then (programs[a]'ha).uses else 0
+      let usesB := if hb : b < programs.size then (programs[b]'hb).uses else 0
+      let (victim, at_) := if usesA <= usesB then (a, one) else (b, two)
+      if hv : victim < programs.size then
+        let p := programs[victim]'hv
+        let base := p.native - Jit.entryAt.toUInt64
+        let bytes := Jit.held base p.count
+        if Jit.empty base p.count then
+          total := total - bytes
+          programs := programs.set victim { p with uses := 0 } hv
+      -- (out of the running either way: the last takes its place)
+      let last := if hl : held.size - 1 < held.size then held[held.size - 1]'hl else 0
+      held := (if hs : at_ < held.size then held.set at_ last hs else held).pop
+  return { m with programs := programs }
 
 /-- The account that stands for a deployed program when it is passed to another program. -/
 def programAccount (id : ByteArray) : Account :=

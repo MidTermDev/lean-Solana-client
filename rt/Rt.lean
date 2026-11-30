@@ -84,6 +84,10 @@ def memoTable : UInt64 := 0x20000018
 def arenaMode : UInt64 := 0x20000020
 /-- where the arena starts (its end is `heapEnd`) -/
 def arenaStart : UInt64 := 0x20000028
+/-- Machine code made while running (`Fast.codeReserve`): where it can be run, and (8 bytes on) where the
+same memory can be written. Its first 16 bytes there hold the memory file's descriptor and how much of it
+is handed out. -/
+def codeArena : UInt64 := 0x20000030
 def freeLists : UInt64 := 0x20000100
 def chunkSize : UInt64 := 0x400000
 def bigThreshold : UInt64 := 0x100000
@@ -578,19 +582,60 @@ def memoPut (key value : UInt64) : IO UInt64 := do
   Mem.store64 (slot + 32) value
   return value
 
-/-- `Fast.codeLoad`: a copy of an array's bytes in memory that may be executed (and no longer written);
-its address, or 0 if the system will not give such memory. -/
-def codeLoad (code : UInt64) : IO UInt64 := do
-  let size ← Mem.load64 (code + 8)
+/-- How many bytes of addresses machine code may take in all (memory is used only where it is written). -/
+def codeArenaSize : UInt64 := 0x4000000000
+
+/-- `Fast.codeReserve`: `size` bytes of addresses for machine code, which read as zeros until written;
+their address, or 0 if the system will not give them. All of it is one memory file mapped twice, once to
+be run and once to be written, so that no page is ever both writable and runnable and writing costs no
+system call. -/
+def codeReserve (size : UInt64) : IO UInt64 := do
+  let mut run ← Mem.load64 codeArena
+  if run == 0 then
+    Mem.store64 scratch 0x0065646f632d636c                      -- the file's name: "lc-code"
+    let fd ← Sys.syscall 319 scratch 1 0 0 0 0
+    if fd >= errorFloor then
+      return 0
+    if (← Sys.syscall 77 fd codeArenaSize 0 0 0 0) != 0 then
+      return 0
+    run ← Sys.syscall 9 0 codeArenaSize 5 0x4001 fd 0
+    let write ← Sys.syscall 9 0 codeArenaSize 3 0x4001 fd 0
+    if run >= errorFloor || write >= errorFloor then
+      return 0
+    Mem.store64 codeArena run
+    Mem.store64 (codeArena + 8) write
+    Mem.store64 write fd
+    Mem.store64 (write + 8) 4096
+  let write ← Mem.load64 (codeArena + 8)
+  let used ← Mem.load64 (write + 8)
   let len := (size + 4095) &&& errorFloor
-  let p ← Sys.syscall 9 0 len 3 0x22 0xFFFFFFFFFFFFFFFF 0
-  if size == 0 || p >= errorFloor then
+  if size == 0 || used + len > codeArenaSize then
     return 0
-  Mem.copy p (code + 24) size
-  let r ← Sys.syscall 10 p len 5 0 0 0
-  if r != 0 then
+  Mem.store64 (write + 8) (used + len)
+  return run + used
+
+/-- `Fast.codeWrite`: copies an array's bytes to `at_`, through the writable mapping; `at_`, or 0 if `at_`
+is not machine code's. -/
+def codeWrite (at_ code : UInt64) : IO UInt64 := do
+  let size ← Mem.load64 (code + 8)
+  let run ← Mem.load64 codeArena
+  if run == 0 || at_ < run + 4096 || at_ + size > run + codeArenaSize then
     return 0
-  return p
+  Mem.copy (at_ - run + (← Mem.load64 (codeArena + 8))) (code + 24) size
+  return at_
+
+/-- `Fast.codeRead`: the eight bytes at `at_`. -/
+def codeRead (at_ : UInt64) : IO UInt64 := Mem.load64 at_
+
+/-- `Fast.codeDiscard`: the memory behind pages of machine code goes back to the system (a hole punched
+in the file), and they read as zeros again; the addresses stay set aside. -/
+def codeDiscard (at_ size : UInt64) : IO UInt64 := do
+  let run ← Mem.load64 codeArena
+  if run == 0 || at_ < run + 4096 then
+    return 0
+  let fd ← Mem.load64 (← Mem.load64 (codeArena + 8))
+  let r ← Sys.syscall 285 fd 3 (at_ - run) ((size + 4095) &&& errorFloor) 0 0
+  return if r == 0 then at_ else 0
 
 /-- `Fast.run`: calls the code at `addr` with the addresses of the contents of `cpu` (64-bit words),
 `mem` and `ro` (bytes). The code may change the first two, so each is first made the only reference

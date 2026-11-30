@@ -139,15 +139,26 @@ def anyShift : Bool := cpuBits &&& 0x100 != 0
 
 -- ------------------------------------------------------- machine code made while the program runs
 --
--- A program can write machine code into a byte array and have the processor run it. These two functions
--- are the whole of that door. Plain Lean has no such door, and here they do nothing: `codeLoad` answers
--- 0 ("this machine will not run it") and whoever asked carries on the way it would on such a machine.
+-- A program can write machine code and have the processor run it. These functions are the whole of that
+-- door. Plain Lean has no such door, and here they do nothing: `codeReserve` answers 0 ("this machine will
+-- not run code made here") and whoever asked carries on the way it would on such a machine.
 
-/-- Makes `code`'s bytes executable: the address of a copy of them that the processor may run, or 0 if it
-may not. -/
-def codeLoad (code : ByteArray) : UInt64 := if code.size == 0 then 0 else 0
+/-- Sets aside `size` bytes of addresses for machine code, which read as zeros until written: their
+address, or 0 if this machine will not run code made here. -/
+def codeReserve (size : Nat) : UInt64 := if size == 0 then 0 else 0
 
-/-- Calls the code at `entry` (an address inside something `codeLoad` returned) with the addresses of the
+/-- Writes `bytes` at `at_`, inside what `codeReserve` set aside, where the processor may then run them.
+Returns `at_`, or 0 if it could not. -/
+def codeWrite (at_ : UInt64) (bytes : ByteArray) : UInt64 := if bytes.size == 0 then 0 else 0
+
+/-- The eight bytes at `at_`, inside what `codeReserve` set aside. -/
+def codeRead (at_ : UInt64) : UInt64 := if at_ == 0 then 0 else 0
+
+/-- Gives back the memory behind `size` bytes at `at_` (a whole number of pages, inside what `codeReserve`
+set aside), which then read as zeros again. Returns `at_`, or 0 if it could not. -/
+def codeDiscard (at_ : UInt64) (size : Nat) : UInt64 := if size == 0 then 0 else 0
+
+/-- Calls the code at `entry` (an address inside something `codeReserve` set aside) with the addresses of the
 words of `cpu` and of the bytes of `mem` and `ro`, and returns `cpu` and `mem` as that code left them.
 What the code does is up to whoever wrote its bytes; all this promises is that nothing but `cpu` and
 `mem` is changed. -/

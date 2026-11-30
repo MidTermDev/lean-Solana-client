@@ -835,6 +835,9 @@ structure Executed where
   signatures : UInt64
   bad : UInt64
 
+/-- How many bytes of programs' translated machine code are kept. -/
+def codeBudget : Nat := 268435456
+
 /-- Executes block `w` on its parent's chain `c`, over the final world, which it only reads. The chain it
 leaves has one layer more: what the block changed. The signature checkers, if any, check the block's
 signatures meanwhile. -/
@@ -1255,6 +1258,8 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     IO.println s!"  the block's {Base58.encode block.bankHash}  {if bankHash == block.bankHash then "MATCH" else "(differs)"}{if hearChecker.size == 0 then "" else if bad == 0 then " · signatures valid" else s!" · {bad} SIGNATURES DO NOT VERIFY"}"
   if o.follow && block.bankHash.size == 32 then
     bankHash := block.bankHash
+  -- the programs' machine code, kept within its budget (`Sbpf.Machine.trim`)
+  machine := machine.trim codeBudget slot
   let next : Chain := ⟨slot, w.id, w.parent, block.parentId, bankHash, sum, block.blockhash, recent, supply, height, machine, manifest,
     leaderVotes, leaderCollectors, rankedOrder, rankedEpoch, owing, owingFrom, c.layers.push world.top⟩
   return ⟨next, "", signatures, bad⟩

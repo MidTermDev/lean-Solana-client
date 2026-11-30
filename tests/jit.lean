@@ -3,8 +3,8 @@ import Encoding.Hex
 
 /-! Programs as machine code (`Solana.Jit`) against the interpreter.
 
-Compiled by leanc, a program is translated into x86-64 code when it is
-loaded and run that way; under the official toolchain nothing is, and the
+Compiled by leanc, a program is translated into x86-64 code a run at a
+time, as it first reaches each part, and run that way; under the official toolchain nothing is, and the
 interpreter does everything. So the expected output of this test, which
 the official toolchain wrote, is what the interpreter makes of 1,500 random
 programs, and leanc's output is what the machine code makes of them: equal
@@ -202,10 +202,17 @@ def main : IO Unit := do
   IO.println s!"translated exactly where it should be: {translatedAsExpected}"
 
   -- The translation itself is plain Lean, so both compilers must write the same bytes.
-  let (code, starts) := Jit.compile #[0x00000000000000b7, 0x0000000000000095] #[0, 0] #[0, 0] 2 0 false (Sbpf.programStart + 64) 1
-  IO.println s!"mov r0, 0; exit: {code.size} bytes of machine code, entered at {Hex.encode starts}"
-  IO.println s!"  its last 64: {Hex.encode (code.extract (code.size - 64) code.size)}"
+  let (head, dispatch, leave) := Jit.entry 2 1
+  let (run, cold, _) := Jit.trace #[0x00000000000000b7, 0x0000000000000095] #[0, 0] #[0, 0] ByteArray.empty 2 0 false
+    (Sbpf.programStart + 64) 0 (Jit.startOf 2) (Jit.coldOf 2) dispatch leave
+  IO.println s!"mov r0, 0; exit: a way in of {head.size} bytes (dispatch at {dispatch}, out at {leave}); the run from 0: {Hex.encode run}, and apart: {Hex.encode cold}"
   let image ← IO.FS.readBinFile "tests/programs/counter.so"
   let p := Sbpf.parse image
-  let (code, starts) := Jit.compile p.code p.syscalls p.calls p.count p.entry (p.version == 3) p.textAddr p.roRegion
-  IO.println s!"counter.so: {p.count} instructions, {code.size} bytes, {Hex.encode (Sha256.hash code)}, blocks {Hex.encode (Sha256.hash starts)}"
+  let (_, dispatch, leave) := Jit.entry p.count p.roRegion
+  let starts := Jit.starts p.code p.syscalls p.calls p.count (p.version == 3)
+  let mut runs := ByteArray.empty
+  for pc in [0:p.count] do
+    let (run, cold, _) := Jit.trace p.code p.syscalls p.calls starts p.count pc (p.version == 3) p.textAddr 0
+      (Jit.startOf p.count) (Jit.coldOf p.count) dispatch leave
+    runs := runs ++ run ++ cold
+  IO.println s!"counter.so: {p.count} instructions; a run from each: {runs.size} bytes, {Hex.encode (Sha256.hash runs)}"

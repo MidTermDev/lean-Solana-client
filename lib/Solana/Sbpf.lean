@@ -327,18 +327,23 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
   -- below does, for as long as nothing unusual comes up, and comes back naming the instruction that it
   -- left undone; the loop carries that one out and hands back. Reads of the program's file are limited
   -- to what the file really holds: the loop reads zeros beyond it, the translation must not go there.
-  let native := if m.interpret then 0 else p.native
-  let starts := p.starts
+  let mut native := if m.interpret then 0 else p.native
+  -- (the instruction a run was last translated for: the code must not come back missing it again)
+  let mut translatedAt := count
   if native != 0 then
     let held := if p.elf.size > p.roFile then p.roLow + (p.elf.size - p.roFile) else p.roLow
     regs := Jit.prepare regs budget heapSize input.len p.roRegion p.roLow (if p.roHigh < held then p.roHigh else held) p.roFile
     -- (of the input, the translation is given one stretch at a time: the one last used)
     regs := Jit.window regs heapSize (input.stretch 0)
   repeat
-    -- (`starts` has an entry for each instruction and a last one, 0, past them)
-    if hn : native != 0 ∧ pc < starts.size then
-      if starts[pc]'(hn.2) != 0 then
-        regs := ((regs.set Jit.cPc pc.toUInt64 (by decide)).set Jit.cUnits units (by decide)).set Jit.cCalls calls (by decide)
+    -- The machine code is entered at any instruction it can carry out; it comes back at one it cannot,
+    -- or at one where nothing has been translated yet: then the run that begins there is translated and
+    -- the code entered again.
+    if hn : native != 0 ∧ pc < count then
+      have hpc : pc < code.size ∧ pc < p.syscalls.size ∧ pc < p.calls.size := by omega
+      if Jit.classOf (code[pc]'hpc.1) pc count (p.syscalls[pc]'hpc.2.1) (p.calls[pc]'hpc.2.2) v3 < 2 then
+        regs := ((((regs.set Jit.cPc pc.toUInt64 (by decide)).set Jit.cUnits units (by decide)).set Jit.cCalls calls (by decide))
+          ).set Jit.cMissing 0 (by decide)
         let (cpu, memory) := Fast.run native regs.toArray mem p.elf
         mem := memory
         -- (the translation changes words of `cpu`, never how many there are)
@@ -350,6 +355,15 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
         pc := (regs[Jit.cPc]'(by decide)).toNat
         units := regs[Jit.cUnits]'(by decide)
         calls := regs[Jit.cCalls]'(by decide)
+        if regs[Jit.cMissing]'(by decide) != 0 then
+          if hq : pc < count then
+            have hqc : pc < code.size ∧ pc < p.syscalls.size ∧ pc < p.calls.size := by omega
+            if Jit.classOf (code[pc]'hqc.1) pc count (p.syscalls[pc]'hqc.2.1) (p.calls[pc]'hqc.2.2) v3 < 2 then
+              if pc != translatedAt && p.extend pc then
+                translatedAt := pc
+                continue
+              -- (no room, or refused: the rest of this run is the interpreter's)
+              native := 0
     if units >= budget then
       status := budgetExceeded
       break

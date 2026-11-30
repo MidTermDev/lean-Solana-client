@@ -735,14 +735,14 @@ def Bank.process (bank : Bank) (tx : Tx.Transaction) (verify : Bool) : Receipt :
   if error == "" && loaderTouched then
     -- programs this transaction deployed, upgraded or closed
     after := after.withPrograms keys true
-  -- 7. the programs that ran have run once more: those that have now run often enough are translated
-  -- into machine code (`Sbpf.Program.used`)
+  -- 7. the programs that ran have run once more (`Sbpf.Program.used`: the first time, they are made ready
+  -- to be translated as they run)
   for frame in st.trace do
     let which := after.machine.find frame.program
     let m := after.machine
     if h : which < m.programs.size then
       let p := m.programs[which]
-      if p.native == 0 && p.uses != Sbpf.settled then
+      if p.uses != Sbpf.settled then
         after := { after with machine := { m with programs := m.programs.set which p.used } }
   -- for whoever is looking into a failure: how the machine stopped, in its own words
   let why := if error == "" then "" else s!"status {st.status}, r0 {st.r0}: {st.detail}"
