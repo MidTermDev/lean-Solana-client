@@ -212,6 +212,9 @@ def publish (st : State) (sh : Shared) : IO Unit := do
     m.set (M.versions + 2 * i + 1) count
 
 def gossipTile (sh : Shared) (cfg : Config) : IO Unit := do
+  -- (the store, at most `storeCap` records, with room for the new one being filled when the old is flushed)
+  Tile.arena "gossip" 256
+  Tile.lock "gossip"
   let mut st := State.create storeCap
   let rnd ← IO.getRandomBytes 8
   let mut rng := Wire.u64 rnd 0 ||| 1

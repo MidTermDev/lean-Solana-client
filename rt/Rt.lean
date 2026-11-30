@@ -80,6 +80,10 @@ def heapCur : UInt64 := 0x20000008
 def heapEnd : UInt64 := 0x20000010
 def scratch : UInt64 := 0x20000040
 def memoTable : UInt64 := 0x20000018
+/-- 1 once the process's memory is its arena (`arena`): the allocator never asks the system for more. -/
+def arenaMode : UInt64 := 0x20000020
+/-- where the arena starts (its end is `heapEnd`) -/
+def arenaStart : UInt64 := 0x20000028
 def freeLists : UInt64 := 0x20000100
 def chunkSize : UInt64 := 0x400000
 def bigThreshold : UInt64 := 0x100000
@@ -163,6 +167,10 @@ def panicMsg (msg line : UInt64) : IO Unit := do
 -- is most of their cost). Anything larger goes straight to mmap/munmap.
 -- `free` is always told the size that was requested, so objects carry no
 -- allocator header.
+--
+-- A tile instead takes all its memory at once (`arena`): one region, mapped and touched when the tile
+-- starts. Every class, however large, is then carved from it and freed back to its list, nothing is
+-- unmapped, and the system is never asked again, so the tile's memory is constant from its first moment.
 
 def mmapAnon (len : UInt64) : IO UInt64 := do
   let p ← Sys.syscall 9 0 len 3 0x22 0xFFFFFFFFFFFFFFFF 0
@@ -184,13 +192,16 @@ def largeSlot (cls : UInt64) : UInt64 := Id.run do
     i := i + 1
   return freeLists + i * 8
 
-/-- Carves `cls` bytes off the current chunk, starting a new chunk if needed. -/
+/-- Carves `cls` bytes off the current chunk, starting a new chunk if needed (in an arena there is no
+other chunk: running out of it is running out of memory). -/
 def bump (cls : UInt64) : IO UInt64 := do
   let cur ← Mem.load64 heapCur
   let endp ← Mem.load64 heapEnd
   if cur != 0 && cur + cls <= endp then
     Mem.store64 heapCur (cur + cls)
     return cur
+  if (← Mem.load64 arenaMode) != 0 then
+    panic 7 0
   let chunk ← mmapAnon chunkSize
   Mem.store64 heapCur (chunk + cls)
   Mem.store64 heapEnd (chunk + chunkSize)
@@ -209,7 +220,8 @@ def alloc (size : UInt64) : IO UInt64 := do
     return p
   -- From here on, objects are placed so that the bytes of an array (which start 24 bytes in) begin on a
   -- 64-byte boundary: a vector instruction then never straddles two cache lines.
-  if sz > hugeThreshold then
+  let arena := (← Mem.load64 arenaMode) != 0
+  if sz > hugeThreshold && !arena then
     let p ← mmapAnon (((sz + 4095) &&& errorFloor) + 4096)
     return p + 40
   let cls := largeClass sz
@@ -219,7 +231,7 @@ def alloc (size : UInt64) : IO UInt64 := do
     let next ← Mem.load64 head
     Mem.store64 slot next
     return head
-  if sz >= bigThreshold then
+  if sz >= bigThreshold && !arena then
     let p ← mmapAnon (cls + 4096)
     return p + 40
   let p ← bump (cls + 64)
@@ -233,13 +245,29 @@ def free (p size : UInt64) : IO Unit := do
     Mem.store64 p head
     Mem.store64 slot p
     return
-  if sz > hugeThreshold then
+  -- (a huge block mapped on its own is exactly its size, not its class's: it goes back to the system, even
+  -- from an arena; one carved from the arena is its class's size and is kept)
+  let start ← Mem.load64 arenaStart
+  if sz > hugeThreshold && ((← Mem.load64 arenaMode) == 0 || p < start || p >= (← Mem.load64 heapEnd)) then
     let _ ← Sys.syscall 11 (p - 40) (((sz + 4095) &&& errorFloor) + 4096) 0 0 0 0
     return
   let slot := largeSlot (largeClass sz)
   let head ← Mem.load64 slot
   Mem.store64 p head
   Mem.store64 slot p
+
+/-- Makes the process's memory one region of `size` bytes, mapped and touched now (MAP_POPULATE): from
+here on everything is allocated from it and freed back to it, and the system is never asked for more.
+For a tile, right after `fork`. False if the system will not give the region. -/
+def arena (size : UInt64) : IO Bool := do
+  let p ← Sys.syscall 9 0 size 3 0x8022 0xFFFFFFFFFFFFFFFF 0
+  if p > errorFloor then
+    return false
+  Mem.store64 heapCur p
+  Mem.store64 heapEnd (p + size)
+  Mem.store64 arenaStart p
+  Mem.store64 arenaMode 1
+  return true
 
 -- ------------------------------------------------------- ByteArray / String
 
@@ -523,7 +551,7 @@ last key that landed in it. -/
 def memoSlot (key : UInt64) : IO UInt64 := do
   let mut t ← Mem.load64 memoTable
   if t == 0 then
-    t ← mmapAnon 3145728
+    t ← alloc 3145728
     Mem.store64 memoTable t
   let h ← Mem.load64 (key + 24)
   return t + ((h ^^^ (h >>> 29)) &&& 0xFFFF) * 48

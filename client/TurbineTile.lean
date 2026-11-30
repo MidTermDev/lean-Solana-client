@@ -16,7 +16,9 @@ and hands the rest to the block tile.
 
 def turbineTile (sh : Shared) : IO Unit := do
   Sys.dieWithParent
+  Tile.arena "turbine" 64
   let port ← Udp.over sh.tvuSock 200 64 Xdp.Port.off sh.ring
+  Tile.lock "turbine"
   repeat
     let d ← port.recv
     if d.data.size != 0 then

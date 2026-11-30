@@ -12,8 +12,10 @@ the gossip tile queues, a batch at a time. Neither looks inside a packet.
 -/
 
 def netRx (sh : Shared) : IO Unit := do
+  Tile.arena "net-rx" 64
   let n := sh.toVerify.size
   let mut port ← Udp.over sh.sock 500 64 sh.xdp sh.ring
+  Tile.lock "net-rx"
   if h : n ≠ 0 then
     let mut count : UInt64 := 0
     -- waits of 500 ms in a row in which nothing came
@@ -46,7 +48,9 @@ def netRx (sh : Shared) : IO Unit := do
 
 def netTx (sh : Shared) : IO Unit := do
   -- (it only sends: no receives of its own waiting on the socket net-rx reads)
+  Tile.arena "net-tx" 64
   let mut port ← Udp.over sh.sock 500 0 sh.xdp sh.ring
+  Tile.lock "net-tx"
   repeat
     if port.xdp.queues.size != 0 && (← sh.metrics.get M.xdpOff) != 0 then
       port ← Udp.over sh.sock 500 0 Xdp.Port.off sh.ring

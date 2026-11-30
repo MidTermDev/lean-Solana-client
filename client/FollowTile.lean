@@ -48,6 +48,8 @@ structure Slot where
   scheduled : Bool
   /-- when its first shred arrived (ms) -/
   began : UInt64
+  /-- the bytes of shreds it holds (none once it is done) -/
+  bytes : UInt64
   deriving Inhabited
 
 -- The shared table of verified blocks: 256 entries of 256 bytes, indexed by slot.
@@ -100,11 +102,39 @@ def arrived (shreds : Array ByteArray) (k : Nat) : Bool := if h : k < shreds.siz
 
 def emptyGroup : Group := ⟨ByteArray.empty, Vector.replicate 32 ByteArray.empty, 0, false⟩
 
+/-- The most a follow tile holds of slots not yet whole: its memory is fixed (`Tile.arena`), so what
+arrives must fit, however much of it a leader sends. -/
+def shredBudget : UInt64 := 160 * 1048576
+
+/-- Room for `need` more bytes within `shredBudget`, the slot at `keep` (which holds `own`) aside: the
+oldest slots not yet whole are given up first. The slots, how many were given up, and whether it fits. -/
+def makeRoom (slots : Array Slot) (keep : Nat) (own need : UInt64) : Array Slot × UInt64 × Bool := Id.run do
+  let mut out := slots
+  let mut total := own
+  for h : i in [0:out.size] do
+    if i != keep then
+      total := total + (out[i]'h.upper).bytes
+  let mut dropped : UInt64 := 0
+  while total + need > shredBudget do
+    let mut oldest := out.size
+    for h : i in [0:out.size] do
+      let x := out[i]'h.upper
+      if i != keep && !x.done && x.bytes != 0 && (if ho : oldest < out.size then x.slot < (out[oldest]'ho).slot else true) then
+        oldest := i
+    if ho : oldest < out.size then
+      let x := out[oldest]
+      total := total - x.bytes
+      out := out.set oldest { x with done := true, data := Array.emptyWithCapacity 0, groups := Array.emptyWithCapacity 0, bytes := 0 } ho
+      dropped := dropped + 1
+    else
+      return (out, dropped, false)
+  return (out, dropped, true)
+
 /-- A slot with nothing received yet. If the schedule covers it, its leader is known before any shred arrives,
 and only that key's signature will do. -/
 def newSlot (schedule : ByteArray) (slot now : UInt64) : Slot :=
   let leader := LeaderSchedule.leaderAt schedule slot
-  ⟨slot, leader, Array.replicate 1024 ByteArray.empty, 0, Shred.maxData, Array.emptyWithCapacity 32, false, false, false, false, leader.size == 32, now⟩
+  ⟨slot, leader, Array.replicate 1024 ByteArray.empty, 0, Shred.maxData, Array.emptyWithCapacity 32, false, false, false, false, leader.size == 32, now, 0⟩
 
 /-- The data shreds `[32 g, 32 g + 32)` of a slot. -/
 def groupData (s : Slot) (g : Nat) : Array ByteArray := Id.run do
@@ -191,7 +221,7 @@ def finish (m : Ipc.Metrics) (seenBase : UInt64) (spool : String) (s : Slot) (ca
     else Block.verifyWith shreds s.leader 0 ByteArray.empty ByteArray.empty true
   let t1 ← Sys.nowMs
   -- its shreds are no longer needed
-  let closed := { s with done := true, data := Array.emptyWithCapacity 0, groups := Array.emptyWithCapacity 0 }
+  let closed := { s with done := true, data := Array.emptyWithCapacity 0, groups := Array.emptyWithCapacity 0, bytes := 0 }
   if r.error != "" then
     -- A block whose signer is not among the nodes known so far (the first moments after starting,
     -- before gossip has named everyone) has not been shown to be wrong: it could not be checked.
@@ -240,6 +270,8 @@ open Follow in
 /-- Receives shreds from the turbine tile and turns them into verified blocks. -/
 def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO Unit := do
   Sys.dieWithParent
+  -- (the shreds it holds, up to `shredBudget`, and the work of checking and rebuilding them)
+  Tile.arena "follow" 256
   let m := sh.metrics
   let mut slots : Array Slot := Array.emptyWithCapacity 64
   let mut checkedWaiting : UInt64 := 0
@@ -248,6 +280,7 @@ def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO
   let _ ← Sys.bind sock 0 0
   Sys.setRecvBuffer sock 4194304
   let port ← Udp.over sock 20 64 Xdp.Port.off sh.ring
+  Tile.lock "follow"
   let mut snap ← Directory.read sh.directory
   let mut turn := which.toUInt64
   -- keys that led recently, newest first, then every key known from gossip
@@ -261,6 +294,8 @@ def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO
   let mut extended : UInt64 := 0
   -- whom repair asks first: those that answered it last time
   let mut repairPeers : Array RunBlock.Peer := Array.emptyWithCapacity 16
+  -- when the signer of a slot's shreds was last looked for among every key known (no schedule)
+  let mut searched : UInt64 := 0
   repeat
     let now ← Sys.nowMs
     if now - refreshed > 3000 then
@@ -303,22 +338,33 @@ def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO
         -- what came is filed with the rest (checked whole when the block is), and the sets rebuilt; a slot
         -- still short is asked again while it is recent
         let mut next := { s with asked := now - s.began >= 3000 }
-        let mut came := 0
+        let mut need : UInt64 := 0
         for hi : i in [0:got.shreds.size] do
           let p := got.shreds[i]'hi.upper
           if p.size != 0 && !(arrived next.data i) then
-            next := put next i p (Shred.parse p).flags
-            came := came + 1
+            need := need + p.size.toUInt64
+        -- (within the budget like anything else; a slot it cannot fit waits to be fetched by the executor)
+        let (made, given, fits) := makeRoom slots late next.bytes need
+        let mut came := 0
+        if fits then
+          slots := made
+          m.add M.slotsIncomplete given
+          for hi : i in [0:got.shreds.size] do
+            let p := got.shreds[i]'hi.upper
+            if p.size != 0 && !(arrived next.data i) then
+              next := put next i p (Shred.parse p).flags
+              came := came + 1
         if came != 0 then
-          next := { next with unchecked := true, unknown := false }
-          let (settled, shreds, sets) := settle next
+          next := { next with unchecked := true, unknown := false, bytes := next.bytes + need }
+          let (settled0, shreds, sets) := settle next
+          let settled := { settled0 with bytes := settled0.bytes + shreds * Shred.dataPayload.toUInt64 }
           m.add M.shredsRecovered shreds
           m.add M.setsRecovered sets
           next ← finish m sh.seenBase cfg.spool settled (leaders ++ known)
           if next.done then
             m.add M.slotsRepaired 1
             next := { next with asked := true }
-        slots := slots.set late next h.left
+        slots := if hl : late < slots.size then slots.set late next hl else slots
     match ← ring.recv 50 with
     | none => pure ()
     | some msg =>
@@ -327,31 +373,20 @@ def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO
       let root := msg.data.extract (msg.data.size - 32) msg.data.size
       let h := Shred.parse p
       -- far behind what has already been seen: a late or replayed shred
+      -- Nothing is kept for a shred, and the newest slot does not move, until it is shown to be the leader's:
+      -- a forged one costs one signature check and leaves no trace.
       if h.ok && h.version == cfg.shredVersion && h.fecSet % 32 == 0 && h.slot + 48 > newest then
-        if h.slot > newest then
-          newest := h.slot
         -- the slot's record: the one it has, or a new one
         let mut at_ := slots.size
         for hr : i in [0:slots.size] do
           if (slots[i]'hr.upper).slot == h.slot then
             at_ := i
-        if at_ >= slots.size && h.slot >= covered && cfg.stateDir != "" && now - extended >= 10000 then
+        let fresh := at_ >= slots.size
+        if fresh && h.slot >= covered && cfg.stateDir != "" && now - extended >= 10000 then
           extended := now
           schedule ← LeaderSchedule.extend schedule s!"{cfg.stateDir}/live" 0
           covered := (LeaderSchedule.covers schedule).2
         let mut s := if hi : at_ < slots.size then slots[at_] else newSlot schedule h.slot now
-        if hi : at_ >= slots.size ∧ slots.size >= 48 then
-          -- make room: the new one takes the place of the oldest
-          at_ := 0
-          let mut least := (slots[0]'(by omega)).slot
-          for hr : i in [0:slots.size] do
-            have hk : i < slots.size := hr.upper
-            if slots[i].slot < least then
-              at_ := i
-              least := slots[i].slot
-          if hk : at_ < slots.size then
-            if !slots[at_].done then
-              m.add M.slotsIncomplete 1
         let g := (h.fecSet / 32).toNat
         let mut repeated := false
         if hg : g < s.groups.size then
@@ -372,13 +407,13 @@ def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO
             -- the first shred of this set: its root must be signed by the slot's leader
             if s.leader.size == 32 then
               accept := Ed25519.verify s.leader (p.extract 0 64) root
-            else
+            else if schedule.size == 0 && now - searched >= 250 then
+              -- with no schedule at all, the signer is looked for among the keys known, four times a second at most
+              searched := now
               let candidates := leaders ++ known
               let who := Block.signer candidates 0 (p.extract 0 64) root
               accept := who < candidates.size
-              if !accept then
-                s := { s with unknown := true }
-              else
+              if accept then
                 let leader := candidates.extract who (who + 32)
                 s := { s with leader := leader }
                 let mut next := leader
@@ -386,11 +421,19 @@ def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO
                   if i < 255 && leaders.extract (32 * i) (32 * i + 32) != leader then
                     next := next ++ leaders.extract (32 * i) (32 * i + 32)
                 leaders := next
+            else
+              -- the schedule names no leader for this slot (or the search's turn has not come): not ours to take
+              accept := false
             if accept then
               group := { group with root := root }
           else if accept then
             accept := root == group.root
-          if !accept then
+          -- and room for it, within the tile's budget
+          let (made, given, fits) := makeRoom slots at_ s.bytes p.size.toUInt64
+          if accept && fits then
+            slots := made
+            m.add M.slotsIncomplete given
+          if !accept || !fits then
             m.add M.shredsRejected 1
           else
             if h.isData then
@@ -398,13 +441,28 @@ def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO
             else if hc : (h.parentOffset == 32 && h.flags == 32) ∧ h.size.toNat < 32 then
               -- a coding shred of a 32 + 32 set, filed by its position
               group := { group with code := group.code.set h.size.toNat p hc.2, codeCount := group.codeCount + 1 }
-            s := { s with groups := if hg : g < groups.size then groups.set g group else groups }
+            s := { s with groups := if hg : g < groups.size then groups.set g group else groups, bytes := s.bytes + p.size.toUInt64 }
             -- the set is rebuilt as soon as 32 of its 64 are here: with a third of each set not coming
             -- by turbine, waiting for the rest would wait for what never comes
             let (next, n) := rebuild s g
-            s := next
+            s := { next with bytes := next.bytes + n * Shred.dataPayload.toUInt64 }
             if n != 0 then
               m.add M.shredsRecovered n
               m.add M.setsRecovered 1
             s ← finish m sh.seenBase cfg.spool s (leaders ++ known)
-        slots := if hi : at_ < slots.size then slots.set at_ s else slots.push s
+            if h.slot > newest then
+              newest := h.slot
+            -- kept: a new record takes the place of the oldest when there are 48
+            if fresh && slots.size >= 48 then
+              let mut oldest := 0
+              for hr : i in [0:slots.size] do
+                have hk : i < slots.size := hr.upper
+                if hz : oldest < slots.size then
+                  if slots[i].slot < slots[oldest].slot then
+                    oldest := i
+              if hk : oldest < slots.size then
+                if !slots[oldest].done then
+                  m.add M.slotsIncomplete 1
+                slots := slots.set oldest s hk
+            else
+              slots := if hi : at_ < slots.size then slots.set at_ s else slots.push s

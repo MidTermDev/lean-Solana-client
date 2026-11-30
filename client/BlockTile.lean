@@ -24,11 +24,13 @@ def setKey (m : Ipc.Metrics) (at_ : Nat) (key : ByteArray) : IO Unit := do
 
 def blockTile (sh : Shared) (cfg : Config) : IO Unit := do
   Sys.dieWithParent
+  Tile.arena "block" 256
   let m := sh.metrics
   let sock ← Sys.udpSocket
   let _ ← Sys.bind sock 0 0
   Sys.setRecvBuffer sock 8388608
   let port ← Udp.over sock 20 64 Xdp.Port.off sh.ring
+  Tile.lock "block"
   -- keys that led recently, newest first: the next leader is usually one of them
   let mut leaders := ByteArray.emptyWithCapacity (32 * 64)
   let mut lastSlot : UInt64 := 0

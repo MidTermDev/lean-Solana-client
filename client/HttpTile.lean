@@ -24,6 +24,9 @@ def httpIndex : String :=
   "  /metrics        Prometheus metrics\n"
 
 def httpTile (sh : Shared) (cfg : Config) : IO Unit := do
+  -- (one request at a time; the largest answer is the list of every node)
+  Tile.arena "http" 128
+  Tile.lock "http"
   let text := "text/plain; charset=utf-8"
   repeat
     let conn ← Sys.accept sh.httpFd

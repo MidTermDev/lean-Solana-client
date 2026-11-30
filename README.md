@@ -979,6 +979,20 @@ flowchart LR
 | **http** (optional) | serves `/metrics` and `/nodes.json` from the shared pages | [`client/HttpTile.lean`](client/HttpTile.lean) |
 | **supervisor** | forks the tiles, watches them, draws the dashboard from shared counters | [`client/Main.lean`](client/Main.lean) |
 
+#### Fixed memory, locked by the kernel
+
+Each tile takes all its memory once, when it starts: one region (`Rt.arena`, mapped and touched at once),
+from which the allocator carves everything the tile ever holds and to which it returns what is freed. The
+rings between tiles are mapped and touched before the tiles start. Once a tile is set up, a seccomp filter
+(`Sys.forbidNewMemory`) makes the kernel refuse it any new memory: `mmap`, `mremap` and `brk` fail. So a
+tile's memory is fixed from its first moment and nothing it receives can make it grow; it can only run out,
+which every table is sized not to: the gossip store holds at most 400,000 records, a follow tile at most 48
+slots and 160 MiB of shreds (the oldest unfinished slot is given up first), the rings a fixed number of
+messages. A shred costs at most one signature check and leaves no trace unless its slot's scheduled leader
+signed it: a forged one cannot create a slot, move the follow tile's newest slot, or send it looking
+through every key gossip knows. Lean's kernel proves that no input can index out of bounds, overflow a
+word or miss a case.
+
 #### How datagrams move
 
 Every UDP port, the node's and those of the vote service, repair and the executor's fetchers, is a [`Udp.Port`](lib/Net/Udp.lean), served one of three ways, chosen with `--net` for the node and automatically elsewhere:

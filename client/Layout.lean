@@ -147,6 +147,19 @@ structure Config where
   /-- Where every verified block is saved for `leansol replay --live` to execute; empty for nowhere. -/
   spool : String
 
+/-- A tile's memory, all of it at once (`Rt.arena`): one region of `mib` MiB, mapped and touched when the
+tile starts, from which everything it ever holds is allocated. What it holds cannot grow past it. -/
+def Tile.arena (name : String) (mib : UInt64) : IO Unit := do
+  if !(← Rt.arena (mib * 1048576)) then
+    IO.eprintln s!"leansol: the {name} tile cannot have its {mib} MiB"
+    Sys.exit 1
+
+/-- And once the tile is set up (its rings and sockets mapped), the kernel refuses it any new memory from
+then on (`Sys.forbidNewMemory`). -/
+def Tile.lock (name : String) : IO Unit := do
+  if !(← Sys.forbidNewMemory) then
+    IO.eprintln s!"leansol: the {name} tile could not be locked to its memory (no seccomp?); it runs unlocked"
+
 /-- The shared mappings and the socket, inherited by every tile across `fork`. -/
 structure Shared where
   metrics : Ipc.Metrics

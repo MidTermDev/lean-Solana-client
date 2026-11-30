@@ -193,9 +193,10 @@ def arg (i : Nat) : IO String := do
 
 -- ------------------------------------------------------------ shared memory
 
-/-- Anonymous memory that stays shared across `fork`: the substrate for IPC. -/
+/-- Anonymous memory that stays shared across `fork`: the substrate for IPC. Touched as it is mapped
+(MAP_POPULATE), so that it is all there from the start and nothing is faulted in later. -/
 def mmapShared (len : UInt64) : IO UInt64 := do
-  let p ← syscall 9 0 len 3 0x21 0xFFFFFFFFFFFFFFFF 0
+  let p ← syscall 9 0 len 3 0x8021 0xFFFFFFFFFFFFFFFF 0
   if isErr p then
     IO.eprintln "mmap(MAP_SHARED) failed"
     exit 1
@@ -359,6 +360,40 @@ def recvFromWith (fd : UInt64) (max : Nat) (flags : UInt64) : IO Datagram := do
 /-- Receives one datagram of at most `max` bytes. On timeout or error the
 returned datagram is empty. -/
 def recvFrom (fd : UInt64) (max : Nat) : IO Datagram := recvFromWith fd max 0
+
+/-- One classic-BPF instruction (`struct sock_filter`) at index `i` of the program at `f`. -/
+def filterAt (f i code jt jf k : UInt64) : IO Unit := do
+  Mem.store16 (f + i * 8) code
+  Mem.store8 (f + i * 8 + 2) jt
+  Mem.store8 (f + i * 8 + 3) jf
+  Mem.store32 (f + i * 8 + 4) k
+
+/-- From now on the kernel refuses this process (and anything it forks) any new memory: `mmap`, `mremap`
+and `brk` fail with ENOMEM, by a seccomp filter that cannot be lifted. For a tile whose memory was all
+taken up front (`Rt.arena`) and whose setting up is done. False if the kernel would not install it.
+
+The filter, in classic BPF: on another architecture, kill; a syscall numbered for the x32 ABI, or one
+of the three, ENOMEM; anything else, allowed. -/
+def forbidNewMemory : IO Bool := do
+  let prog := scratch 80
+  let f := Unsafe.addr prog + 24
+  filterAt f 0 0x20 0 0 4                 -- A := arch
+  filterAt f 1 0x15 1 0 0xC000003E        -- x86-64: on
+  filterAt f 2 0x06 0 0 0x80000000        -- else kill the process
+  filterAt f 3 0x20 0 0 0                 -- A := syscall number
+  filterAt f 4 0x35 4 0 0x40000000        -- x32 numbering: refuse
+  filterAt f 5 0x15 3 0 9                 -- mmap: refuse
+  filterAt f 6 0x15 2 0 25                -- mremap: refuse
+  filterAt f 7 0x15 1 0 12                -- brk: refuse
+  filterAt f 8 0x06 0 0 0x7FFF0000        -- allow
+  filterAt f 9 0x06 0 0 0x0005000C        -- ENOMEM
+  let fp := scratch 16
+  let fa := Unsafe.addr fp + 24
+  Mem.store64 fa 10
+  Mem.store64 (fa + 8) f
+  let _ ← syscall 157 38 1 0 0 0 0
+  let r ← syscall 157 22 2 fa 0 0 0
+  return prog.size + fp.size == 0 && r == 0
 
 /-- Gives up every capability, ambient ones included: for a process whose privileged setting up is done. -/
 def dropCapabilities : IO Bool := do
