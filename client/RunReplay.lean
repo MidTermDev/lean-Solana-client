@@ -835,6 +835,21 @@ structure Executed where
   signatures : UInt64
   bad : UInt64
 
+/-- Inflation as the features turned on after slot `since` leave it (`Features.inflation`). -/
+def inflationAfter (m : Snapshot.Manifest) (slots0 : Array UInt64) (since : UInt64) : ByteArray := Id.run do
+  let mut slots : Array UInt64 := Array.emptyWithCapacity slots0.size
+  for s in slots0 do
+    slots := slots.push (if s <= since then 0 else s)
+  let at_ := if h : Features.doubleDisinflation < slots.size then slots[Features.doubleDisinflation] else 0
+  return Features.inflation m.inflation slots (Epoch.years 64368000 (epochOf m at_ * m.slotsPerEpoch))
+
+/-- The features' accounts, in the order of `Features.keys`. -/
+def featureAccounts (w : World) : IO (Array Sbpf.Account) := do
+  let mut out : Array Sbpf.Account := Array.emptyWithCapacity Features.keys.size
+  for key in Features.keys do
+    out := out.push (← w.get key)
+  return out
+
 /-- How many bytes of programs' translated machine code are kept. -/
 def codeBudget : Nat := 268435456
 
@@ -879,6 +894,34 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   let turning := Wire.u64 oldClock.data 16 != epoch
   let newClock := { oldClock with data := clockData slot (Wire.u64 oldClock.data (if turning then 32 else 8)) epoch (epoch + 1) (Wire.u64 oldClock.data 32) }
   height := height + 1
+  -- The first block of an epoch turns on the features waiting, before anything else (`Features.activate`):
+  -- their accounts say so, and rent and inflation change with some of them. One this client does not have
+  -- the rules of stops it here.
+  if turning then
+    let accounts ← featureAccounts world
+    let before := Features.slots accounts slot
+    let (after, writes) := Features.activate before accounts slot
+    let newly := Features.setOf after &&& ~~~(Features.setOf before)
+    if newly != 0 then
+      if newly &&& Features.missing != 0 then
+        fail s!"slot {slot} turns on features this client does not have the rules of yet: {Features.names (newly &&& Features.missing)}"
+      let mut changes := writes
+      if Features.perByte newly != 0 then
+        changes := changes.push (Features.rentAt (← world.get Sbpf.rentSysvar) (Features.perByte newly))
+      if Features.has newly Features.zkToken then
+        let old ← world.get Features.zkTokenProgram
+        if old.owner != Features.nativeLoader then
+          supply := supply - old.lamports + 1
+          changes := changes.push ⟨Features.zkTokenProgram, Features.nativeLoader, 1, "zk_token_proof_program".toUTF8, true⟩
+      for a in changes do
+        let was ← world.get a.key
+        touchedSlots := Sbpf.accountLink touchedSlots touched was.key touched.size
+        touched := touched.push was
+        touchedHashes := touchedHashes.push (world.hashOf was.key)
+        world := world.keep a true
+      machine := { machine with features := Features.setOf after }
+      manifest := { manifest with inflation := inflationAfter manifest after (slot - 1) }
+      IO.println s!"slot {slot}: turned on {Features.names newly}"
   -- (what an account must hold is asked of the machine below: it needs the chain's rent from the start)
   let rent ← world.get Sbpf.rentSysvar
   machine := { machine with sysvars := { machine.sysvars with rent := rent.data } }
@@ -1594,7 +1637,14 @@ def main : IO Unit := do
       for k in [0:shares] do
         owingFrom := owingFrom.push (Wire.u64 file (8 + 8 * k))
       owing := file.extract (8 + 8 * shares) file.size
-  let machine := { Sbpf.Machine.create ⟨0, 0, 0, 0, 0⟩ 200000 with interpret := interpret }
+  -- the features the accounts say are on (`Features`): whatever has turned on since the snapshot changes
+  -- inflation as it did then, and one whose rules this client does not have yet stops it
+  let featureSlots := Features.slots (← featureAccounts world) slot
+  let features := Features.setOf featureSlots
+  if features &&& Features.missing != 0 then
+    fail s!"the chain has turned on features this client does not have the rules of yet: {Features.names (features &&& Features.missing)}"
+  manifest := { manifest with inflation := inflationAfter manifest featureSlots manifest.slot }
+  let machine := { Sbpf.Machine.create ⟨0, 0, 0, 0, 0⟩ 200000 with interpret := interpret, features := features }
   -- the last block known to be final, and the blocks executed since that are not yet known to be
   let mut final : Chain := ⟨slot, ByteArray.empty, 0, ByteArray.empty, bankHash, sum, latest, recent, supply, height, machine, manifest,
     LeaderSchedule.table manifest 1, LeaderSchedule.table manifest 2, Array.emptyWithCapacity 0, 0, owing, owingFrom, Array.emptyWithCapacity 0⟩

@@ -1,0 +1,22 @@
+on at slot 1000: 6TkHkRmP7JZy1fdM6fg5uXn76wChQBWGokHBJzrLB3mj
+turned on at slot 1000: s512oDwgx8hjMnaQjXfqqrZroVj4HvC6TkN3iSSWXCh
+  rewrites s512oDwgx8hjMnaQjXfqqrZroVj4HvC6TkN3iSSWXCh: 01e803000000000000, 953520 lamports
+the CPI depth: true; sha512 offered: true; blake3 offered: false
+missing among them: 
+rent with rntCigrTppP5JdZz7K8TyN9sMzLdAcXp8SejYpVpX6D: 2575 a byte
+rent with rntCigrTppP5JdZz7K8TyN9sMzLdAcXp8SejYpVpX6D, rntTjNZ9boq8owDxjGVFHPfWNQPDaKiM5JcjxmDGg47: 696 a byte
+rent with rntD7invRBswCAdKtRsh1G4psKjrPdS3BKqtnA78C7N, rnt8ZQpz2HYhX3DkYBDGjJS1a36mYq69oXka7JrhEdi: 6960 a byte
+rent with s512oDwgx8hjMnaQjXfqqrZroVj4HvC6TkN3iSSWXCh: 0 a byte
+the Rent sysvar at 2575: 0f0a000000000000000000000000f03f32, 1009200 lamports
+the Rent sysvar at 6960: 301b000000000000000000000000f03f32, 1009200 lamports
+the Rent sysvar at 9000: 2823000000000000000000000000f03f32, 1305000 lamports
+years of inflation by epoch 1102: 21bafa6aa61f1440
+inflation, doubled: 8fcb7be54332cb3fb81e85eb51b88e3f333333333333d33f00000000000000000000000000000000
+  epoch 1102's budget on 600M SOL: 58019419344811
+inflation, full then doubled: 8fcb7be54332cb3fb81e85eb51b88e3f333333333333d33f00000000000000000000000000000000
+  epoch 1102's budget on 600M SOL: 58019419344811
+inflation, doubled then full: 7b14ae47e17ab43fb81e85eb51b88e3f333333333333c33f00000000000000000000000000000000
+  epoch 1102's budget on 600M SOL: 58019419344811
+inflation, both at once: 8fcb7be54332cb3fb81e85eb51b88e3f333333333333d33f00000000000000000000000000000000
+  epoch 1102's budget on 600M SOL: 58019419344811
+as it is now: 58019419344811

@@ -649,7 +649,8 @@ def Bank.process (bank : Bank) (tx : Tx.Transaction) (verify : Bool) : Receipt :
     let program := keyAt keys ix.program
     if loadError == "" && !(program == Sbpf.systemProgram || program == Sbpf.computeBudgetProgram || program == ed25519Program
         || program == secp256k1Program || program == secp256r1Program || program == Sbpf.loaderId || program == loaderV1 || program == loaderV2
-        || program == voteProgram || program == Sbpf.zkProofProgram || hasProgram bank program) then
+        || program == voteProgram || program == Sbpf.zkProofProgram || hasProgram bank program
+        || (program == zkTokenProgram && Features.has bank.machine.features Features.zkToken)) then
       loadError := if (bank.get program).lamports == 0 then "ProgramAccountNotFound" else "InvalidProgramForExecution"
   let charged := bank.set { payer with lamports := payer.lamports - fee }
 

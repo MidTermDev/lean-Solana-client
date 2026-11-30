@@ -1,5 +1,6 @@
 import Solana.Native
 import Solana.BlsCalls
+import Solana.Features
 
 /-!
 # An sBPF virtual machine
@@ -244,11 +245,12 @@ partial def execute (m : Machine) (st0 : State) (programId : ByteArray) (metas :
   -- (a transaction may run 64 instructions, counting those its programs call)
   if st0.trace.size >= 64 then
     return refused st0 "MaxInstructionTraceLengthExceeded"
-  if depth > maxInstructionDepth then
-    return st0.stop callDepthExceeded "programs called one another more than 4 levels deep"
+  if depth > maxInstructionDepth + (if Features.has m.features Features.cpiNesting8 then 4 else 0) then
+    return st0.stop callDepthExceeded "programs called one another more levels deep than allowed"
   let st0 := { st0 with trace := st0.trace.push ⟨depth, programId, metas, data⟩ }
   if programId == systemProgram || programId == computeBudgetProgram || programId == loaderId || programId == loaderV1
-      || programId == loaderV2 || programId == voteProgram || programId == zkProofProgram then
+      || programId == loaderV2 || programId == voteProgram || programId == zkProofProgram
+      || (programId == Features.zkTokenProgram && Features.has m.features Features.zkToken) then
     -- built into the runtime. The compute budget program's work is done before the transaction runs, and the
     -- two older loaders no longer accept instructions.
     let after := if programId == systemProgram then systemInstruction m st0 metas data
@@ -256,6 +258,7 @@ partial def execute (m : Machine) (st0 : State) (programId : ByteArray) (metas :
       else if programId == voteProgram then voteInstruction m st0 metas data
       else if programId == zkProofProgram then zkInstruction st0 metas data
       else if programId == computeBudgetProgram then st0.charge 150
+      else if programId == Features.zkTokenProgram then st0
       else refused (st0.charge (if programId == loaderV2 then 570 else 1140)) "UnsupportedProgramId"
     if after.units > m.budget then
       return { after with units := m.budget, status := meterExceeded }
@@ -535,7 +538,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
           next := target.toNat
         else if opc == 0x85 then
           -- a system call; arguments in r1..r5, result in r0
-          let id := p.syscalls[pc]'(hpc.2.1)
+          let id := if Features.offered m.features (p.syscalls[pc]'(hpc.2.1)) then p.syscalls[pc]'(hpc.2.1) else sysUnknown
           let a1 := regs[1]'(by decide)
           let a2 := regs[2]'(by decide)
           let a3 := regs[3]'(by decide)
@@ -604,7 +607,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
               else
                 status := accessViolation
             | _, _ => status := accessViolation
-          else if id == sysSha256 || id == sysKeccak || id == sysBlake3 then
+          else if id == sysSha256 || id == sysKeccak || id == sysBlake3 || id == sysSha512 then
             -- hashes a list of byte ranges: a1 points at (address, length) pairs, a2 counts them
             units := units + 85
             if a2 > 20000 then
@@ -620,10 +623,12 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
                   match readBytes p mem input (Wire.u64 pair 0) len with
                   | none => status := accessViolation
                   | some part => message := message ++ part
-              let dest := writable p input a3 32
+              let size := if id == sysSha512 then 64 else 32
+              let dest := writable p input a3 size.toUInt64
               if status == finished && Wire.ok dest then
-                let digest := if id == sysKeccak then Keccak.hash message else if id == sysBlake3 then Blake3.hash message else Sha256.hash message
-                mem := digest.copySlice 0 mem dest 32
+                let digest := if id == sysKeccak then Keccak.hash message else if id == sysBlake3 then Blake3.hash message
+                  else if id == sysSha512 then Sha512.hash message else Sha256.hash message
+                mem := digest.copySlice 0 mem dest size
               else
                 status := accessViolation
           else if id == sysCurveDecompress || id == sysCurvePairing || ((id == sysCurveValidate || id == sysCurveOp) && BlsCalls.group a1 != 0) then
