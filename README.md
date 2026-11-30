@@ -57,7 +57,7 @@ All of it — SHA-256, SHA-512, Ed25519, the bloom filters, the wire formats, th
 
 It **executes the chain**: from a snapshot of mainnet it runs block after block and arrives at the bank hashes their leaders signed, tens of thousands in a row, through the turn of an epoch (see [Replay](#replay) and [Execute the chain](#execute-the-chain)); it **verifies real blocks** and follows the chain (see [Verify blocks](#verify-blocks)), **loads the chain's state** from a snapshot, checking every account (see [Hold the state](#hold-the-state)), **runs on-chain programs** locally with `leansol run`, and applies whole signed **transactions** with `leansol tx`: see [Run on-chain programs](#run-on-chain-programs).
 
-**What it is not, yet:** a validator that votes. It executes and verifies; its voting side (`leansol vote`, see [Speak to validators](#speak-to-validators)) runs in shadow, saying what it would vote, until its vote account has stake; it makes the blocks of its leader slots, empty for now (see [Leading](#leading)). See [Limits and roadmap](#limits-and-roadmap) for exactly where the line is.
+**What it is not, yet:** a validator that votes. It executes and verifies; its voting side (`leansol vote`, see [Speak to validators](#speak-to-validators)) runs in shadow, saying what it would vote, until its vote account has stake; it makes the blocks of its leader slots, with the transactions sent to it over QUIC (see [Leading](#leading)). See [Limits and roadmap](#limits-and-roadmap) for exactly where the line is.
 
 ## Quick start
 
@@ -101,6 +101,10 @@ usage: leansol [options]
   --state DIR         a store loaded by `leansol snapshot`: the stakes in its manifest give the
                       leader schedule, and each block must then be signed by its slot's leader
   --spool DIR         save every block verified that way in DIR, for `leansol replay --live` to execute
+  --tpu-port N        take transactions over QUIC on UDP port N (named in gossip, for wallets and RPC
+                      nodes to send to the leaders ahead), and pass those valid on their own to the
+                      executor (--transactions), for the blocks this node leads
+  --transactions P    where on 127.0.0.1 to pass them: `leansol replay --live --transactions P`
   --block-interval S  without a shred port: fetch a recent block from validators and verify it every S seconds
                       (default 5; 0 = never)
   --metrics [IP:]PORT serve Prometheus metrics at /metrics and the JSON at /nodes.json
@@ -484,7 +488,10 @@ A check takes about 19 ms. The report of [`tests/bls.lean`](tests/bls.lean) (poi
 
 ### Leading
 
-When the schedule names a validator to lead a window of four slots, it makes their blocks. With `--identity FILE` the executor does: as soon as it has executed the block that ends the window before, it builds the next block on it, executes it like any block it receives, writes the bank hash it arrives at into the block's footer, and cuts, signs and sends the block; then the next slot's, every 200 ms, each on the one before. Its blocks are saved, executed and voted on here like any other.
+When the schedule names a validator to lead a window of four slots, it makes their blocks. With `--identity FILE` the executor does: as soon as it has executed the block that ends the window before, it builds the next block on it from the transactions it holds, executes it like any block it receives, writes the bank hash it arrives at into the block's footer, and cuts, signs and sends the block; then the next slot's, every 200 ms, each on the one before. Its blocks are saved, executed and voted on here like any other.
+
+- **Transactions in** ([`client/TpuTile.lean`](client/TpuTile.lean), [`lib/Net/Quic.lean`](lib/Net/Quic.lean)): with `--tpu-port`, the node names the port in gossip (contact-info sockets 7 and 8, where mainnet's RPC nodes then list it as `tpuQuic`) and takes transactions there as Agave's server does: QUIC with the protocol `solana-tpu`, a certificate from the sender, one transaction on each stream the sender opens, 128 streams at a time and more granted as they end, a stream longer than 4,096 bytes or empty closing the connection. A transaction that is new and valid on its own goes to the executor (`--transactions`) as one datagram on the loopback. Agave's own QUIC client (its quinn and TLS crates, outside this repository) sent 300 transactions to it on 300 streams in 96 ms, and all came through.
+- **What may go in** ([`lib/Solana/Leader.lean`](lib/Solana/Leader.lean)): one transaction that breaks a rule makes every validator reject the whole block, so a leader checks what replay trusts. On its own: its size, an encoding exactly as it would be written back, the counts of signatures, keys, instructions and their accounts, every signature. Against the chain, executed in turn by the same code that replays blocks (`step`, choosing): a recent blockhash or a durable nonce, not processed already on this fork (a status cache of the last 151 blocks, kept for every block executed), a fee it can pay; and the block's limits, 50 million units, 20 million on any account written, 50 MB of accounts created, each transaction admitted on its estimated cost and counted at its actual one. Then the block of those chosen is executed again, as a validator will, and each must be charged again.
 
 - **The block** ([`lib/Solana/Block.lean`](lib/Solana/Block.lean)): a header naming the parent and its id, the entry batches chained from the parent's blockhash, a footer with the bank hash, the time and the certificates, and the tick that ends the slot. [`tests/produce.lean`](tests/produce.lean) reads a mainnet block's pieces back and makes the block again under a key of its own: every data shred comes out the leader's byte for byte past the signature, so each of its Merkle roots verifies against the real leader's signature, and the block id is the same. Over 87 recent blocks all 77 from Agave leaders came out the same.
 - **The shreds** ([`lib/Solana/Shred.lean`](lib/Solana/Shred.lean), `Shred.make`): full sets of 32 data shreds while more than a set's worth is left, then one padded with empty shreds; 32 coding shreds each by Reed-Solomon; one Merkle tree over the 64, its root signed; each set chained to the one before; the slot's last set re-signed, with room for each relaying node's signature.
@@ -493,10 +500,16 @@ When the schedule names a validator to lead a window of four slots, it makes the
 With `--shadow N` the executor makes, for every Nth window, the block it would make as that window's leader, executes and checks it, and says so, without sending it:
 
 ```console
-slot 475632540: as its leader this node would make block 8xao1i4fFN8SNtMSK5MWDWLNJgdZRaC17YixfDK9aCX9 on slot 475632539: 192 shreds, bank hash Fvp2oJPLyZUCAcb6Gjb1Xa6wetgj3gMQyyvY1xN6E7sY, valid, in 7 ms; its first shred to HEL1USMZKAL2odpNBj2oCjffnFGaYwmbGmyewGv1e2TU at 64.130.38.6:8002
+slot 475632540: as its leader this node would make block 8xao1i4fFN8SNtMSK5MWDWLNJgdZRaC17YixfDK9aCX9 on slot 475632539: 0 of 0 transactions, 192 shreds, bank hash Fvp2oJPLyZUCAcb6Gjb1Xa6wetgj3gMQyyvY1xN6E7sY, valid, in 7 ms; its first shred to HEL1USMZKAL2odpNBj2oCjffnFGaYwmbGmyewGv1e2TU at 64.130.38.6:8002
 ```
 
-**What is still missing.** Its blocks are empty: no transactions are taken in yet (that needs a QUIC server on the port wallets send to). Their footers carry no certificates, so the block earns no leader reward. The first block of a window is built on the block that ended the window before once it is executed here, which is the parent the window's votes need whenever that block is notarized; if the votes settle on another parent, or the window before produced nothing, the window is missed (Agave would rebuild on the parent the votes name). And the node does not yet relay others' shreds on to the nodes below it in their trees, which a staked validator is expected to do.
+Without `--live`, `--shadow N` makes every Nth block of a stretch of mainnet again from its own transactions, offered with the previous block's again, as this node would lead the slot. Over 400 blocks, every third made again, all 134 took in every one of their own transactions and none of the others (each already processed), and each came out valid with the bank hash of the real block executed with the blockhash of the new block's entries:
+
+```console
+slot 475808956: led again from its 1108 transactions and the previous block's: 1108 went in; bank hash as the block's own; the block is valid
+```
+
+**What is still missing.** Transactions are taken in the order they came, not by the fee they offer, and the block is cut and sent whole at the end of its slot rather than streamed. The status cache starts with the executor, so a block takes transactions only once 151 blocks have been executed. Footers carry no certificates, so the block earns no leader reward. The first block of a window is built on the block that ended the window before once it is executed here, which is the parent the window's votes need whenever that block is notarized; if the votes settle on another parent, or the window before produced nothing, the window is missed (Agave would rebuild on the parent the votes name). With 1 SOL of stake the schedule gives this node no slots, so its blocks are made in shadow.
 
 ## Speak to validators
 
@@ -1273,9 +1286,9 @@ lakefile.toml     lets the official toolchain check all of the above
 
 Being straightforward about what this is:
 
-- **Not a voting validator yet.** It verifies gossip; it receives and verifies every block; it holds mainnet's state as of a snapshot, verified account by account; and from there it [executes the chain](#execute-the-chain), block by block, to the bank hashes mainnet's leaders signed, through the turn of an epoch. Its [voting side](#speak-to-validators) is written and runs in shadow; the executor executes each block before it is final and reports it; to vote for real it needs the node to advertise its vote port and stake behind its vote account. It [leads](#leading) its slots with empty blocks (it takes no transactions in yet), and does not cast the weaker second votes that only help the chain past faults.
+- **Not a voting validator yet.** It verifies gossip; it receives and verifies every block; it holds mainnet's state as of a snapshot, verified account by account; and from there it [executes the chain](#execute-the-chain), block by block, to the bank hashes mainnet's leaders signed, through the turn of an epoch. Its [voting side](#speak-to-validators) is written and runs in shadow; the executor executes each block before it is final and reports it; to vote for real it needs the node to advertise its vote port and stake behind its vote account. It [leads](#leading) its slots with the transactions sent to it, and does not cast the weaker second votes that only help the chain past faults.
 - **It stops when it does not know.** Mainnet uses things no test set holds: a dozen of them stopped the executor in its first 47,000 blocks, five more in the next 250,000, and there will be more (and five features the chain may turn on are not written yet: the executor names one and stops). It stops at the first final block whose bank hash differs, with the state as last saved, rather than carry on wrong.
-- **The executor is not part of the node yet.** The node saves verified blocks (`--spool`) and the executor is a second process reading them. It does not notice a transaction that was already processed, and its log of changes only grows.
+- **The executor is not part of the node yet.** The node saves verified blocks (`--spool`) and the executor is a second process reading them; transactions reach it from the node on the loopback. Its log of changes only grows.
 - **Translated programs are kept.** A program's machine code stays in memory for as long as the process runs: about 35 bytes for each sBPF instruction, more than half a gigabyte over 600 blocks. Nothing is evicted yet.
 - **Gossip is listen-only.** It answers pings but does not serve pull requests or push records to others. (Shreds and repair are two-way: see [Verify blocks](#verify-blocks).)
 - **A simple store.** Records are remembered by hash, up to 400,000; when that fills (every several minutes on mainnet) the hash set is flushed and refilled rather than aged out record by record. The node table survives the flush.

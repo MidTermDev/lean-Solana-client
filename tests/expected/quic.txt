@@ -31,3 +31,7 @@ the first datagram lost and sent again: 1201 bytes (2c333031fdc8df85); then the 
 asked to begin again with a token: 1201 bytes (3f72fbe03e7e03e0), addressed to the new id: true; with a wrong tag: nothing, 0 bytes of token kept
 and the handshake completes from there: true
 the server's answer lost and sent again: 1200 bytes (e41a5e0a2c441de4); then the handshake completes: true
+a TPU: 300 transactions taken whole from 300 streams, 300 exactly as sent; streams now granted: 384; still open: true
+  refused: true, a stream it may not open (802)
+  refused: true, invalid_stream: longer than a transaction
+  refused: true, invalid_stream: empty

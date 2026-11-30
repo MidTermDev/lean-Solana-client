@@ -295,6 +295,51 @@ def parameters (ownId first : ByteArray) : ByteArray :=
     ++ parameter 0x01 (putVar ByteArray.empty 30000) ++ parameter 0x03 (putVar ByteArray.empty 1452)
     ++ parameter 0x04 (putVar ByteArray.empty 1048576) ++ parameter 0x0f ownId ++ parameter 0x20 (putVar ByteArray.empty 65535)
 
+/-- This side's parameters as a server taking a transaction on each stream the client opens (Solana's
+TPU): idle for 30 seconds at most, 4,096 bytes a stream, 128 streams at a time, 8 MiB in all (both raised
+as streams are taken), no datagrams, and no moving to another address. -/
+def streamParameters (ownId first : ByteArray) : ByteArray :=
+  parameter 0x00 first ++ parameter 0x01 (putVar ByteArray.empty 30000) ++ parameter 0x03 (putVar ByteArray.empty 1452)
+    ++ parameter 0x04 (putVar ByteArray.empty 8388608) ++ parameter 0x07 (putVar ByteArray.empty 4096)
+    ++ parameter 0x09 (putVar ByteArray.empty 128) ++ parameter 0x0c ByteArray.empty ++ parameter 0x0f ownId
+
+/-- A stream being received: its id, its bytes so far, the stretches of them that have come (start and
+end, in order, apart), and its length once its end has come (`unknownEnd` till then). -/
+structure Inbound where
+  id : UInt64
+  bytes : ByteArray
+  ranges : Array UInt64
+  final : UInt64
+  deriving Inhabited
+
+def unknownEnd : UInt64 := 0xFFFFFFFFFFFFFFFF
+
+/-- The longest stream taken: a transaction. -/
+def streamMost : UInt64 := 4096
+
+/-- `ranges` (as in `Inbound`) with `[a, b)` added. -/
+def withRange (ranges : Array UInt64) (a b : UInt64) : Array UInt64 := Id.run do
+  let mut lo := a
+  let mut hi := b
+  let mut out : Array UInt64 := Array.emptyWithCapacity (ranges.size + 2)
+  let mut placed := false
+  for k in [0:ranges.size / 2] do
+    let s := if h : 2 * k < ranges.size then ranges[2 * k] else 0
+    let e := if h : 2 * k + 1 < ranges.size then ranges[2 * k + 1] else 0
+    if e < lo then
+      out := (out.push s).push e
+    else if s > hi then
+      if !placed then
+        out := (out.push lo).push hi
+        placed := true
+      out := (out.push s).push e
+    else
+      lo := min lo s
+      hi := max hi e
+  if !placed then
+    out := (out.push lo).push hi
+  return out
+
 /-- One end of a connection. -/
 structure Conn where
   server : Bool
@@ -333,6 +378,17 @@ structure Conn where
   retire : Array UInt64
   /-- (client) what a server that first wants the client's address proven sent to be shown again -/
   token : ByteArray
+  /-- (a server taking a transaction on each stream) whether streams are taken; those being received;
+  those that came whole and have not been collected; how many have ended (whole or given up), and the ids
+  of the last of them; the streams and bytes the other side may send, as granted so far; the bytes taken -/
+  streams : Bool
+  inbound : Array Inbound
+  whole : Array ByteArray
+  ended : UInt64
+  endedIds : Array UInt64
+  streamLimit : UInt64
+  dataLimit : UInt64
+  dataTaken : UInt64
   deriving Inhabited
 
 def Conn.close (c : Conn) (why : String) : Conn :=
@@ -368,21 +424,73 @@ def connect (random secret ownId theirId seed identity : ByteArray) (name protoc
   let (tls, hello) := Tls.hello random secret name protocol (parameters ownId ByteArray.empty)
   let first := { newSpace with send := initialKeys theirId false, recv := initialKeys theirId true, outbound := hello }
   let c : Conn := ⟨false, #v[first, newSpace, newSpace], theirId, ownId, tls, seed, identity, false, false, false, false, "", Array.emptyWithCapacity 8, ByteArray.empty,
-    0, false, false, false, Array.emptyWithCapacity 2, noKeys, 0, Array.emptyWithCapacity 2, ByteArray.empty⟩
+    0, false, false, false, Array.emptyWithCapacity 2, noKeys, 0, Array.emptyWithCapacity 2, ByteArray.empty,
+    false, Array.emptyWithCapacity 0, Array.emptyWithCapacity 0, 0, Array.emptyWithCapacity 0, 0, 0, 0⟩
   c.opening
 
-/-- A server's end of a connection a client is opening with the datagram `d`, which is then to be
-given to `receive`; none if `d` does not begin with a client's first packet. `random` and `secret` are
-32 fresh bytes each, `ownId` 8. -/
-def accept (d random secret ownId seed identity : ByteArray) (protocol : String) : Option Conn :=
+/-- `accept`, and with `streams` a server that takes a transaction on each stream the client opens
+(`streamParameters`) and gathers them in `whole`. -/
+def acceptWith (d random secret ownId seed identity : ByteArray) (protocol : String) (streams : Bool) : Option Conn :=
   if h : d.size < 1200 then none
   else if d[0] &&& 0xf0 != 0xc0 || d[5].toNat < 8 || 7 + d[5].toNat > d.size then none
   else
     let first := d.extract 6 (6 + d[5].toNat)
     let space := { newSpace with send := initialKeys first true, recv := initialKeys first false }
-    some ⟨true, #v[space, newSpace, newSpace], ByteArray.empty, ownId, Tls.session true random secret protocol (parameters ownId first),
+    some ⟨true, #v[space, newSpace, newSpace], ByteArray.empty, ownId,
+      Tls.session true random secret protocol (if streams then streamParameters ownId first else parameters ownId first),
       seed, identity, false, false, false, false, "", Array.emptyWithCapacity 8, ByteArray.empty,
-      0, false, false, false, Array.emptyWithCapacity 2, noKeys, 0, Array.emptyWithCapacity 2, ByteArray.empty⟩
+      0, false, false, false, Array.emptyWithCapacity 2, noKeys, 0, Array.emptyWithCapacity 2, ByteArray.empty,
+      streams, Array.emptyWithCapacity 8, Array.emptyWithCapacity 8, 0, Array.emptyWithCapacity 64,
+      if streams then 128 else 0, if streams then 8388608 else 0, 0⟩
+
+/-- A server's end of a connection a client is opening with the datagram `d`, which is then to be
+given to `receive`; none if `d` does not begin with a client's first packet. `random` and `secret` are
+32 fresh bytes each, `ownId` 8. -/
+def accept (d random secret ownId seed identity : ByteArray) (protocol : String) : Option Conn :=
+  acceptWith d random secret ownId seed identity protocol false
+
+/-- Notes that a stream has ended (come whole, or been given up by its sender). -/
+def Conn.streamEnded (c : Conn) (id : UInt64) : Conn :=
+  let ids : Array UInt64 := if c.endedIds.size >= 256 then Array.emptyWithCapacity 64 else c.endedIds
+  { c with ended := c.ended + 1, endedIds := ids.push id }
+
+/-- Bytes of a stream the other side opened (`fin`: they end it). A stream of the other side's that
+takes them, and is not past what was granted, is gathered until every byte up to its end has come; then
+it is a transaction, collected in `whole`. One that would be longer than a transaction, or ends empty,
+closes the connection. -/
+def Conn.stream (c0 : Conn) (id offset : UInt64) (bytes : ByteArray) (fin : Bool) : Conn := Id.run do
+  let c := c0
+  if id % 4 != 2 || id / 4 >= c.streamLimit then
+    return c.close s!"a stream it may not open ({id})"
+  if offset > streamMost || bytes.size.toUInt64 > streamMost - offset then
+    return c.close "invalid_stream: longer than a transaction"
+  for e in c.endedIds do
+    if e == id then
+      return c
+  let mut at_ := c.inbound.size
+  for hk : k in [0:c.inbound.size] do
+    if c.inbound[k].id == id then
+      at_ := k
+  let s0 : Inbound := if h : at_ < c.inbound.size then c.inbound[at_] else ⟨id, ByteArray.empty, Array.emptyWithCapacity 4, unknownEnd⟩
+  let stop := offset.toNat + bytes.size
+  let room := if s0.bytes.size < stop then Fast.pushZeros s0.bytes (stop - s0.bytes.size) else s0.bytes
+  let filled := bytes.copySlice 0 room offset.toNat bytes.size
+  let ranges := if bytes.size == 0 then s0.ranges else withRange s0.ranges offset stop.toUInt64
+  let s : Inbound := ⟨id, filled, ranges, if fin then stop.toUInt64 else s0.final⟩
+  let taken := c.dataTaken + bytes.size.toUInt64
+  -- whole: one stretch, from the start to the end
+  let first := if h : 0 < s.ranges.size then s.ranges[0] else 1
+  let last := if h : 1 < s.ranges.size then s.ranges[1] else 0
+  let done := s.final != unknownEnd && (s.final == 0 || (s.ranges.size == 2 && first == 0 && last == s.final))
+  if done then
+    let mut rest : Array Inbound := Array.emptyWithCapacity c.inbound.size
+    for hk : k in [0:c.inbound.size] do
+      if k != at_ then
+        rest := rest.push c.inbound[k]
+    if s.final == 0 then
+      return c.close "invalid_stream: empty"
+    return { c.streamEnded id with inbound := rest, whole := c.whole.push (s.bytes.extract 0 s.final.toNat), dataTaken := taken }
+  return { c with inbound := if h : at_ < c.inbound.size then c.inbound.set at_ s h else c.inbound.push s, dataTaken := taken }
 
 /-- Takes the frames of a packet that arrived at `level`. -/
 def Conn.frames (c0 : Conn) (level : Nat) (h : level < 3) (payload : ByteArray) : Conn := Id.run do
@@ -464,16 +572,26 @@ def Conn.frames (c0 : Conn) (level : Nat) (h : level < 3) (payload : ByteArray) 
       let (_, b) := varAt payload a
       o := b
     else if kind == 0x04 then
-      let (_, a) := varAt payload o
+      -- a stream given up by its sender: what came of it is dropped
+      let (id, a) := varAt payload o
       let (_, b) := varAt payload a
       let (_, d) := varAt payload b
       o := d
+      if c.streams then
+        let mut rest : Array Inbound := Array.emptyWithCapacity c.inbound.size
+        for s in c.inbound do
+          if s.id != id then
+            rest := rest.push s
+        if rest.size != c.inbound.size then
+          c := { c.streamEnded id with inbound := rest }
     else if kind >= 0x08 && kind <= 0x0f then
-      -- a stream's bytes: none are wanted, and they are passed over
-      let (_, a) := varAt payload o
-      let (_, b) := if kind &&& 4 != 0 then varAt payload a else (0, a)
+      -- a stream's bytes: taken by a server that takes streams, passed over otherwise
+      let (id, a) := varAt payload o
+      let (offset, b) := if kind &&& 4 != 0 then varAt payload a else (0, a)
       let (size, d) := if kind &&& 2 != 0 then varAt payload b else ((payload.size - b).toUInt64, b)
       o := endOf payload d size
+      if c.streams && o <= payload.size then
+        c := c.stream id offset (payload.extract d o) (kind &&& 1 != 0)
     else
       c := c.close s!"a frame of an unknown kind, {kind}"
     if o > payload.size then
@@ -535,10 +653,19 @@ def Conn.flush (c0 : Conn) (all : Bool) : Conn × Array ByteArray := Id.run do
     have : level < 3 := Nat.mod_lt _ (by decide)
     let s := c.spaces[level]
     let more := s.gone < s.outbound.size
+    -- (a server taking streams grants more as they end: 128 open at a time, and half its 8 MiB ahead)
+    let moreStreams := c.streams && c.ended + 128 >= c.streamLimit + 64
+    let moreData := c.streams && c.dataTaken + 4194304 >= c.dataLimit
     if s.send.key.size != 0 && (level != 0 || (c.server && c.tls.stage == 1 && more))
         && ((s.owed && (level != 2 || all || c.urgent || c.waiting >= 10)) || more
-          || (level == 2 && (c.probe.size == 8 || c.toConfirm || c.retire.size != 0))) then
+          || (level == 2 && (c.probe.size == 8 || c.toConfirm || c.retire.size != 0 || moreStreams || moreData))) then
       let mut frames := acknowledgement s.seen
+      if level == 2 && moreStreams then
+        frames := putVar (frames.push 0x13) (c.ended + 128)
+        c := { c with streamLimit := c.ended + 128 }
+      if level == 2 && moreData then
+        frames := putVar (frames.push 0x10) (c.dataTaken + 8388608)
+        c := { c with dataLimit := c.dataTaken + 8388608 }
       if level == 2 then
         for number in c.retire do
           frames := putVar (frames.push 0x19) number

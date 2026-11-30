@@ -16,6 +16,7 @@ import BlockTile
 import TurbineTile
 import FollowTile
 import RepairTile
+import TpuTile
 import Net.Dns
 
 /-!
@@ -38,6 +39,10 @@ def usage : String :=
   "  --tvu-port N        receive every block: advertise UDP port N for shreds and listen on it.\n" ++
   "                      Both it and --port must be reachable from the internet (validators ping the\n" ++
   "                      gossip port before they believe a node exists); they may be the same port.\n" ++
+  "  --tpu-port N        take transactions over QUIC on UDP port N (named in gossip, for wallets and RPC\n" ++
+  "                      nodes to send to the leaders ahead), and pass those valid on their own to the\n" ++
+  "                      executor (--transactions), for the blocks this node leads\n" ++
+  "  --transactions P    where on 127.0.0.1 to pass them: `leansol replay --live --transactions P`\n" ++
   "  --vote-port N       tell validators, in gossip, to send their votes to UDP port N, where\n" ++
   "                      `leansol vote` takes them (it must be reachable from the internet)\n" ++
   "  --follow-tiles N    processes that assemble and verify the blocks received that way (default 6)\n" ++
@@ -194,6 +199,8 @@ def main : IO Unit := do
   let mut blockInterval : UInt64 := 5
   let mut tvuPort : UInt16 := 0
   let mut votePort : UInt16 := 0
+  let mut tpuPort : UInt16 := 0
+  let mut transactionsPort : UInt16 := 0
   let mut followTiles := 6
   let mut net := "uring"
   let mut spool := ""
@@ -237,6 +244,10 @@ def main : IO Unit := do
         blockInterval := (← numberArg a v).toUInt64
       else if a == "--tvu-port" then
         tvuPort := (← numberArg a v).toUInt16
+      else if a == "--tpu-port" then
+        tpuPort := (← numberArg a v).toUInt16
+      else if a == "--transactions" then
+        transactionsPort := (← numberArg a v).toUInt16
       else if a == "--vote-port" then
         votePort := (← numberArg a v).toUInt16
       else if a == "--follow-tiles" then
@@ -354,7 +365,7 @@ def main : IO Unit := do
     { seed := seed, pubkey := pubkey, publicIp := publicIp, port := boundPort, schedule := schedule,
       shredVersion := shredVersion, entrypoints := entrypoints, outsetUs := outsetUs, fanout := fanout.toUInt32,
       cluster := cluster, httpAddr := listen, blockInterval := blockInterval, tvuPort := tvuPort, votePort := votePort, followTiles := followTiles, spool := spool,
-      stateDir := stateDir, net := netMode }
+      stateDir := stateDir, net := netMode, tpuPort := tpuPort, transactionsPort := transactionsPort }
   -- the HTTP endpoint is opened here, before forking, so that a port that
   -- is already taken is reported instead of silently missing
   let mut httpFd := noFd
@@ -437,6 +448,12 @@ def main : IO Unit := do
     pids := p8
     if child8 then
       repairTile sh cfg
+      return
+  if cfg.tpuPort != 0 then
+    let (p9, child9) ← spawn pids
+    pids := p9
+    if child9 then
+      tpuTile sh cfg
       return
   if cfg.blockInterval != 0 && tvuSock == noFd then
     let (p5, child5) ← spawn pids

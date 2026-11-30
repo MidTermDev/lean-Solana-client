@@ -116,6 +116,9 @@ def shredsRetransmitted : Nat := 233
 /-- Others' repair requests answered (packets sent), and pings sent to those not yet known. -/
 def repairsServed : Nat := 234
 def repairPings : Nat := 235
+/-- Transactions taken whole from TPU streams, and those passed on to the executor (new, and valid on their own). -/
+def tpuReceived : Nat := 236
+def tpuPassed : Nat := 237
 
 end M
 
@@ -151,6 +154,10 @@ structure Config where
   net : String
   /-- Where every verified block is saved for `leansol replay --live` to execute; empty for nowhere. -/
   spool : String
+  /-- The UDP port transactions are taken on over QUIC (advertised in gossip), or 0 for none; and the port on
+  127.0.0.1 they are passed on to (`leansol replay --live --transactions`), or 0 for none. -/
+  tpuPort : UInt16
+  transactionsPort : UInt16
 
 /-- A tile's memory, all of it at once (`Rt.arena`): one region of `mib` MiB, mapped and touched when the
 tile starts, from which everything it ever holds is allocated. What it holds cannot grow past it. -/

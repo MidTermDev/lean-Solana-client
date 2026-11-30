@@ -1,4 +1,5 @@
 import Net.Quic
+import Solana.Leader
 import RunBlock
 
 /-! `leansol quic IP:PORT [PROTOCOL]`: opens a QUIC connection to a validator, as one validator does to
@@ -13,7 +14,9 @@ def usage : String :=
   "  PROTOCOL   what is spoken over the connection: solana-tpu (the default when connecting),\n" ++
   "             alpenglow-v1 (the default when listening)\n" ++
   "  --listen   take connections instead, for N seconds (10), and send back every datagram received\n" ++
-  "  --renew    (listening) renew this side's keys at every fourth datagram\n"
+  "  --renew    (listening) renew this side's keys at every fourth datagram\n" ++
+  "  --streams  (listening) take a transaction on each stream the other side opens, as a TPU does, and\n" ++
+  "             say what each is\n"
 
 def fail (why : String) : IO Unit := do
   IO.eprintln s!"leansol quic: {why}"
@@ -29,7 +32,7 @@ structure Peer where
 
 /-- Takes connections on a port for some seconds, as a validator's vote port does: says who connected,
 and sends every datagram received back to its sender. -/
-def listen (port : UInt16) (protocol : String) (seed identity : ByteArray) (seconds : UInt64) (renew : Bool) : IO Unit := do
+def listen (port : UInt16) (protocol : String) (seed identity : ByteArray) (seconds : UInt64) (renew streams : Bool) : IO Unit := do
   let sock ← Sys.udpSocket
   if Sys.isErr (← Sys.bind sock 0 port) then
     fail s!"cannot listen on UDP port {port}"
@@ -63,7 +66,7 @@ def listen (port : UInt16) (protocol : String) (seed identity : ByteArray) (seco
         at_ := k
     if at_ >= peers.size then
       let fresh ← IO.getRandomBytes 72
-      match Quic.accept d (fresh.extract 0 32) (fresh.extract 32 64) (fresh.extract 64 72) seed identity protocol with
+      match Quic.acceptWith d (fresh.extract 0 32) (fresh.extract 32 64) (fresh.extract 64 72) seed identity protocol streams with
       | none => continue
       | some c => peers := peers.push ⟨c, got.ip, got.port, false⟩
     -- (it was found or has just been added)
@@ -87,6 +90,11 @@ def listen (port : UInt16) (protocol : String) (seed identity : ByteArray) (seco
         c := after
         let _ ← Sys.sendTo sock got.ip got.port packet
       c := { c with received := Array.emptyWithCapacity 8 }
+      for tx in c.whole do
+        let parsed := (Tx.parseAt tx 0).1
+        let first := if h : 0 < parsed.signatures.size then Base58.encode parsed.signatures[0] else "-"
+        IO.println s!"  a transaction of {tx.size} bytes, {first}: {if Leader.admissible tx then "valid on its own" else "NOT valid on its own"}"
+      c := { c with whole := Array.emptyWithCapacity 8 }
       if c.closed && said then
         IO.println s!"  {c.error}"
         said := false
@@ -100,6 +108,7 @@ def main : IO Unit := do
   let mut listenPort : UInt16 := 0
   let mut seconds : UInt64 := 10
   let mut renewKeys := false
+  let mut streams := false
   let mut i := 2
   while i < args.size do
     let a := RunProgram.part args i
@@ -111,6 +120,9 @@ def main : IO Unit := do
       i := i + 2
     else if a == "--renew" then
       renewKeys := true
+      i := i + 1
+    else if a == "--streams" then
+      streams := true
       i := i + 1
     else if a == "--seconds" && i + 1 < args.size then
       seconds := RunBlock.number (RunProgram.part args (i + 1))
@@ -131,7 +143,7 @@ def main : IO Unit := do
       fail s!"{identityFile} holds no identity key"
   let identity := Ed25519.publicKey seed
   if listenPort != 0 then
-    listen listenPort (if target == "" then "alpenglow-v1" else target) seed identity seconds renewKeys
+    listen listenPort (if target == "" then "alpenglow-v1" else target) seed identity seconds renewKeys streams
     return
   let sock ← Sys.udpSocket
   let _ ← Sys.bind sock 0 0

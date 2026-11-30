@@ -35,10 +35,12 @@ def versionPatch : UInt64 := 0
 
 /-- Our `CrdsData::ContactInfo`: identity, software version, the gossip socket
 and, if `tvuPort` is not 0, the socket shreds should be sent to (naming it is
-what makes validators include this node when they relay blocks), and if
-`votePort` is not 0, the socket where it takes other validators' votes. -/
+what makes validators include this node when they relay blocks), if `votePort`
+is not 0, the socket where it takes other validators' votes, and if `tpuPort` is
+not 0, the one where it takes transactions over QUIC (from senders, and those
+validators pass on). -/
 def contactInfo (pubkey : ByteArray) (wallclockMs outsetUs shredVersion : UInt64) (ip : UInt32)
-    (port tvuPort votePort repairPort : UInt16) : ByteArray := Id.run do
+    (port tvuPort votePort repairPort tpuPort : UInt16) : ByteArray := Id.run do
   let mut b := ByteArray.emptyWithCapacity 128
   b := putU32 b 11
   b := b ++ pubkey
@@ -59,11 +61,13 @@ def contactInfo (pubkey : ByteArray) (wallclockMs outsetUs shredVersion : UInt64
   b := b.push (ip >>> 8).toUInt8
   b := b.push ip.toUInt8
   -- sockets, in order of port: (kind, address index, port as an offset from the previous entry).
-  -- Kind 0 is gossip, 4 where repair requests are answered, 10 where shreds are received, 13 where votes
-  -- are taken.
+  -- Kind 0 is gossip, 4 where repair requests are answered, 7 and 8 where transactions are taken (passed
+  -- on, and sent), 10 where shreds are received, 13 where votes are taken.
   let mut sockets : Array (UInt64 × UInt8) := #[(port.toUInt64, 0)]
   if repairPort != 0 then
     sockets := sockets.push (repairPort.toUInt64, 4)
+  if tpuPort != 0 then
+    sockets := (sockets.push (tpuPort.toUInt64, 7)).push (tpuPort.toUInt64, 8)
   if tvuPort != 0 then
     sockets := sockets.push (tvuPort.toUInt64, 10)
   if votePort != 0 then

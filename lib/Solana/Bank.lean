@@ -70,6 +70,8 @@ structure Receipt where
   units : UInt64
   /-- the compute-unit limit the transaction ran under -/
   limit : UInt64
+  /-- the bytes of accounts it loaded, at most its limit (what its cost counts) -/
+  loaded : UInt64
   logs : Array String
   returnData : ByteArray
   bank : Bank
@@ -441,7 +443,7 @@ def verifySecp256k1 (datas : Array ByteArray) (current : Nat) : UInt64 := Id.run
 -- ---------------------------------------------------------------- processing
 
 def refuse (bank : Bank) (why : String) : Receipt :=
-  ⟨why, false, 0, 0, 0, Array.emptyWithCapacity 0, ByteArray.empty, bank, "", Array.emptyWithCapacity 0⟩
+  ⟨why, false, 0, 0, 0, 0, Array.emptyWithCapacity 0, ByteArray.empty, bank, "", Array.emptyWithCapacity 0⟩
 
 /-- Is this one of the programs that are part of the runtime and given a smaller default compute
 budget than programs that run as bytecode? (The vote program was one until it began checking BLS proofs.) -/
@@ -531,7 +533,7 @@ def Bank.process (bank : Bank) (tx : Tx.Transaction) (verify : Bool) : Receipt :
         for index in first.accounts do
           if index.toNat < msg.signers && keyAt keys index.toNat == account.data.extract 8 40 then
             authorized := true
-        if writableAt writable at_ && account.owner == Sbpf.systemProgram && Sbpf.nonceKind account.data == 2
+        if at_ < msg.keys.size && writableAt writable at_ && account.owner == Sbpf.systemProgram && Sbpf.nonceKind account.data == 2
             && account.data.extract 40 72 == msg.blockhash && authorized
             && msg.blockhash != Sbpf.durableNonce bank.blockhash then
           nonceAt := at_
@@ -622,15 +624,15 @@ def Bank.process (bank : Bank) (tx : Tx.Transaction) (verify : Bool) : Receipt :
   let bank := bank.withPrograms keys false
   let payer := bank.get (keyAt keys 0)
   if payer.lamports == 0 then
-    return ⟨"AccountNotFound", false, fee, 0, limit, Array.emptyWithCapacity 0, ByteArray.empty, bank, "", Array.emptyWithCapacity 0⟩
+    return ⟨"AccountNotFound", false, fee, 0, limit, 0, Array.emptyWithCapacity 0, ByteArray.empty, bank, "", Array.emptyWithCapacity 0⟩
   -- the payer is a wallet, or a nonce account, which must keep enough to stay alive
   let payerIsNonce := payer.data.size == 80 && Sbpf.nonceKind payer.data == 2
   if payer.owner != Sbpf.systemProgram || (payer.data.size != 0 && !payerIsNonce) then
-    return ⟨"InvalidAccountForFee", false, fee, 0, limit, Array.emptyWithCapacity 0, ByteArray.empty, bank, "", Array.emptyWithCapacity 0⟩
+    return ⟨"InvalidAccountForFee", false, fee, 0, limit, 0, Array.emptyWithCapacity 0, ByteArray.empty, bank, "", Array.emptyWithCapacity 0⟩
   if payer.lamports < fee || (payerIsNonce && payer.lamports - fee < minimumBalance bank 80) then
-    return ⟨"InsufficientFundsForFee", false, fee, 0, limit, Array.emptyWithCapacity 0, ByteArray.empty, bank, "", Array.emptyWithCapacity 0⟩
+    return ⟨"InsufficientFundsForFee", false, fee, 0, limit, 0, Array.emptyWithCapacity 0, ByteArray.empty, bank, "", Array.emptyWithCapacity 0⟩
   if !(rentAllowed bank payer.lamports payer.data.size (payer.lamports - fee) payer.data.size) then
-    return ⟨"InsufficientFundsForRent { account_index: 0 }", false, fee, 0, limit, Array.emptyWithCapacity 0, ByteArray.empty, bank, "", Array.emptyWithCapacity 0⟩
+    return ⟨"InsufficientFundsForRent { account_index: 0 }", false, fee, 0, limit, 0, Array.emptyWithCapacity 0, ByteArray.empty, bank, "", Array.emptyWithCapacity 0⟩
   -- From here on the fee is paid, whatever happens. First, what the transaction loads must fit in what it
   -- allowed itself: 8248 bytes for every address table, then for every account that exists 64 bytes and
   -- its data; a program whose code is kept in a second account is charged for that one too (once, and
@@ -767,6 +769,6 @@ def Bank.process (bank : Bank) (tx : Tx.Transaction) (verify : Bool) : Receipt :
         after := { after with machine := { m with programs := m.programs.set which p.used } }
   -- for whoever is looking into a failure: how the machine stopped, in its own words
   let why := if error == "" then "" else s!"status {st.status}, r0 {st.r0}: {st.detail}"
-  return ⟨error, true, fee, st.units, limit, st.logs, st.returnData, after, why, st.trace⟩
+  return ⟨error, true, fee, st.units, limit, min loaded loadedLimit, st.logs, st.returnData, after, why, st.trace⟩
 
 end Bank

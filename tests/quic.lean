@@ -25,6 +25,26 @@ def deliver (to : Quic.Conn) (mail : Array ByteArray) : Quic.Conn × Array ByteA
       back := back.push a
   return (c, back)
 
+/-- A client's connection to a server with fixed randomness, the handshake done: both ends. -/
+def opened (protocol : String) (streams : Bool) : Option (Quic.Conn × Quic.Conn) := Id.run do
+  let clientSeed := key "a validator"
+  let serverSeed := key "another validator"
+  let (c0, hello) := Quic.connect (key "r5") (key "r6") ((key "id5").extract 0 8) ((key "id6").extract 0 8) clientSeed
+    (Ed25519.publicKey clientSeed) "10.0.0.2.8009.sol" protocol
+  match Quic.acceptWith hello (key "r7") (key "r8") ((key "id7").extract 0 8) serverSeed (Ed25519.publicKey serverSeed) protocol streams with
+  | none => return none
+  | some s0 =>
+    let (s1, m1) := deliver s0 #[hello]
+    let (c1, m2) := deliver c0 m1
+    let (s2, m3) := deliver s1 m2
+    let (c2, m4) := deliver c1 m3
+    let (s3, _) := deliver s2 m4
+    return some (c2, s3)
+
+/-- A STREAM frame: stream `id`, `bytes` from `offset`, the stream ending with them if `fin`. -/
+def streamFrame (id offset : UInt64) (bytes : ByteArray) (fin : Bool) : ByteArray :=
+  Quic.putVar (Quic.putVar (Quic.putVar (ByteArray.empty.push (0x0e ||| (if fin then 1 else 0))) id) offset) bytes.size.toUInt64 ++ bytes
+
 def sizes (mail : Array ByteArray) : String := Id.run do
   let mut s := ""
   for d in mail do
@@ -152,3 +172,50 @@ def main : IO Unit := do
     let (c8, m8) := deliver c0 again2
     let (s14, _) := deliver s13 m8
     IO.println s!"the server's answer lost and sent again:{sizes again2}; then the handshake completes: {c8.tls.stage == 2 && s14.established}"
+
+  -- A TPU: a server that takes a transaction on each stream the client opens. 300 of them, more than the
+  -- 128 streams granted at first: the first 100 in one frame each, the rest in two, the end first.
+  match opened "solana-tpu" true with
+  | none => IO.println "no TPU"
+  | some (t0, u0) =>
+    let mut t := t0
+    let mut u := u0
+    let mut sent : Array ByteArray := Array.emptyWithCapacity 300
+    for i in [0:300] do
+      let mut tx := ByteArray.emptyWithCapacity 1232
+      while tx.size < 100 + (i * 37) % 1100 do
+        tx := tx ++ Sha256.hash (Quic.putVar (Quic.putVar ByteArray.empty tx.size.toUInt64) i.toUInt64)
+      tx := tx.extract 0 (100 + (i * 37) % 1100)
+      sent := sent.push tx
+      let id := (4 * i + 2).toUInt64
+      let half := tx.size / 2
+      let mut mail : Array ByteArray := Array.emptyWithCapacity 2
+      if i < 100 then
+        let (t1, p1) := t.packet 2 (streamFrame id 0 tx true)
+        t := t1
+        mail := mail.push p1
+      else
+        let (t1, p1) := t.packet 2 (streamFrame id half.toUInt64 (tx.extract half tx.size) true)
+        let (t2, p2) := t1.packet 2 (streamFrame id 0 (tx.extract 0 half) false)
+        t := t2
+        mail := (mail.push p1).push p2
+      let (u1, back) := deliver u mail
+      u := u1
+      let (t1, _) := deliver t back
+      t := t1
+    let mut same := 0
+    for k in [0:min sent.size u.whole.size] do
+      if sent[k]! == u.whole[k]! then
+        same := same + 1
+    IO.println s!"a TPU: {u.whole.size} transactions taken whole from 300 streams, {same} exactly as sent; streams now granted: {u.streamLimit}; still open: {!u.closed}"
+  -- what a TPU refuses: a stream past what was granted, one longer than a transaction, one ending empty
+  for case in [0:3] do
+    match opened "solana-tpu" true with
+    | none => IO.println "no TPU"
+    | some (t0, u0) =>
+      let frame := if case == 0 then streamFrame (4 * 200 + 2) 0 "x".toUTF8 true
+        else if case == 1 then streamFrame 2 4000 (Fast.pushZeros ByteArray.empty 200) true
+        else streamFrame 6 0 ByteArray.empty true
+      let (_, packet) := t0.packet 2 frame
+      let (u1, _) := deliver u0 #[packet]
+      IO.println s!"  refused: {u1.closed}, {u1.error}"

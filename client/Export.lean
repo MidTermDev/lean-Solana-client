@@ -91,7 +91,7 @@ def json (sh : Shared) (cfg : Config) (withNodes : Bool) : IO String := do
   s := s ++ s!"\"leaderSchedule\": {if cfg.schedule.size != 0 then "true" else "false"}, \"byScheduledLeader\": {← m.get M.blocksScheduled}, "
   s := s ++ s!"\"slotsIncomplete\": {← m.get M.slotsIncomplete}, \"shredsReceived\": {← m.get M.shredsRx}, "
   s := s ++ s!"\"shredBytes\": {← m.get M.shredBytes}, \"shredsDuplicate\": {← m.get M.shredsDuplicate}, "
-  s := s ++ s!"\"shredsRetransmitted\": {← m.get M.shredsRetransmitted}, \"repairsServed\": {← m.get M.repairsServed}, \"repairPings\": {← m.get M.repairPings}, "
+  s := s ++ s!"\"shredsRetransmitted\": {← m.get M.shredsRetransmitted}, \"repairsServed\": {← m.get M.repairsServed}, \"repairPings\": {← m.get M.repairPings}, \"tpuReceived\": {← m.get M.tpuReceived}, \"tpuPassed\": {← m.get M.tpuPassed}, "
   s := s ++ s!"\"shredsRebuilt\": {← m.get M.shredsRecovered}, \"setsRebuilt\": {← m.get M.setsRecovered}, "
   s := s ++ s!"\"shredsRejected\": {← m.get M.shredsRejected}, \"shredsDropped\": {← m.get M.shredsDropped}, "
   if checked == 0 then
@@ -226,6 +226,8 @@ def prometheus (sh : Shared) (cfg : Config) : IO String := do
   s := s ++ sample "leansol_shreds_retransmitted_total" "counter" "Shreds passed on down their trees (copies sent)." (← m.get M.shredsRetransmitted)
   s := s ++ sample "leansol_repairs_served_total" "counter" "Repair answers sent to other validators." (← m.get M.repairsServed)
   s := s ++ sample "leansol_repair_pings_total" "counter" "Pings sent to repair requesters not yet known." (← m.get M.repairPings)
+  s := s ++ sample "leansol_tpu_received_total" "counter" "Transactions taken whole from TPU streams." (← m.get M.tpuReceived)
+  s := s ++ sample "leansol_tpu_passed_total" "counter" "Transactions passed on to the executor (new, and valid on their own)." (← m.get M.tpuPassed)
   s := s ++ sample "leansol_shreds_rebuilt_total" "counter" "Data shreds rebuilt from coding shreds."
     (← m.get M.shredsRecovered)
   s := s ++ sample "leansol_shreds_rejected_total" "counter"
