@@ -15,47 +15,91 @@
   ],
   "redirects": [
     {
-      "source": "/:path*",
+      "source": "/",
       "has": [
         {
           "type": "host",
           "value": "leansvm.com"
         }
       ],
-      "destination": "https://leanclient.app/:path*",
+      "destination": "https://leanclient.app/",
       "permanent": true
     },
     {
-      "source": "/:path*",
+      "source": "/:path+",
+      "has": [
+        {
+          "type": "host",
+          "value": "leansvm.com"
+        }
+      ],
+      "destination": "https://leanclient.app/:path+",
+      "permanent": true
+    },
+    {
+      "source": "/",
       "has": [
         {
           "type": "host",
           "value": "www.leansvm.com"
         }
       ],
-      "destination": "https://leanclient.app/:path*",
+      "destination": "https://leanclient.app/",
       "permanent": true
     },
     {
-      "source": "/:path*",
+      "source": "/:path+",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.leansvm.com"
+        }
+      ],
+      "destination": "https://leanclient.app/:path+",
+      "permanent": true
+    },
+    {
+      "source": "/",
       "has": [
         {
           "type": "host",
           "value": "www.leanclient.app"
         }
       ],
-      "destination": "https://leanclient.app/:path*",
+      "destination": "https://leanclient.app/",
       "permanent": true
     },
     {
-      "source": "/:path*",
+      "source": "/:path+",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.leanclient.app"
+        }
+      ],
+      "destination": "https://leanclient.app/:path+",
+      "permanent": true
+    },
+    {
+      "source": "/",
       "has": [
         {
           "type": "host",
           "value": "leansol.vercel.app"
         }
       ],
-      "destination": "https://leanclient.app/:path*",
+      "destination": "https://leanclient.app/",
+      "permanent": true
+    },
+    {
+      "source": "/:path+",
+      "has": [
+        {
+          "type": "host",
+          "value": "leansol.vercel.app"
+        }
+      ],
+      "destination": "https://leanclient.app/:path+",
       "permanent": true
     }
   ]
