@@ -38,7 +38,7 @@ address() { case $1 in '' | *[!1-9A-HJ-NP-Za-km-z]*) fail "not an address: $1" ;
 
 # The digest the image's tag stands for, which a verification should name.
 digest() {
-  t=$(curl -fs "https://ghcr.io/token?scope=repository:midtermdev/lean-verify:pull" | jq -r .token) &&
+  t=$(curl -fs "https://ghcr.io/token?scope=repository:midtermdev/lean-verify:pull") && t=$(echo "$t" | jq -r .token) &&
     curl -fsI -H "Authorization: Bearer $t" \
       -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
       "https://ghcr.io/v2/midtermdev/lean-verify/manifests/$LEAN_VERSION" | tr -d '\r' | sed -n 's/^docker-content-digest: //Ip'
