@@ -95,6 +95,11 @@ def refusal (input : Input) (addr : UInt64) (len : Nat) (write : Bool) : UInt64 
   else if why != 0 then (programFailed, why <<< 32, "")
   else (accessViolation, 0, s!"at address {hex64 addr}")
 
+/-- How far into the stack (a program's memory starts with it) a write of `len` bytes at index `idx`
+reaches: 0 if it begins past it. -/
+@[inline] def stackReach (idx len : Nat) : Nat :=
+  if idx < stackBytes then (if len < stackBytes then idx + len else stackBytes) else 0
+
 mutual
 
 /-- One program calling another (`sol_invoke_signed_c`, or `sol_invoke_signed_rust`
@@ -300,7 +305,13 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
   -- input is written straight after them.
   let packedInput := if p.packed then serializePacked accounts metas data programId else ByteArray.empty
   let inputSize := if p.packed then packedInput.size.toUInt64 else serializedSize accounts metas repeated data
-  let mut mem := Fast.zeroed (stackBytes + p.heap) ((stackBytes + p.heap).toUInt64 + inputSize + 64).toNat
+  -- (the array the last run at this depth left, zeroed where it may not be zeros: see the end)
+  let mut mem := Fast.scratch (stackBytes + p.heap) ((stackBytes + p.heap).toUInt64 + inputSize + 64).toNat depth stackBytes
+  -- how far into the stack this run writes: the stores and system calls noted, the frames its calls
+  -- reach, and all of it if it calls another program (which writes back into this one's memory)
+  let mut stackHigh : Nat := 0
+  let mut deepest : UInt64 := 0
+  let mut invoked := false
   mem := if p.packed then mem ++ packedInput else serializeOnto mem accounts metas data programId
   let mut input : Input := ⟨mem.size - (stackBytes + p.heap), zonesOf accounts metas repeated programId p.packed⟩
   -- The registers, and after them what the program's translation into machine code keeps (`Jit`: the
@@ -360,6 +371,14 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
         pc := (regs[Jit.cPc]'(by decide)).toNat
         units := regs[Jit.cUnits]'(by decide)
         calls := regs[Jit.cCalls]'(by decide)
+        -- (what the machine code wrote in the stack: the frames its calls reached, and its other stores,
+        -- by address while this array is where it is)
+        deepest := max deepest (regs[Jit.cDeepest]'(by decide))
+        let top := regs[Jit.cStackTop]'(by decide)
+        let stackBase := regs[Jit.cBase + 2]'(by decide)
+        if top != 0 then
+          stackHigh := max stackHigh (if top >= stackBase && top - stackBase < stackBytes.toUInt64 then (top - stackBase).toNat + 8 else stackBytes)
+          regs := regs.set Jit.cStackTop 0 (by decide)
         if regs[Jit.cMissing]'(by decide) != 0 then
           if hq : pc < count then
             have hqc : pc < code.size ∧ pc < p.syscalls.size ∧ pc < p.calls.size := by omega
@@ -421,6 +440,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
           regs := regs.set dst (loadAt p mem idx size)
         else
           mem := storeAt mem idx size (if opc &&& 8 == 0 then imm else regs[src])
+          stackHigh := max stackHigh (stackReach idx size)
       else if v2 && opc == 0xf7 then
         -- sets the upper half of a register: with a 32-bit move, this replaces the two-slot constant load
         regs := regs.set dst (regs[dst] ||| (imm32 <<< 32))
@@ -529,6 +549,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
           regs := regs.set (saved + 4) (regs[10]'(by decide)) (by omega)
           regs := regs.set (saved + 5) next.toUInt64 (by omega)
           calls := calls + 1
+          deepest := max deepest calls
           if calls == maxDepth.toUInt64 then
             status := callDepthExceeded
             break
@@ -567,6 +588,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             units := units + memCost a3
             input := grownFor input a1 a3
             let dest := writable p input a1 a3
+            stackHigh := max stackHigh (stackReach dest (a3).toNat)
             if !(Wire.ok dest) then
               let (how, code, what) := refusal input a1 a3.toNat true
               status := how
@@ -583,6 +605,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             units := units + memCost a3
             input := grownFor input a1 a3
             let dest := writable p input a1 a3
+            stackHigh := max stackHigh (stackReach dest (a3).toNat)
             if Wire.ok dest then
               mem := fill mem dest 0 a3.toNat a2.toUInt8
             else
@@ -594,6 +617,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             -- compares two ranges and stores the difference of the first unequal bytes as an i32
             units := units + memCost a3
             let dest := writable p input a4 4
+            stackHigh := max stackHigh (stackReach dest 4)
             match readBytes p mem input a1 a3, readBytes p mem input a2 a3 with
             | some x, some y =>
               if Wire.ok dest then
@@ -627,6 +651,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
                   | some part => message := message ++ part
               let size := if id == sysSha512 then 64 else 32
               let dest := writable p input a3 size.toUInt64
+              stackHigh := max stackHigh (stackReach dest (size.toUInt64).toNat)
               if status == finished && Wire.ok dest then
                 let digest := if id == sysKeccak then Keccak.hash message else if id == sysBlake3 then Blake3.hash message
                   else if id == sysSha512 then Sha512.hash message else Sha256.hash message
@@ -650,6 +675,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
                 let (answer, out) := BlsCalls.Call.run kind a1 a2 x y
                 result := answer
                 let dest := writable p input call.target out.size.toUInt64
+                stackHigh := max stackHigh (stackReach dest (out.size.toUInt64).toNat)
                 if Wire.ok dest then
                   mem := out.copySlice 0 mem dest out.size
                 else
@@ -678,6 +704,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             if a1 <= 1 && a2 <= 2 then
               units := units + (if a1 == 0 then (if a2 == 0 then 473 else if a2 == 1 then 475 else 2177) else if a2 == 0 then 521 else if a2 == 1 then 519 else 2208)
               let dest := writable p input a5 32
+              stackHigh := max stackHigh (stackReach dest 32)
               -- (one operand at a time: leanc reads an arm written after a nested match as that match's own)
               match readBytes p mem input a3 32 with
               | none => status := accessViolation
@@ -713,6 +740,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             if a1 <= 1 && count <= 512 then
               units := units + (if a1 == 0 then 2273 else 2303) + (if a1 == 0 then 758 else 788) * (if count == 0 then 0 else count - 1)
               let dest := writable p input a5 32
+              stackHigh := max stackHigh (stackReach dest 32)
               match readBytes p mem input a2 (32 * count), readBytes p mem input a3 (32 * count) with
               | some scalars, some points =>
                 if !(Wire.ok dest) then
@@ -756,6 +784,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
                 else 36364 + 12121 * (if pairs == 0 then 0 else pairs - 1) + 85 + a3 + 32)
               let outSize : UInt64 := if op == 3 then 32 else if op >= 4 then 128 else 64
               let dest := writable p input a4 outSize
+              stackHigh := max stackHigh (stackReach dest (outSize).toNat)
               match readBytes p mem input a2 a3 with
               | none => status := accessViolation
               | some raw =>
@@ -813,6 +842,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
               units := units + 100 + (if a1 == 0 then 30 else if a1 == 1 then 398 else if a1 == 2 then 86 else 13610)
               let outSize : UInt64 := if a1 == 0 then 32 else if a1 == 3 then 128 else 64
               let dest := writable p input a4 outSize
+              stackHigh := max stackHigh (stackReach dest (outSize).toNat)
               match readBytes p mem input a2 a3 with
               | none => status := accessViolation
               | some raw =>
@@ -836,6 +866,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             else
               units := units + 61 * count * count + 542
               let dest := writable p input a5 32
+              stackHigh := max stackHigh (stackReach dest 32)
               match readSlices p mem input a3 count with
               | none => status := accessViolation
               | some inputs =>
@@ -851,6 +882,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             -- the public key behind an Ethereum-style signature: a1 the hash, a2 which candidate, a3 the signature, r4 where to put the key
             units := units + 25000
             let dest := writable p input a4 64
+            stackHigh := max stackHigh (stackReach dest 64)
             match readBytes p mem input a1 32, readBytes p mem input a3 64 with
             | some hash, some signature =>
               if !(Wire.ok dest) then
@@ -869,6 +901,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             let bytes := sysvarInMemory m id
             units := units + 100 + bytes.size.toUInt64
             let dest := writable p input a1 bytes.size.toUInt64
+            stackHigh := max stackHigh (stackReach dest (bytes.size.toUInt64).toNat)
             if Wire.ok dest then
               mem := bytes.copySlice 0 mem dest bytes.size
             else
@@ -878,6 +911,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             let length := a4
             units := units + 100 + (if length / 250 > 10 then length / 250 else 10)
             let dest := writable p input a2 length
+            stackHigh := max stackHigh (stackReach dest (length).toNat)
             match readBytes p mem input a1 32 with
             | none => status := accessViolation
             | some name =>
@@ -920,7 +954,9 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
               let n := if a2 < payload.size.toUInt64 then a2 else payload.size.toUInt64
               units := units + (n + 32) / 250
               let dest := writable p input a1 n
+              stackHigh := max stackHigh (stackReach dest (n).toNat)
               let idDest := writable p input a3 32
+              stackHigh := max stackHigh (stackReach idDest 32)
               if Wire.ok dest && Wire.ok idDest then
                 mem := (payload.extract 0 n.toNat).copySlice 0 mem dest n.toNat
                 mem := (returnData.extract 0 32).copySlice 0 mem idDest 32
@@ -965,12 +1001,16 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             if hfound : found < trace.size then
               let frame := trace[found]'hfound
               let header := writable p input a2 16
+              stackHigh := max stackHigh (stackReach header 16)
               if header > mem.size then
                 status := accessViolation
               else if Wire.u64 mem header == frame.data.size.toUInt64 && Wire.u64 mem (header + 8) == frame.metas.size.toUInt64 then
                 let idAt := writable p input a3 32
+                stackHigh := max stackHigh (stackReach idAt 32)
                 let dataAt := writable p input a4 frame.data.size.toUInt64
+                stackHigh := max stackHigh (stackReach dataAt (frame.data.size.toUInt64).toNat)
                 let metasAt := writable p input a5 (34 * frame.metas.size).toUInt64
+                stackHigh := max stackHigh (stackReach metasAt ((34 * frame.metas.size).toUInt64).toNat)
                 if Wire.ok idAt && Wire.ok dataAt && Wire.ok metasAt then
                   mem := frame.program.copySlice 0 mem idAt 32
                   mem := frame.data.copySlice 0 mem dataAt frame.data.size
@@ -1008,7 +1048,9 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
                     | none => units := units + 1500
               if result == 0 then
                 let dest := writable p input a4 32
+                stackHigh := max stackHigh (stackReach dest 32)
                 let bumpDest := if id == sysFindAddress then writable p input a5 1 else 0
+                stackHigh := max stackHigh (if id == sysFindAddress then stackReach bumpDest 1 else 0)
                 if Wire.ok dest && Wire.ok bumpDest then
                   mem := address.copySlice 0 mem dest 32
                   if id == sysFindAddress then
@@ -1017,6 +1059,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
                   status := accessViolation
             | _, _ => status := accessViolation
           else if id == sysInvoke || id == sysInvokeRust then
+            invoked := true
             let (after, memAfter, inputAfter) := invoke m ⟨accounts, units, logs, returnData, finished, 0, "", trace⟩ programId metas entry
               p mem input a1 a2 a3 a4 a5 (depth + 1) (id == sysInvokeRust)
             mem := memAfter
@@ -1092,6 +1135,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
           regs := regs.set dst (loadAt p mem idx size)
         else
           mem := storeAt mem idx size (if cls == 2 then imm else regs[src])
+          stackHigh := max stackHigh (stackReach idx size)
       else
         status := unsupportedInstruction
         break
@@ -1153,7 +1197,11 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
           o := o + accountSpan was
     if status == finished && sum != entrySum then
       status := unbalanced
-  return ⟨accounts, units, logs, returnData, status, r0, detail, trace⟩
+  -- the memory goes back to be used again (`Fast.release`), zeroed next time as far as this run wrote
+  let dirty := if invoked || deepest >= maxDepth.toUInt64 then stackBytes
+    else min stackBytes (max stackHigh ((deepest.toNat + 1) * frameBytes))
+  let released := Fast.release mem depth dirty
+  return ⟨accounts, units + released, logs, returnData, status, r0, detail, trace⟩
 
 end
 

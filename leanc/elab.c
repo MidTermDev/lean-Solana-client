@@ -487,6 +487,8 @@ static Builtin builtins[] = {
     {"Fast.push64", "Yq>Y", B_RT, 0, "Rt.baPush64", NULL, 0, true},
     {"Fast.pushZeros", "YN>Y", B_RT, 0, "Rt.baPushZeros", NULL, 0, true},
     {"Fast.zeroed", "NN>Y", B_RT, 0, "Rt.baZeroed", NULL, 0, true},
+    {"Fast.scratch", "NNNN>Y", B_RT, 0, "Rt.scratchGet", NULL, 0, true},
+    {"Fast.release", "YNN>q", B_RT, 0, "Rt.scratchPut", NULL, 0, true},
     {"Fast.sameAt", "Y&NY&NN>B", B_RT, 0, "Rt.baSameAt", NULL, 0, true},
     {"Fast.sha256Blocks", "YY&NN>Y", B_RT, 0, "Rt.sha256Blocks", NULL, 0, true},
     {"Fast.zeroRun", "Y&NN>N", B_RT, 0, "Rt.baZeroRun", NULL, 0, true},

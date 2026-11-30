@@ -40,7 +40,9 @@ translated code works on that same array, extended (`cpu` below):
     14      how many of the program's own calls are in progress
     15      scratch
     16-70   where each of the five 4 GiB regions of the address space is
-    72-     the saved registers of each call in progress, six words each
+    72-455  the saved registers of each call in progress, six words each
+    456     the most calls in progress at once; 457 the highest address stored at in the stack
+            outside the current frame (which part of the stack the run may have written)
 
 and on the program's memory (stack, heap, input: one byte array) and its
 file (the read-only region).
@@ -104,8 +106,13 @@ def cWrite : Nat := 46
 /-- For each region: where its first mapped byte is inside the array that holds it. -/
 def cOffset : Nat := 66
 def cFrames : Nat := 72
-/-- `cFrames + 6 * Sbpf.maxDepth` (written out: an array of this size is then seen to have it). -/
-def cpuWords : Nat := 456
+/-- The most calls in progress there have been at once, while the code ran (how deep its frames went). -/
+def cDeepest : Nat := 456
+/-- The highest machine address the code stored at in the stack outside the current frame (0: none). -/
+def cStackTop : Nat := 457
+/-- `cFrames + 6 * Sbpf.maxDepth`, and the two above (written out: an array of this size is then seen to
+have it). -/
+def cpuWords : Nat := 458
 
 /-- Where the six words saved for call `n` in progress begin. (`n` is below `Sbpf.maxDepth`: the remainder
 only makes that visible.) -/
@@ -332,6 +339,12 @@ def pushFrame (b : ByteArray) (next : UInt64) : ByteArray := Id.run do
   let mut b := b
   b := (rr b 1 0xFF 0 rax)                                       -- inc rax
   b := rm b 1 0x89 rax rbp (slot cCalls)
+  -- (and the deepest it has been)
+  b := rm b 1 0x3B rax rbp (slot cDeepest)
+  b := jumpIf b 6
+  let shallow := b.size - 4
+  b := rm b 1 0x89 rax rbp (slot cDeepest)
+  b := aim b shallow b.size
   b := (((b.push 0x48).push 0x8D).push 0x14).push 0x40           -- lea rdx, [rax + rax*2]
   b := (rr b 1 0xC1 4 rdx).push 4                                -- shl rdx, 4: 48 bytes a frame
   let at_ := slot cFrames - 48
@@ -562,6 +575,16 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
         if !framed then
           b := address b base off log (cls != 1)
           faults := fault (fault faults (b.size - faultA) pc uncounted) (b.size - faultB) pc uncounted
+          if cls != 1 then
+            -- a store into the stack (region 2, in rdx) outside the frame: the highest address is noted
+            b := ri b 0 7 rdx 2
+            b := jumpIf b 5
+            let other := b.size - 4
+            b := rm b 1 0x3B rax rbp (slot cStackTop)
+            b := jumpIf b 6
+            let lower := b.size - 4
+            b := rm b 1 0x89 rax rbp (slot cStackTop)
+            b := aim (aim b other b.size) lower b.size
         if cls == 1 then
           let dh := hostOf d
           b := if size == 8 then rm b 1 0x8B dh at_ disp else if size == 4 then rm b 0 0x8B dh at_ disp

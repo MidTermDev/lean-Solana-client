@@ -82,6 +82,15 @@ def pushZeros (b : ByteArray) (n : Nat) : ByteArray := Id.run do
 /-- `n` zero bytes, in an array with room for `capacity` bytes. -/
 def zeroed (n capacity : Nat) : ByteArray := pushZeros (ByteArray.emptyWithCapacity (if capacity > n then capacity else n)) n
 
+/-- `zeroed n capacity`, for a program's memory at call depth `depth`. Compiled, the array the last run at
+that depth gave back (`release`) is used again, and only the parts that may not be zeros are zeroed: the
+first bytes that run said it wrote, and everything from `from_` on. -/
+def scratch (n capacity depth from_ : Nat) : ByteArray := if depth == from_ then zeroed n capacity else zeroed n capacity
+
+/-- Gives back a program's memory (`scratch`) at the end of the run at call depth `depth`, which wrote
+nothing below `from_` (as `scratch` will be asked) at or past `dirty`. Returns 0. -/
+def release (b : ByteArray) (depth dirty : Nat) : UInt64 := if b.size == depth + dirty then 0 else 0
+
 /-- Whether the `n` bytes of `b` from `o` and the `n` bytes of `c` from `p` are the same; false if either
 range leaves its array. (Compared where they lie, eight at a time.) -/
 def sameAt (b : ByteArray) (o : Nat) (c : ByteArray) (p n : Nat) : Bool := Id.run do

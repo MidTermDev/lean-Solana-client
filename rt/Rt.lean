@@ -585,6 +585,42 @@ def memoPut (key value : UInt64) : IO UInt64 := do
 /-- How many bytes of addresses machine code may take in all (memory is used only where it is written). -/
 def codeArenaSize : UInt64 := 0x4000000000
 
+/-- Programs' memories kept between runs (`Fast.scratch`): for each depth of calls (up to 16), the array
+the last run left, and how much of its start that run may have written. -/
+def scratchPool : UInt64 := 0x20000800
+
+/-- `Fast.scratch`: `n` zero bytes with room for `cap`: the array kept for `depth`, if it has the room,
+zeroed where it may hold something (its first bytes as the last run said, and from `from_` on); else a
+new one. -/
+def scratchGet (n cap depth from_ : UInt64) : IO UInt64 := do
+  let slot := scratchPool + 16 * (depth &&& 15)
+  let b ← Mem.load64 slot
+  if b != 0 then
+    Mem.store64 slot 0
+    if (← Mem.load64 (b + 16)) >= (if cap > n then cap else n) then
+      let dirty ← Mem.load64 (slot + 8)
+      Mem.fill (b + 24) 0 (if dirty < n then dirty else n)
+      if from_ < n then
+        Mem.fill (b + 24 + from_) 0 (n - from_)
+      Mem.store64 (b + 8) n
+      return b
+    baRelease b
+  baZeroed n cap
+
+/-- `Fast.release`: keeps a program's memory for the next run at `depth`, with how much of its start was
+written; only an array nobody else holds is kept. -/
+def scratchPut (b depth dirty : UInt64) : IO UInt64 := do
+  if (← Mem.load64 b) != 1 then
+    baRelease b
+    return 0
+  let slot := scratchPool + 16 * (depth &&& 15)
+  let old ← Mem.load64 slot
+  if old != 0 then
+    baRelease old
+  Mem.store64 slot b
+  Mem.store64 (slot + 8) dirty
+  return 0
+
 /-- `Fast.codeReserve`: `size` bytes of addresses for machine code, which read as zeros until written;
 their address, or 0 if the system will not give them. All of it is one memory file mapped twice, once to
 be run and once to be written, so that no page is ever both writable and runnable and writing costs no
