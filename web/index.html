@@ -981,7 +981,7 @@ async function tick() {
     }
     if (d.replay) {
       const r = d.replay;
-      $('b-run').textContent = r.stopped ? `stopped at slot ${fmt(r.slot)}: something mainnet uses that is not written yet`
+      $('b-run').textContent = r.stopped ? `stopped at slot ${fmt(r.slot)}: ${r.why || 'something mainnet uses that is not written yet'}`
         : d.timestampMs - r.at > 60000 ? `up to slot ${fmt(r.slot)}; not running now`
         : `slot ${fmt(r.slot)}: ${fmt(r.executed)} blocks in a row to the bank hashes their leaders signed${r.certificates ? `, ${fmt(r.certificates)} certificates of finality checked` : ''}; ${fmt(r.behind)} slots behind the chain`;
     }

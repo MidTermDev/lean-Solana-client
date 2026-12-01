@@ -2,6 +2,7 @@ import Sys
 import Fmt
 import Encoding.Base58
 import Encoding.Hex
+import Encoding.Json
 import Solana.Bank
 import Solana.Block
 import Solana.Accounts
@@ -76,6 +77,13 @@ def usage : String :=
 def fail (message : String) : IO Unit := do
   IO.eprintln s!"leansol replay: {message}"
   Sys.exit 1
+
+/-- Stops at `slot` for `why`, first saying so in `file` (the status the node publishes, which the site shows
+and a watchdog can alert on; "" for none). -/
+def stopAt (file : String) (slot : UInt64) (why : String) : IO Unit := do
+  if file != "" then
+    let _ ← Sys.writeFileAtomic file s!"\{\"slot\": {slot}, \"stopped\": true, \"why\": {Json.quote why}, \"at\": {← Sys.nowMs}}".toUTF8
+  fail why
 
 /-- Accounts held in memory as they are now, found by address (`Sbpf.accountAt`). -/
 structure Held where
@@ -843,6 +851,8 @@ structure Options where
   transactions go in (`Leader`), passing over the others -/
   cache : Bool
   choose : Bool
+  /-- where a stop is said, with its reason (`stopAt`; "" for nowhere) -/
+  stopFile : String
 
 def addressOf (book : Array (ByteArray × UInt64)) (id : ByteArray) : UInt64 := Id.run do
   for x in book do
@@ -1155,7 +1165,7 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     let newly := Features.setOf after &&& ~~~(Features.setOf before)
     if newly != 0 then
       if newly &&& Features.missing != 0 then
-        fail s!"slot {slot} turns on features this client does not have the rules of yet: {Features.names (newly &&& Features.missing)}"
+        stopAt o.stopFile slot s!"slot {slot} turns on features this client does not have the rules of yet: {Features.names (newly &&& Features.missing)}"
       let mut changes := writes
       if Features.perByte newly != 0 then
         changes := changes.push (Features.rentAt (← world.get Sbpf.rentSysvar) (Features.perByte newly))
@@ -2014,6 +2024,8 @@ def main : IO Unit := do
     checkers := 0
   else if count == 0 then
     count := 1
+  -- (with --live, a stop is said where the node finds the executor's status, with its reason)
+  let stopFile := if live then s!"{blocksDir}/replay.json" else ""
   -- ---- the processes that check signatures, started before there is much to copy
   let mut askChecker : Array UInt64 := Array.emptyWithCapacity checkers
   let mut hearChecker : Array UInt64 := Array.emptyWithCapacity checkers
@@ -2150,7 +2162,7 @@ def main : IO Unit := do
   let featureSlots := Features.slots (← featureAccounts world) slot
   let features := Features.setOf featureSlots
   if features &&& Features.missing != 0 then
-    fail s!"the chain has turned on features this client does not have the rules of yet: {Features.names (features &&& Features.missing)}"
+    stopAt stopFile slot s!"the chain has turned on features this client does not have the rules of yet: {Features.names (features &&& Features.missing)}"
   manifest := { manifest with inflation := inflationAfter manifest featureSlots manifest.slot }
   let machine := { Sbpf.Machine.create ⟨0, 0, 0, 0, 0⟩ 200000 with interpret := interpret, features := features }
   -- the last block known to be final, and the blocks executed since that are not yet known to be
@@ -2206,7 +2218,7 @@ def main : IO Unit := do
   let mut invalid : UInt64 := 0
   let mut signers : Alpenglow.Signers := Alpenglow.signers 0 (Array.emptyWithCapacity 0)
   let mut certified : UInt64 := 0
-  let o : Options := ⟨live, lines, timing, follow, trace, traceSlot, cap, shadow != 0 || identityFile != "", false⟩
+  let o : Options := ⟨live, lines, timing, follow, trace, traceSlot, cap, shadow != 0 || identityFile != "", false, stopFile⟩
   -- ---- leading: the key, the schedule (who leads each slot), the epoch's nodes in turbine order and
   -- where they take shreds; the next block to make, on which chain, after which set of shreds, and when
   let leadSeed ← if identityFile != "" then Sys.readFile identityFile 64 else pure (Sha256.hash "a shadow leader".toUTF8)
@@ -2426,7 +2438,7 @@ def main : IO Unit := do
           if checkers != 0 && w.final.finalSlot != 0 then
             signers := signersFor final.manifest signers w.final.finalSlot
             if !(Alpenglow.finalProven w.final signers w.version) then
-              fail s!"slot {w.slot}: its certificate that slot {w.final.finalSlot} is final does not hold"
+              stopAt stopFile w.slot s!"slot {w.slot}: its certificate that slot {w.final.finalSlot} is final does not hold"
         else
           fail s!"the block saved for slot {first.slot} is built on slot {first.parent}, and the state is that of slot {final.slot}"
           return
@@ -2439,7 +2451,7 @@ def main : IO Unit := do
         c := tree[at_]
         early := early + 1
       else if w.executed then
-        fail s!"slot {w.slot}: the chain made final a block whose bank hash differs from the one worked out here. The state saved is that of slot {savedSlot}, and the blocks since are in {blocksDir}"
+        stopAt stopFile w.slot s!"slot {w.slot}: the chain made final a block whose bank hash differs from the one worked out here. The state saved is that of slot {savedSlot}, and the blocks since are in {blocksDir}"
       else
         -- (without --live, --shadow N: every Nth block is made again from its own transactions, at its own time,
         -- as this node would lead it, offered with the previous block's again: none of those may go in, and the
@@ -2486,11 +2498,10 @@ def main : IO Unit := do
         if checkers != 0 then
           signaturesChecked := signaturesChecked + r.signatures
         if r.error != "" then
-          fail s!"slot {w.slot}: {r.error}"
+          stopAt stopFile w.slot s!"slot {w.slot}: {r.error}"
         tell sock votes (executedEvent w (r.chain.bankHash == w.block.bankHash))
         if live && r.chain.bankHash != w.block.bankHash then
-          let _ ← Sys.writeFileAtomic s!"{blocksDir}/replay.json" (← status w.slot n early certified tip savedSlot true)
-          fail s!"stopped at slot {w.slot}, built on slot {final.slot}. The state saved is that of slot {savedSlot}, and the blocks since are in {blocksDir}"
+          stopAt stopFile w.slot s!"slot {w.slot}: its bank hash differs from the one its footer states, on slot {final.slot}. The state saved is that of slot {savedSlot}, and the blocks since are in {blocksDir}"
         c := r.chain
       -- it is final: what it changed joins the final world, and of the chains executed ahead only those
       -- built on it stay
