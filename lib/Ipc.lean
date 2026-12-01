@@ -95,6 +95,12 @@ def create (slots slotSize : UInt64) (w : Waiter) : IO Ring := do
   let base ← Sys.mmapShared (4096 + slots * slotSize)
   return ⟨base, slots - 1, slotSize, w⟩
 
+/-- `create`, but its slots' memory is made only as it is used (`Sys.mmapSharedLazy`): for slots sized for
+the largest message, which few messages come near. -/
+def createLazy (slots slotSize : UInt64) (w : Waiter) : IO Ring := do
+  let base ← Sys.mmapSharedLazy (4096 + slots * slotSize)
+  return ⟨base, slots - 1, slotSize, w⟩
+
 /-- A ring between processes that do not share a parent, kept in the file at `path` (made if it is not there;
 best on a file system in memory, such as /dev/shm), its waiter on the first page: each side opens it alike.
 None if the file cannot be had. -/

@@ -202,6 +202,15 @@ def mmapShared (len : UInt64) : IO UInt64 := do
     exit 1
   return p
 
+/-- Anonymous memory shared across `fork`, its pages made only as they are first touched: for buffers sized
+for the largest message that may pass, most of which is never used. -/
+def mmapSharedLazy (len : UInt64) : IO UInt64 := do
+  let p ← syscall 9 0 len 3 0x21 0xFFFFFFFFFFFFFFFF 0
+  if isErr p then
+    IO.eprintln "mmap(MAP_SHARED) failed"
+    exit 1
+  return p
+
 -- ------------------------------------------------------------------ futexes
 --
 -- The futex syscall is the only kernel service the IPC layer uses. The
