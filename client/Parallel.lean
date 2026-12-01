@@ -14,7 +14,10 @@ the accounts change as they would one transaction after another, and the bank ha
 A worker keeps the programs it has registered, as the executor would. A program's code (its program data
 account) goes to a worker once for each version of it (the slot it was deployed at, and its size), and
 a program of the first two loaders (whose account is its code, and never changes) once at all. When a
-transaction kept changes a program, every worker forgets every program, and is sent them again.
+transaction kept changes a program, the executor registers it again, and each worker is sent it again.
+
+At the end of a block the workers also hash the accounts it changed, each a share of them, for the
+lattice hash (`hashes`).
 -/
 
 namespace Parallel
@@ -210,6 +213,26 @@ def forgetPrograms (m0 : Sbpf.Machine) : Sbpf.Machine :=
     sysvars := m.sysvars, blockhash := m.blockhash, lamportsPerSignature := m.lamportsPerSignature, stakes := m.stakes,
     features := m.features, interpret := m.interpret, heap := m.heap, cap := m.cap }
 
+/-- The lattice hashes (2048 bytes each, `LtHash`) of `inputs` from `start` to `stop` (each an account as
+`LtHash.accountInput` gives it), one after another. -/
+def hashes (inputs : Array ByteArray) (start stop : Nat) : ByteArray := Id.run do
+  let mut part : Array ByteArray := Array.emptyWithCapacity (stop - start)
+  for hk : k in [0:inputs.size] do
+    if start <= k && k < stop then
+      part := part.push inputs[k]
+  let mut out := ByteArray.emptyWithCapacity 65536
+  for r in Blake3.rootNodes part Fast.quick do
+    out := out ++ r.bytesBy 2048 Fast.quick
+  return out
+
+/-- Those `hashes` for a worker to work out (message 4). -/
+def hashMessage (inputs : Array ByteArray) (start stop : Nat) : ByteArray := Id.run do
+  let mut b := Fast.push32 (ByteArray.empty.push 4) (stop - start).toUInt64
+  for hk : k in [0:inputs.size] do
+    if start <= k && k < stop then
+      b := putBytes b inputs[k]
+  return b
+
 /-- The next message of `r`, looked for `tries` times before giving up: waking a process that sleeps takes
 longer than a transaction often does, and there are cores to spare. -/
 def spinPop (r : Ipc.Ring) (tries : Nat) : IO (Option Ipc.Msg) := do
@@ -236,6 +259,14 @@ def worker (ask hear : Ipc.Ring) : IO Unit := do
       let kind := Wire.u8 b 0
       if kind == 1 then
         machine := (withBlock machine b).trim codeBudget (Wire.u64 b 1)
+      else if kind == 4 then
+        let mut inputs : Array ByteArray := Array.emptyWithCapacity 256
+        let mut o : UInt64 := 5
+        for _ in [0:(Wire.u32 b 1).toNat] do
+          let (x, next) := bytesAt b o
+          o := next
+          inputs := inputs.push x
+        let _ ← hear.push 0 (hashes inputs 0 inputs.size)
       else if kind == 3 then
         if Wire.u8 b 1 == 1 then
           machine := forgetPrograms machine

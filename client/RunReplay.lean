@@ -1745,8 +1745,40 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     nows := nows.push now
     if now.lamports != 0 then
       inputs := inputs.push (LtHash.accountInput now.lamports now.data now.executable now.owner now.key)
-  let roots := Blake3.rootNodes inputs Fast.quick
-  let mut hashed := 0
+  -- (with workers, each hashes a share of them, of about as many bytes)
+  let shares := if parallel && inputs.size >= 64 then pool.size else 1
+  let mut total : UInt64 := 1
+  for x in inputs do
+    total := total + x.size.toUInt64
+  let mut bounds : Array Nat := Array.emptyWithCapacity (shares + 1)
+  bounds := bounds.push 0
+  let mut bytes : UInt64 := 0
+  for hk : k in [0:inputs.size] do
+    if bounds.size < shares && bytes * shares.toUInt64 >= total * bounds.size.toUInt64 then
+      bounds := bounds.push k
+    bytes := bytes + inputs[k].size.toUInt64
+  while bounds.size <= shares do
+    bounds := bounds.push inputs.size
+  let mut sentTo : Array Bool := Array.emptyWithCapacity shares
+  for hj : j in [0:shares] do
+    let mut sent := false
+    if hw : j < pool.size ∧ j + 1 < bounds.size then
+      let message := Parallel.hashMessage inputs bounds[j] bounds[j + 1]
+      if shares > 1 && message.size.toUInt64 + 64 < Parallel.messageMost then
+        sent ← pool[j].ask.push 0 message
+    sentTo := sentTo.push sent
+  let mut outs := ByteArray.emptyWithCapacity 65536
+  for hj : j in [0:sentTo.size] do
+    let mut got : Option Ipc.Msg := none
+    if hw : j < pool.size then
+      if sentTo[j] then
+        while got.isNone do
+          got ← Parallel.spinPop pool[j].hear 20000
+          if got.isNone then
+            got ← pool[j].hear.recv 1000
+    if hb : j + 1 < bounds.size then
+      outs := outs ++ (match got with | some m => m.data | none => Parallel.hashes inputs bounds[j] bounds[j + 1])
+  let mut hashed : UInt64 := 0
   let mut sumFile := LtHash.toFile c.sum
   -- (each account touched has its hash beside it, and each that holds lamports its root)
   for hk : k in [0:min touched.size (min nows.size touchedHashes.size)] do
@@ -1758,9 +1790,8 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
       else LtHash.contribution was.lamports was.data was.executable was.owner was.key
     let mut after := ByteArray.empty
     if now.lamports != 0 then
-      if hr : hashed < roots.size then
-        after := (roots[hashed]'hr).bytesBy 2048 Fast.quick
-        hashed := hashed + 1
+      after := outs.extract (2048 * hashed).toNat (2048 * hashed + 2048).toNat
+      hashed := hashed + 1
     sumFile := LtHash.addToFile (LtHash.addToFile sumFile before true Fast.quick) after false Fast.quick
     world := world.noteHash now.key after
   let sum := LtHash.ofFile sumFile
