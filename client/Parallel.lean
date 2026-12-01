@@ -11,6 +11,11 @@ read an account it writes (`plan`). Its accounts go with it, read as that leaves
 (`Bank.process`) and sends back what changed, and the executor keeps the changes in the block's order. So
 the accounts change as they would one transaction after another, and the bank hash is the same.
 
+A transaction may also go to a worker before what it waits for is kept, when all of that went to the same
+worker before it (`follows`): the worker runs them in turn, and holds every account it was sent or changed
+in the block as it left it. The executor notes which workers hold each account as the last transaction
+sent that may change it leaves it, and sends such an account by its address alone.
+
 A worker keeps the programs it has registered, as the executor would. A program's code (its program data
 account) goes to a worker once for each version of it (the slot it was deployed at, and its size), and
 a program of the first two loaders (whose account is its code, and never changes) once at all. When a
@@ -24,18 +29,25 @@ namespace Parallel
 
 /-- A worker as the executor sees it: where its requests go and its answers come from, the programs it
 has registered (address, then from when each is callable and the size of its code), the program accounts
-of the first two loaders it holds, the transaction it is running (or `idle`), and whether it is to forget
-its programs before the next (a program changed since it was last sent one). -/
+of the first two loaders it holds, the transactions it has in hand (in the order sent), and whether it is to
+forget its programs before the next (a program changed since it was last sent one). -/
 structure Worker where
   ask : Ipc.Ring
   hear : Ipc.Ring
   programs : Array ByteArray
   held : Array ByteArray
-  running : Nat
+  queue : Array Nat
   forget : Bool
   deriving Inhabited
 
+/-- Where a transaction went: not sent yet (`idle`), run by the executor itself (`here`), kept (`kept`), or the
+worker it went to. -/
 def idle : Nat := 0xFFFFFFFF
+def kept : Nat := 0xFFFFFFFE
+def here : Nat := 0xFFFFFFFD
+
+/-- The most transactions a worker has in hand. -/
+def depth : Nat := 3
 
 /-- The largest message: a transaction, and accounts up to its 64 MiB of loaded data and some. -/
 def messageMost : UInt64 := 96 * 1048576
@@ -92,15 +104,17 @@ def withBlock (m : Sbpf.Machine) (b : ByteArray) : Sbpf.Machine := Id.run do
     sysvars := ⟨rent, schedule, rewards, hashes, history, restart⟩, stakes := stakes }
 
 /-- A transaction for a worker (message 3): whether to forget its programs first, the transaction as sent,
-the blockhash it is checked against, its accounts (an account of the first two loaders' programs that the
-worker holds by its address alone), and the programs to register again from their code among them. -/
-def txMessage (forget : Bool) (tx blockhash : ByteArray) (accounts : Array Sbpf.Account) (byAddress : Array Bool) (register : Array ByteArray) : ByteArray := Id.run do
+the blockhash it is checked against, its accounts (each whole, or by its address alone: 1, a program of the
+first two loaders the worker holds; 2, an account it holds for the block), and the programs to register
+again from their code among them. -/
+def txMessage (forget : Bool) (tx blockhash : ByteArray) (accounts : Array Sbpf.Account) (how : ByteArray) (register : Array ByteArray) : ByteArray := Id.run do
   let mut b := putBytes (putBytes ((ByteArray.empty.push 3).push (if forget then 1 else 0)) tx) blockhash
   b := Fast.push32 b accounts.size.toUInt64
   for h : k in [0:accounts.size] do
     let a := accounts[k]
-    if (if hb : k < byAddress.size then byAddress[k] else false) then
-      b := (b.push 1) ++ a.key
+    let by_ := if hb : k < how.size then how[k] else 0
+    if by_ != 0 then
+      b := (b.push by_) ++ a.key
     else
       b := putAccount (b.push 0) a
   b := Fast.push32 b register.size.toUInt64
@@ -134,14 +148,15 @@ def Worker.lacks (w : Worker) (m : Sbpf.Machine) (accounts : Array Sbpf.Account)
 
 /-- What of a transaction's accounts goes to worker `w`: those it names and its tables' (`declared` of them),
 and the code of the programs `register` (fetched for it), which it registers again, at the versions the
-executor's machine `m` has; a program account of the first two loaders it holds goes by its address.
-Returns the worker as it will be, and the message. -/
+executor's machine `m` has; a program account of the first two loaders it holds, and an account it holds
+for the block (`holds`, for each of the declared), go by their addresses. Returns the worker as it will be,
+and the message. -/
 def Worker.request (w : Worker) (m : Sbpf.Machine) (tx blockhash : ByteArray) (accounts : Array Sbpf.Account) (declared : Nat)
-    (register : Array ByteArray) : Worker × ByteArray := Id.run do
+    (register : Array ByteArray) (holds : Array Bool) : Worker × ByteArray := Id.run do
   let mut programs := w.programs
   let mut held := w.held
   let mut out : Array Sbpf.Account := Array.emptyWithCapacity accounts.size
-  let mut byAddress : Array Bool := Array.emptyWithCapacity accounts.size
+  let mut how := ByteArray.emptyWithCapacity accounts.size
   for key in register do
     let mut others : Array ByteArray := Array.emptyWithCapacity programs.size
     for p in programs do
@@ -168,8 +183,8 @@ def Worker.request (w : Worker) (m : Sbpf.Machine) (tx blockhash : ByteArray) (a
         if !has then
           held := held.push a.key
       out := out.push a
-      byAddress := byAddress.push has
-  return ({ w with programs := programs, held := held, forget := false }, txMessage w.forget tx blockhash out byAddress register)
+      how := how.push (if has then 1 else if (if hh : k < holds.size then holds[k] else false) then 2 else 0)
+  return ({ w with programs := programs, held := held, forget := false }, txMessage w.forget tx blockhash out how register)
 
 /-- A worker's answer: whether the transaction was charged, why it failed, its fee, units, limit and loaded
 bytes, and the accounts it changed. -/
@@ -241,6 +256,149 @@ def spinPop (r : Ipc.Ring) (tries : Nat) : IO (Option Ipc.Msg) := do
       return ← r.pop
   return none
 
+/-- The `hashes` of all of `inputs`, the workers of `pool` (if any, and there are enough) each working out a
+share of them, of about as many bytes. -/
+def hashAll (pool : Array Worker) (inputs : Array ByteArray) : IO ByteArray := do
+  let shares := if pool.size != 0 && inputs.size >= 64 then pool.size else 1
+  let mut total : UInt64 := 1
+  for x in inputs do
+    total := total + x.size.toUInt64
+  let mut bounds : Array Nat := Array.emptyWithCapacity (shares + 1)
+  bounds := bounds.push 0
+  let mut bytes : UInt64 := 0
+  for hk : k in [0:inputs.size] do
+    if bounds.size < shares && bytes * shares.toUInt64 >= total * bounds.size.toUInt64 then
+      bounds := bounds.push k
+    bytes := bytes + inputs[k].size.toUInt64
+  while bounds.size <= shares do
+    bounds := bounds.push inputs.size
+  let mut sentTo : Array Bool := Array.emptyWithCapacity shares
+  for hj : j in [0:shares] do
+    let mut sent := false
+    if hw : j < pool.size ∧ j + 1 < bounds.size then
+      let message := hashMessage inputs bounds[j] bounds[j + 1]
+      if shares > 1 && message.size.toUInt64 + 64 < messageMost then
+        sent ← pool[j].ask.push 0 message
+    sentTo := sentTo.push sent
+  let mut outs := ByteArray.emptyWithCapacity 65536
+  for hj : j in [0:sentTo.size] do
+    let mut got : Option Ipc.Msg := none
+    if hw : j < pool.size then
+      if sentTo[j] then
+        while got.isNone do
+          got ← spinPop pool[j].hear 20000
+          if got.isNone then
+            got ← pool[j].hear.recv 1000
+    if hb : j + 1 < bounds.size then
+      outs := outs ++ (match got with | some m => m.data | none => hashes inputs bounds[j] bounds[j + 1])
+  return outs
+
+/-- Where `key` goes in a worker's accounts for the block (`slots`, open-addressed, each an index into `accounts`
+plus one, or 0): its place, and the index of its account if it is there (else `Sbpf.notFound`). -/
+def cachePlace (slots : Array Nat) (accounts : Array Sbpf.Account) (key : ByteArray) : Nat × Nat := Id.run do
+  let mask := slots.size - 1
+  let mut i := (Wire.u64 key 0 * (0x9E3779B97F4A7C15 : UInt64) >>> 20).toNat &&& mask
+  for _ in [0:slots.size] do
+    let e := if h : i < slots.size then slots[i] else 0
+    if e == 0 then
+      return (i, Sbpf.notFound)
+    if h : e - 1 < accounts.size then
+      if accounts[e - 1].key == key then
+        return (i, e - 1)
+    i := (i + 1) &&& mask
+  return (i, Sbpf.notFound)
+
+/-- `a` among them, in place of what was there at its address (the table doubling when three quarters full). -/
+def cachePut (slots0 : Array Nat) (accounts0 : Array Sbpf.Account) (a : Sbpf.Account) : Array Nat × Array Sbpf.Account := Id.run do
+  let mut slots := slots0
+  let mut accounts := accounts0
+  if 4 * accounts.size.toUInt64 >= 3 * slots.size.toUInt64 then
+    slots := Array.replicate (2 * slots.size.toUInt64).toNat 0
+    for hk : k in [0:accounts.size] do
+      let (i, _) := cachePlace slots accounts accounts[k].key
+      if h : i < slots.size then
+        slots := slots.set i (k.toUInt64 + 1).toNat h
+  let (i, at_) := cachePlace slots accounts a.key
+  if h : at_ < accounts.size then
+    accounts := accounts.set at_ a h
+  else if h : i < slots.size then
+    slots := slots.set i (accounts.size.toUInt64 + 1).toNat h
+    accounts := accounts.push a
+  return (slots, accounts)
+
+/-- The worker transaction `deps` (what it waits for) lets go to before those are kept: the one all of them
+not kept went to, none changing an address table (`writesTable`); `idle` if there is none, or none is left. -/
+def follows (deps : Array Nat) (onWorker : Array Nat) (writesTable : Array Bool) : Nat := Id.run do
+  let mut w := idle
+  for d in deps do
+    let at_ := if h : d < onWorker.size then onWorker[d] else idle
+    if at_ != kept then
+      if at_ >= 64 || (if h : d < writesTable.size then writesTable[d] else true) then
+        return idle
+      if w != idle && w != at_ then
+        return idle
+      w := at_
+  return w
+
+/-- Sends `m` on `r`, waiting while it is full (an answer must not be lost). -/
+def send (r : Ipc.Ring) (m : ByteArray) : IO Unit := do
+  while !(← r.push 0 m) do
+    IO.sleep 1
+
+/-- Which transactions may change an address table that some transaction of the block uses (each has as many
+tables as `lookups` says, its first accounts; `places` as `plan` gives them). -/
+def tableWriters (uses : Array (Array (ByteArray × Bool))) (places : Array (Array Nat)) (lookups : Array Nat) (size : Nat) : Array Bool := Id.run do
+  let mut tables : Array Bool := Array.replicate size false
+  for hi : i in [0:places.size] do
+    let count := if hl : i < lookups.size then lookups[i] else 0
+    for hj : j in [0:places[i].size] do
+      if j < count then
+        if ht : places[i][j] < tables.size then
+          tables := tables.set places[i][j] true ht
+  let mut out : Array Bool := Array.emptyWithCapacity uses.size
+  for hi : i in [0:uses.size] do
+    let mine := if h : i < places.size then places[i] else Array.emptyWithCapacity 0
+    let mut writes := false
+    for hj : j in [0:uses[i].size] do
+      if uses[i][j].2 then
+        if h : j < mine.size then
+          if ht : mine[j] < tables.size then
+            if tables[mine[j]] then
+              writes := true
+    out := out.push writes
+  return out
+
+/-- Of a transaction's accounts (`mine` their places, `accounts` as read), which are alone at their place
+(`firsts`), and which of those worker `wi` holds as the last sent that may change them leaves them (`holders`);
+none if they are not as planned (`aligned`). -/
+def holdsOf (mine : Array Nat) (firsts : Array ByteArray) (holders : Array UInt64) (accounts : Array Sbpf.Account)
+    (aligned : Bool) (wi : Nat) : Array Bool × Array Bool := Id.run do
+  let bit : UInt64 := (1 : UInt64) <<< wi.toUInt64
+  let mut owns : Array Bool := Array.emptyWithCapacity mine.size
+  let mut holds : Array Bool := Array.emptyWithCapacity mine.size
+  for hk : k in [0:mine.size] do
+    let at_ := mine[k]
+    let own := aligned && (if hf : at_ < firsts.size then firsts[at_] else ByteArray.empty)
+      == (if ha : k < accounts.size then accounts[k].key else ByteArray.empty)
+    owns := owns.push own
+    holds := holds.push (own && ((if hh : at_ < holders.size then holders[at_] else 0) &&& bit) != 0)
+  return (owns, holds)
+
+/-- `holders` once a transaction went to worker `wi`: what it reads, the worker holds too; what it may change
+(`uses`), the worker alone. Of accounts not as planned, no worker is known to hold any. -/
+def noteHolders (holders0 : Array UInt64) (mine : Array Nat) (owns : Array Bool) (uses : Array (ByteArray × Bool))
+    (aligned : Bool) (wi : Nat) : Array UInt64 := Id.run do
+  if !aligned then
+    return Array.replicate holders0.size 0
+  let bit : UInt64 := (1 : UInt64) <<< wi.toUInt64
+  let mut holders := holders0
+  for hk : k in [0:mine.size] do
+    let at_ := mine[k]
+    if hh : at_ < holders.size then
+      if (if ho : k < owns.size then owns[k] else false) then
+        holders := holders.set at_ (if (if hs : k < uses.size then uses[k].2 else true) then bit else holders[at_] ||| bit) hh
+  return holders
+
 /-- How many bytes of translated machine code a worker keeps. -/
 def codeBudget : Nat := 268435456
 
@@ -249,6 +407,9 @@ def worker (ask hear : Ipc.Ring) : IO Unit := do
   let mut machine := Sbpf.Machine.create ⟨0, 0, 0, 0, 0⟩ 200000
   let mut heldKeys : Array ByteArray := Array.emptyWithCapacity 64
   let mut held : Array Sbpf.Account := Array.emptyWithCapacity 64
+  -- (the accounts held for the block, `cachePlace`)
+  let mut slots : Array Nat := Array.replicate 65536 0
+  let mut holding : Array Sbpf.Account := Array.emptyWithCapacity 4096
   repeat
     let quick ← spinPop ask 20000
     let got ← if quick.isSome then pure quick else ask.recv 1000
@@ -259,6 +420,8 @@ def worker (ask hear : Ipc.Ring) : IO Unit := do
       let kind := Wire.u8 b 0
       if kind == 1 then
         machine := (withBlock machine b).trim codeBudget (Wire.u64 b 1)
+        slots := Array.replicate 65536 0
+        holding := Array.emptyWithCapacity 4096
       else if kind == 4 then
         let mut inputs : Array ByteArray := Array.emptyWithCapacity 256
         let mut o : UInt64 := 5
@@ -266,7 +429,7 @@ def worker (ask hear : Ipc.Ring) : IO Unit := do
           let (x, next) := bytesAt b o
           o := next
           inputs := inputs.push x
-        let _ ← hear.push 0 (hashes inputs 0 inputs.size)
+        send hear (hashes inputs 0 inputs.size)
       else if kind == 3 then
         if Wire.u8 b 1 == 1 then
           machine := forgetPrograms machine
@@ -277,14 +440,24 @@ def worker (ask hear : Ipc.Ring) : IO Unit := do
         let count := (Wire.u32 b o2.toNat).toNat
         let mut o := o2 + 4
         let mut accounts : Array Sbpf.Account := Array.emptyWithCapacity count
+        let mut missing := false
         for _ in [0:count] do
-          if Wire.u8 b o.toNat == 1 then
+          let by_ := Wire.u8 b o.toNat
+          if by_ == 1 then
             let key := b.extract (o + 1).toNat (o + 33).toNat
             o := o + 33
             for h : k in [0:heldKeys.size] do
               if heldKeys[k] == key then
                 if hk : k < held.size then
                   accounts := accounts.push held[k]
+          else if by_ == 2 then
+            let key := b.extract (o + 1).toNat (o + 33).toNat
+            o := o + 33
+            let (_, at_) := cachePlace slots holding key
+            if h : at_ < holding.size then
+              accounts := accounts.push holding[at_]
+            else
+              missing := true
           else
             let (a, next) := accountAt b (o + 1)
             o := next
@@ -296,11 +469,22 @@ def worker (ask hear : Ipc.Ring) : IO Unit := do
         let mut again : Array ByteArray := Array.emptyWithCapacity registers
         for k in [0:registers] do
           again := again.push (b.extract (o + 4 + 32 * k.toUInt64).toNat (o + 36 + 32 * k.toUInt64).toNat)
-        let tx := (Tx.parseAt raw 0).1
-        let bank : Bank.Bank := (⟨machine, accounts, blockhash, 5000⟩ : Bank.Bank).withPrograms again true
-        let receipt := bank.process tx false
-        machine := { receipt.bank.machine with clock := machine.clock }
-        let _ ← hear.push 0 (answer receipt accounts)
+        if missing then
+          -- (an account it was to hold is not here: the executor is told, and nothing is run)
+          send hear (ByteArray.empty.push 2)
+        else
+          let tx := (Tx.parseAt raw 0).1
+          let bank : Bank.Bank := (⟨machine, accounts, blockhash, 5000⟩ : Bank.Bank).withPrograms again true
+          let receipt := bank.process tx false
+          machine := { receipt.bank.machine with clock := machine.clock }
+          send hear (answer receipt accounts)
+          -- (each of its accounts is held for the block as it leaves it)
+          for a in accounts do
+            let found := Bank.find receipt.bank.accounts a.key
+            let now := if h : found < receipt.bank.accounts.size then receipt.bank.accounts[found] else absent a.key
+            let (s2, h2) := cachePut slots holding now
+            slots := s2
+            holding := h2
 
 -- ------------------------------------------------------------------------- the order
 
@@ -319,8 +503,9 @@ def slotOf (keys : Array UInt64) (k : UInt64) : Nat := Id.run do
 /-- For each transaction of a block, given its accounts (address, and whether it may write it), the earlier
 transactions it must wait for: the last to write an account it uses, and if it writes one, those that read
 it since. Accounts are told apart by the first eight bytes of their addresses (two that share them count as
-one, which can only make a transaction wait for more than it must). -/
-def plan (uses : Array (Array (ByteArray × Bool))) : Array (Array Nat) := Id.run do
+one, which can only make a transaction wait for more than it must). Also the place of each account in the
+table it keeps, and the address first entered at each place. -/
+def plan (uses : Array (Array (ByteArray × Bool))) : Array (Array Nat) × Array (Array Nat) × Array ByteArray := Id.run do
   let mut total : UInt64 := 0
   for u in uses do
     total := total + u.size.toUInt64
@@ -331,7 +516,9 @@ def plan (uses : Array (Array (ByteArray × Bool))) : Array (Array Nat) := Id.ru
   let mut keys : Array UInt64 := Array.replicate cap.toNat 0
   let mut writer : Array UInt64 := Array.replicate cap.toNat 0
   let mut readers : Array (Array Nat) := Array.replicate cap.toNat (Array.emptyWithCapacity 0)
+  let mut firsts : Array ByteArray := Array.replicate cap.toNat ByteArray.empty
   let mut out : Array (Array Nat) := Array.emptyWithCapacity uses.size
+  let mut places : Array (Array Nat) := Array.emptyWithCapacity uses.size
   for h : i in [0:uses.size] do
     let mut deps : Array Nat := Array.emptyWithCapacity 4
     -- (what it waits for is read before it is entered: an account named twice must not make it wait for itself)
@@ -349,18 +536,38 @@ def plan (uses : Array (Array (ByteArray × Bool))) : Array (Array Nat) := Id.ru
               known := true
           if !known then
             deps := deps.push d
+    let mut mine : Array Nat := Array.emptyWithCapacity uses[i].size
     for use in uses[i] do
       let k := Wire.u64 use.1 0 ||| 1
       let at_ := slotOf keys k
-      if h : at_ < keys.size ∧ at_ < writer.size ∧ at_ < readers.size then
+      mine := mine.push at_
+      if h : at_ < keys.size ∧ at_ < writer.size ∧ at_ < readers.size ∧ at_ < firsts.size then
+        if keys[at_] == 0 then
+          firsts := firsts.set at_ use.1 h.2.2.2
         keys := keys.set at_ k h.1
         if use.2 then
           writer := writer.set at_ (i.toUInt64 + 1) h.2.1
-          readers := readers.set at_ (Array.emptyWithCapacity 0) h.2.2
+          readers := readers.set at_ (Array.emptyWithCapacity 0) h.2.2.1
         else
-          readers := readers.set at_ ((readers[at_]'h.2.2).push i) h.2.2
+          readers := readers.set at_ ((readers[at_]'h.2.2.1).push i) h.2.2.1
     out := out.push deps
-  return out
+    places := places.push mine
+  return (out, places, firsts)
+
+/-- From what each transaction waits for (`plan`): how many each waits for, whom each frees once kept, and those
+free to go at once (in order). -/
+def order (deps : Array (Array Nat)) : Array Nat × Array (Array Nat) × Array Nat := Id.run do
+  let mut waits : Array Nat := Array.emptyWithCapacity deps.size
+  let mut unlocks : Array (Array Nat) := Array.replicate deps.size (Array.emptyWithCapacity 0)
+  let mut free : Array Nat := Array.emptyWithCapacity 64
+  for hi : i in [0:deps.size] do
+    waits := waits.push deps[i].size
+    if deps[i].size == 0 then
+      free := free.push i
+    for d in deps[i] do
+      if hd : d < unlocks.size then
+        unlocks := unlocks.set d (unlocks[d].push i) hd
+  return (waits, unlocks, free)
 
 /-- `xs` without its element at `k`. -/
 def removeAt (xs : Array Nat) (k : Nat) : Array Nat := Id.run do
@@ -382,5 +589,17 @@ def insertSorted (xs : Array Nat) (x : Nat) : Array Nat := Id.run do
   if !placed then
     out := out.push x
   return out
+
+/-- `chained` (for each worker, those that may follow what it has in hand) with each of `waiting` not sent yet
+that may now follow on a worker (`follows`) among that worker's. -/
+def offer (chained0 : Array (Array Nat)) (waiting : Array Nat) (deps : Array (Array Nat)) (onWorker : Array Nat)
+    (writesTable : Array Bool) : Array (Array Nat) := Id.run do
+  let mut chained := chained0
+  for v in waiting do
+    if (if ho : v < onWorker.size then onWorker[v] else 0) == idle then
+      let f := follows (if hd : v < deps.size then deps[v] else Array.emptyWithCapacity 0) onWorker writesTable
+      if hc : f < chained.size then
+        chained := chained.set f (insertSorted chained[f] v) hc
+  return chained
 
 end Parallel

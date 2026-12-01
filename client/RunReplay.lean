@@ -1094,6 +1094,23 @@ def usesOf (world : World) (tx : Tx.Transaction) : IO (Array ByteArray × Array 
     uses := uses.push (keys[k], Bank.writableAt writable k && !(Bank.reserved keys[k]))
   return (keys, uses)
 
+/-- `usesOf` for each of `txs`: their addresses, and their uses. -/
+def usesAll (world : World) (txs : Array Tx.Transaction) : IO (Array (Array ByteArray) × Array (Array (ByteArray × Bool))) := do
+  let mut keys : Array (Array ByteArray) := Array.emptyWithCapacity txs.size
+  let mut uses : Array (Array (ByteArray × Bool)) := Array.emptyWithCapacity txs.size
+  for tx in txs do
+    let (k, u) ← usesOf world tx
+    keys := keys.push k
+    uses := uses.push u
+  return (keys, uses)
+
+/-- How many address tables each of `txs` uses. -/
+def lookupCounts (txs : Array Tx.Transaction) : Array Nat := Id.run do
+  let mut out : Array Nat := Array.emptyWithCapacity txs.size
+  for tx in txs do
+    out := out.push tx.message.lookups.size
+  return out
+
 def sameKeys (a b : Array ByteArray) : Bool := Id.run do
   if a.size != b.size then
     return false
@@ -1110,6 +1127,8 @@ def changesProgram (a : Sbpf.Account) : Bool :=
 /-- How many bytes of programs' translated machine code are kept. -/
 def codeBudget : Nat := 268435456
 
+-- (the official compiler needs more than its default time for a function this long)
+set_option maxHeartbeats 400000 in
 /-- Executes block `w` on its parent's chain `c`, over the final world, which it only reads. The chain it
 leaves has one layer more: what the block changed. The signature checkers, if any, check the block's
 signatures meanwhile. As a leader (`Options.choose`, and `stream0`), the block's transactions are those of
@@ -1229,45 +1248,35 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   machine := { machine with clock := clock, blockhash := latest, lamportsPerSignature := 5000, sysvars := sysvars }
   -- (with workers: each is told of the block, and which transaction waits for which is planned now)
   let parallel := pool.size != 0 && !o.choose && !o.lines && o.trace == Sbpf.notFound
-  -- (with workers: how many each waits for still, whom each frees once kept, those free to go (in order),
-  -- those whose answer came, and those too large to send)
-  let mut waitsFor : Array Nat := Array.emptyWithCapacity 0
-  let mut unlocks : Array (Array Nat) := Array.emptyWithCapacity 0
-  let mut ready : Array Nat := Array.emptyWithCapacity 64
-  let mut arrived : Array Nat := Array.emptyWithCapacity 16
-  let mut tooLarge : Array Nat := Array.emptyWithCapacity 0
-  let mut planned : Array (Array ByteArray) := Array.emptyWithCapacity 0
-  let mut answers : Array ByteArray := Array.emptyWithCapacity 0
-  -- (what was read for each transaction sent, to keep it with; and the first not sent)
-  let mut gotKeys : Array (Array ByteArray) := Array.emptyWithCapacity 0
-  let mut gotAccounts : Array (Array Sbpf.Account) := Array.emptyWithCapacity 0
-  let mut gotNamed : Array Nat := Array.emptyWithCapacity 0
-  let mut gotKnown : Array Bool := Array.emptyWithCapacity 0
   if parallel then
     let message := Parallel.blockMessage machine
     for x in pool do
       let _ ← x.ask.push 0 message
-    let mut uses : Array (Array (ByteArray × Bool)) := Array.emptyWithCapacity block.transactions.size
-    for tx in block.transactions do
-      let (keys, u) ← usesOf world tx
-      planned := planned.push keys
-      uses := uses.push u
-    let deps := Parallel.plan uses
-    waitsFor := Array.replicate block.transactions.size 0
-    unlocks := Array.replicate block.transactions.size (Array.emptyWithCapacity 0)
-    for hi : i in [0:deps.size] do
-      if hw : i < waitsFor.size then
-        waitsFor := waitsFor.set i deps[i].size hw
-      if deps[i].size == 0 then
-        ready := ready.push i
-      for d in deps[i] do
-        if hd : d < unlocks.size then
-          unlocks := unlocks.set d (unlocks[d].push i) hd
-    answers := Array.replicate block.transactions.size ByteArray.empty
-    gotKeys := Array.replicate block.transactions.size (Array.emptyWithCapacity 0)
-    gotAccounts := Array.replicate block.transactions.size (Array.emptyWithCapacity 0)
-    gotNamed := Array.replicate block.transactions.size 0
-    gotKnown := Array.replicate block.transactions.size false
+  -- (with workers: the accounts each transaction uses, which earlier ones it waits for, the place of each of
+  -- its accounts and the address first entered at each place (`Parallel.plan`), which may change an address
+  -- table, and whom each frees once kept)
+  let (planned, planUses) ← if parallel then usesAll world block.transactions
+    else pure (Array.emptyWithCapacity 0, Array.emptyWithCapacity 0)
+  let (deps, places, firsts) := Parallel.plan planUses
+  let writesTable := Parallel.tableWriters planUses places (lookupCounts block.transactions) firsts.size
+  let (waits, unlocks, free) := Parallel.order deps
+  -- (how many each waits for still, those free to go (in order), those whose answer came, and those too large
+  -- to send; which workers hold each account as the last sent that may change it leaves it (a bit each), where
+  -- each went (`Parallel.idle`, ...), and for each worker those that may follow what it has in hand)
+  let mut waitsFor := waits
+  let mut ready := free
+  let mut arrived : Array Nat := Array.emptyWithCapacity 16
+  let mut tooLarge : Array Nat := Array.emptyWithCapacity 0
+  let n := if parallel then block.transactions.size else 0
+  let mut answers : Array ByteArray := Array.replicate n ByteArray.empty
+  let mut holders : Array UInt64 := Array.replicate firsts.size 0
+  let mut onWorker : Array Nat := Array.replicate n Parallel.idle
+  let mut chained : Array (Array Nat) := Array.replicate pool.size (Array.emptyWithCapacity 0)
+  -- (what was read for each transaction sent, to keep it with)
+  let mut gotKeys : Array (Array ByteArray) := Array.replicate n (Array.emptyWithCapacity 0)
+  let mut gotAccounts : Array (Array Sbpf.Account) := Array.replicate n (Array.emptyWithCapacity 0)
+  let mut gotNamed : Array Nat := Array.replicate n 0
+  let mut gotKnown : Array Bool := Array.replicate n false
   -- ---- the transactions, in order
   let mut signatures : UInt64 := 0
   let mut fees : UInt64 := 0
@@ -1313,7 +1322,8 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
           stream := { stream with offered := stream.offered.push (got[k]'h.2), times := stream.times.push came }
       continue
     -- (which one now: the next in order; with workers, whichever answer comes first, each going out as soon
-    -- as all it waits for are kept, to a free worker; one too large to send runs here)
+    -- as all it waits for are kept, to a free worker, or before, to the worker all it still waits for went to;
+    -- one too large to send runs here)
     let mut t := upto
     upto := upto + 1
     let mut answered := ByteArray.empty
@@ -1336,12 +1346,32 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
           arrived := Parallel.removeAt arrived best
           answers := if hs : t < answers.size then answers.set t ByteArray.empty hs else answers
           break
-        -- those free to go, to the free workers, the earliest first
+        -- to each worker: one that may follow what it has in hand (`Parallel.follows`), while it has fewer than
+        -- `Parallel.depth`; or, when it has none, the earliest free to go
         for wi in [0:pool.size] do
-          if hw : wi < pool.size then
-            if pool[wi].running == Parallel.idle && ready.size != 0 then
-              let u := if hr : 0 < ready.size then ready[0] else 0
-              ready := Parallel.removeAt ready 0
+          let mut more := true
+          while more do
+            more := false
+            let inHand := if hw : wi < pool.size then pool[wi].queue.size else Parallel.depth
+            let mut u := Parallel.idle
+            if inHand < Parallel.depth then
+              let mut list := if hc : wi < chained.size then chained[wi] else Array.emptyWithCapacity 0
+              while u == Parallel.idle && list.size != 0 do
+                let x := if hl : 0 < list.size then list[0] else 0
+                list := Parallel.removeAt list 0
+                if (if ho : x < onWorker.size then onWorker[x] else 0) == Parallel.idle then
+                  u := x
+              if hc : wi < chained.size then
+                chained := chained.set wi list hc
+              while u == Parallel.idle && inHand == 0 && ready.size != 0 do
+                let x := if hr : 0 < ready.size then ready[0] else 0
+                ready := Parallel.removeAt ready 0
+                if (if ho : x < onWorker.size then onWorker[x] else 0) == Parallel.idle then
+                  u := x
+            if hw : wi < pool.size ∧ u != Parallel.idle then
+              more := true
+              -- (sent ahead of what it waits for being kept)
+              let early := (if hv : u < waitsFor.size then waitsFor[u] else 0) != 0
               let other := if hu : u < candidates.size then candidates[u] else Tx.failed ""
               let (gathered2, keys2, accounts2, named2, known2) ← gather world machine latest c.recent other false
               world := gathered2
@@ -1349,43 +1379,68 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
               machine := ((⟨machine, accounts2, latest, 5000⟩ : Bank.Bank).withPrograms keys2 false).machine
               -- the code of the programs this worker lacks goes with it (kept in memory once read: the other
               -- workers will want it too)
-              let (lacking, holders) := pool[wi].lacks machine accounts2
+              let (lacking, codes) := pool[wi].lacks machine accounts2
               let mut sending := accounts2
-              for h in holders do
+              for h in codes do
                 if Bank.find sending h == Sbpf.notFound then
                   let (remembering, code) ← world.fetch h
                   world := remembering
                   sending := sending.push code
-              let (worker, message) := pool[wi].request machine other.serialize (if known2 then other.message.blockhash else latest)
-                sending (named2.toUInt64 + keys2.size.toUInt64).toNat lacking
-              -- (what was read for it stays good until it is kept: nothing it waits for is left to change it)
-              if hc : u < gotKeys.size ∧ u < gotAccounts.size ∧ u < gotNamed.size ∧ u < gotKnown.size then
-                gotKeys := gotKeys.set u keys2 hc.1
-                gotAccounts := gotAccounts.set u accounts2 hc.2.1
-                gotNamed := gotNamed.set u named2 hc.2.2.1
-                gotKnown := gotKnown.set u known2 hc.2.2.2
-              if message.size.toUInt64 + 64 < Parallel.messageMost && (← worker.ask.push 0 message) then
-                pool := if hp : wi < pool.size then pool.set wi { worker with running := u } hp else pool
-              else
-                tooLarge := tooLarge.push u
+              -- which of its accounts the worker holds as the last sent that may change them leaves them (each
+              -- account as planned, and alone at its place)
+              let mine := if hp : u < places.size then places[u] else Array.emptyWithCapacity 0
+              let uses := if hp : u < planUses.size then planUses[u] else Array.emptyWithCapacity 0
+              let aligned := wi < 64 && sameKeys (if hp : u < planned.size then planned[u] else Array.emptyWithCapacity 0) keys2
+                && mine.size.toUInt64 == named2.toUInt64 + keys2.size.toUInt64
+              let (owns, holds) := Parallel.holdsOf mine firsts holders accounts2 aligned wi
+              let mut placed := true
+              for x in owns do
+                if !x then
+                  placed := false
+              -- (one sent ahead only with every account placed, and no code to go with it)
+              if !early || (placed && lacking.size == 0) then
+                let (worker, message) := pool[wi].request machine other.serialize (if known2 then other.message.blockhash else latest)
+                  sending (named2.toUInt64 + keys2.size.toUInt64).toNat lacking holds
+                let pushed ← if message.size.toUInt64 + 64 < Parallel.messageMost then worker.ask.push 0 message else pure false
+                if pushed then
+                  pool := pool.set wi { worker with queue := worker.queue.push u } hw.1
+                  if ho : u < onWorker.size then
+                    onWorker := onWorker.set u wi ho
+                  holders := Parallel.noteHolders holders mine owns uses aligned wi
+                  -- (what was read for it stays good until it is kept: nothing it waits for is left to change it;
+                  -- what was read for one sent ahead is read again then)
+                  if !early then
+                    if hc : u < gotKeys.size ∧ u < gotAccounts.size ∧ u < gotNamed.size ∧ u < gotKnown.size then
+                      gotKeys := gotKeys.set u keys2 hc.1
+                      gotAccounts := gotAccounts.set u accounts2 hc.2.1
+                      gotNamed := gotNamed.set u named2 hc.2.2.1
+                      gotKnown := gotKnown.set u known2 hc.2.2.2
+                  -- (those that wait for it may follow it there)
+                  chained := Parallel.offer chained (if hu : u < unlocks.size then unlocks[u] else Array.emptyWithCapacity 0) deps onWorker writesTable
+                else if !early then
+                  tooLarge := tooLarge.push u
+                  if ho : u < onWorker.size then
+                    onWorker := onWorker.set u Parallel.here ho
+                  holders := Array.replicate holders.size 0
         let mut heard := false
         for wi in [0:pool.size] do
           if hw : wi < pool.size then
             let x := pool[wi]
-            if x.running != Parallel.idle then
+            if hq : 0 < x.queue.size then
               match ← x.hear.pop with
               | none => pure ()
               | some m =>
-                answers := if ha : x.running < answers.size then answers.set x.running m.data ha else answers
-                arrived := arrived.push x.running
-                pool := if hp : wi < pool.size then pool.set wi { x with running := Parallel.idle } hp else pool
+                let v := x.queue[0]
+                answers := if ha : v < answers.size then answers.set v m.data ha else answers
+                arrived := arrived.push v
+                pool := if hp : wi < pool.size then pool.set wi { x with queue := Parallel.removeAt x.queue 0 } hp else pool
                 heard := true
         -- (an answer is looked for a while before sleeping: waking takes longer than a transaction often does)
         if !heard && tooLarge.size == 0 then
           for _ in [0:20000] do
             if !heard then
               for x in pool do
-                if x.running != Parallel.idle && !(← x.hear.isEmpty) then
+                if x.queue.size != 0 && !(← x.hear.isEmpty) then
                   heard := true
         if !heard && tooLarge.size == 0 then
           -- (every answer ring wakes the same waiter)
@@ -1394,7 +1449,7 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
             let seq ← waiter.prepare
             let mut quiet := true
             for x in pool do
-              if x.running != Parallel.idle && !(← x.hear.isEmpty) then
+              if x.queue.size != 0 && !(← x.hear.isEmpty) then
                 quiet := false
             if quiet then
               waiter.commit seq 5
@@ -1430,6 +1485,16 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     let size := if o.choose then raw.size.toUInt64 + 56 else 0
     if o.choose && (keys.size > 64 || done.contains key || entryBytes + size > Leader.entryBytesMost) then
       continue
+    if answered.size != 0 && Wire.u8 answered 0 == 2 then
+      -- (what the workers still have in hand is waited for, so that the next block starts with nothing left)
+      let mut drained : Array Parallel.Worker := Array.emptyWithCapacity pool.size
+      for x in pool do
+        for _ in x.queue do
+          let mut got : Option Ipc.Msg := none
+          while got.isNone do
+            got ← x.hear.recv 1000
+        drained := drained.push { x with queue := Array.emptyWithCapacity 4 }
+      return ⟨c, s!"transaction {t}: a worker did not hold an account it was to hold", 0, 0, Array.emptyWithCapacity 0, noStream, drained⟩
     -- (the machine as it is now: programs were registered while others were sent out)
     let receipt := if answered.size != 0 then Parallel.receiptOf answered { bank with machine := machine } else bank.process tx false
     -- (as a leader: only what is charged, and fits in what is left of the block's limits; its estimated cost
@@ -1577,13 +1642,18 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
           IO.println s!"      data now {Hex.encode now.data}"
       Sys.exit 0
     -- (with workers: those that waited for this one may go once they wait for nothing more)
+    -- (or may follow on the worker all those it still waits for went to)
     if parallel then
-      for v in (if hu : t < unlocks.size then unlocks[t] else Array.emptyWithCapacity 0) do
+      if ho : t < onWorker.size then
+        onWorker := onWorker.set t Parallel.kept ho
+      let freed := if hu : t < unlocks.size then unlocks[t] else Array.emptyWithCapacity 0
+      for v in freed do
         if hv : v < waitsFor.size then
           let left := waitsFor[v] - 1
           waitsFor := waitsFor.set v left hv
-          if left == 0 then
+          if left == 0 && (if ho : v < onWorker.size then onWorker[v] else 0) == Parallel.idle then
             ready := Parallel.insertSorted ready v
+      chained := Parallel.offer chained freed deps onWorker writesTable
   -- ---- the block's end
   -- (a leader's block: its blockhash is that of the entries sent, and it is made now, within the bounds)
   let nowUs ← Sys.nowUs
@@ -1745,39 +1815,7 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     nows := nows.push now
     if now.lamports != 0 then
       inputs := inputs.push (LtHash.accountInput now.lamports now.data now.executable now.owner now.key)
-  -- (with workers, each hashes a share of them, of about as many bytes)
-  let shares := if parallel && inputs.size >= 64 then pool.size else 1
-  let mut total : UInt64 := 1
-  for x in inputs do
-    total := total + x.size.toUInt64
-  let mut bounds : Array Nat := Array.emptyWithCapacity (shares + 1)
-  bounds := bounds.push 0
-  let mut bytes : UInt64 := 0
-  for hk : k in [0:inputs.size] do
-    if bounds.size < shares && bytes * shares.toUInt64 >= total * bounds.size.toUInt64 then
-      bounds := bounds.push k
-    bytes := bytes + inputs[k].size.toUInt64
-  while bounds.size <= shares do
-    bounds := bounds.push inputs.size
-  let mut sentTo : Array Bool := Array.emptyWithCapacity shares
-  for hj : j in [0:shares] do
-    let mut sent := false
-    if hw : j < pool.size ∧ j + 1 < bounds.size then
-      let message := Parallel.hashMessage inputs bounds[j] bounds[j + 1]
-      if shares > 1 && message.size.toUInt64 + 64 < Parallel.messageMost then
-        sent ← pool[j].ask.push 0 message
-    sentTo := sentTo.push sent
-  let mut outs := ByteArray.emptyWithCapacity 65536
-  for hj : j in [0:sentTo.size] do
-    let mut got : Option Ipc.Msg := none
-    if hw : j < pool.size then
-      if sentTo[j] then
-        while got.isNone do
-          got ← Parallel.spinPop pool[j].hear 20000
-          if got.isNone then
-            got ← pool[j].hear.recv 1000
-    if hb : j + 1 < bounds.size then
-      outs := outs ++ (match got with | some m => m.data | none => Parallel.hashes inputs bounds[j] bounds[j + 1])
+  let outs ← Parallel.hashAll (if parallel then pool else Array.emptyWithCapacity 0) inputs
   let mut hashed : UInt64 := 0
   let mut sumFile := LtHash.toFile c.sum
   -- (each account touched has its hash beside it, and each that holds lamports its root)
@@ -2111,7 +2149,7 @@ def main : IO Unit := do
     let waiter ← Ipc.Waiter.create
     for _ in [0:workerCount] do
       let ask ← Ipc.Ring.createLazy 4 (Parallel.messageMost + 4096) (← Ipc.Waiter.create)
-      let hear ← Ipc.Ring.createLazy 2 (Parallel.messageMost + 4096) waiter
+      let hear ← Ipc.Ring.createLazy 4 (Parallel.messageMost + 4096) waiter
       let pid ← Sys.fork
       if pid == 0 then
         Sys.dieWithParent
@@ -2123,7 +2161,7 @@ def main : IO Unit := do
         Sys.exit 0
       if Sys.isErr pid then
         fail "cannot start a process to run transactions"
-      workers := workers.push ⟨ask, hear, Array.emptyWithCapacity 64, Array.emptyWithCapacity 64, Parallel.idle, false⟩
+      workers := workers.push ⟨ask, hear, Array.emptyWithCapacity 64, Array.emptyWithCapacity 64, Array.emptyWithCapacity 4, false⟩
   let mut signaturesChecked : UInt64 := 0
   let mut signaturesBad : UInt64 := 0
   -- ---- the state
