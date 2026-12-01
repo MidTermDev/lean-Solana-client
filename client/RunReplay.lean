@@ -865,13 +865,34 @@ def broadcast (sock : UInt64) (shreds : Array ByteArray) (nodes : Array Snapshot
       let _ ← Sys.sendTo sock (next >>> 16).toUInt32 (next &&& 0xFFFF).toUInt16 p
   return sent
 
+/-- The certificates of the footer of this node's block for `slot`: none that it is final, and the reward
+certificates the vote service wrote for the slot eight before (in `path`: each slot, the length, the
+footer's bytes) if they hold for the slot's validators `s`, waited for until `till` (ms); empty for none. -/
+def rewardsFor (path : String) (slot version : UInt64) (s : Alpenglow.Signers) (till : UInt64) : IO ByteArray := do
+  repeat
+    let f ← Sys.readFile path 0x100000
+    let mut o := 0
+    while o + 12 <= f.size do
+      let len := (Wire.u32 f (o + 8)).toNat
+      if Wire.u64 f o + 8 == slot && o + 12 + len <= f.size then
+        let certs := (ByteArray.empty.push 0) ++ f.extract (o + 12) (o + 12 + len)
+        let c := Alpenglow.parse certs
+        return if c.error == "" && c.rewardSlot + 8 == slot && Alpenglow.rewardsProven c s version then certs else ByteArray.empty
+      o := o + 12 + len
+    if (← Sys.nowMs) >= till then
+      break
+    IO.sleep 5
+  return ByteArray.empty
+
 /-- A block being made by this node as the slot's leader, sent as it is made (`lead`): who makes it, for
 which slot; where its shreds go (`live`: sent at all; the epoch's `nodes` in turbine order, this node's
 place `me` among them, where each takes shreds `book`, and the leader four slots on, `next`); how far it has
 got (the next shred's index, the root of the last set, the hash of the last entry, the data shreds made and
 how many shreds in all, and the entries not yet sent with their bytes); the transactions offered, as sent
 and when each came (ms); where more come from (`intake`) and until when (ms; 0: only those offered); and the
-time it is made at (nanoseconds; 0 for when it ends) and the bounds on it. An empty `seed`: none. -/
+time it is made at (nanoseconds; 0 for when it ends) and the bounds on it; where the vote service writes the
+reward certificates (`rewardsFor`; "" for none), the validators who must have signed them, and the footer's
+certificates as made. An empty `seed`: none. -/
 structure Stream where
   seed : ByteArray
   key : ByteArray
@@ -898,12 +919,15 @@ structure Stream where
   time : UInt64
   low : UInt64
   high : UInt64
+  rewards : String
+  signers : Alpenglow.Signers
+  certs : ByteArray
   deriving Inhabited
 
 def noStream : Stream :=
   ⟨ByteArray.empty, ByteArray.empty, 0, 0, 0, false, 0, Array.emptyWithCapacity 0, 0, Array.emptyWithCapacity 0, 0, 0,
     ByteArray.empty, ByteArray.empty, Array.emptyWithCapacity 0, 0, Array.emptyWithCapacity 0, 0, Array.emptyWithCapacity 0,
-    Array.emptyWithCapacity 0, ⟨0, 0, 0, ⟨0⟩⟩, 0, 0, 0, 0⟩
+    Array.emptyWithCapacity 0, ⟨0, 0, 0, ⟨0⟩⟩, 0, 0, 0, 0, "", Alpenglow.signers 0 (Array.emptyWithCapacity 0), ByteArray.empty⟩
 
 /-- The block of `slot` on `parent` that `seed` (public key `key`) makes from the transactions `offered`
 (which came at `times`), sent nowhere, waiting for nothing more. -/
@@ -1315,8 +1339,13 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   -- (a leader's block: its blockhash is that of the entries sent, and it is made now, within the bounds)
   let nowUs ← Sys.nowUs
   let time := if block.producedAt != 0 then block.producedAt else max stream.low (min (nowUs * 1000) stream.high)
-  let block := if streaming then { block with blockhash := Sha256.hash stream.hash, producedAt := time } else block
-  stream := { stream with time := time }
+  -- (and its footer rewards those who voted eight slots before, as the vote service found them by now)
+  let found ← if streaming && stream.rewards != "" then rewardsFor stream.rewards slot stream.version stream.signers stream.deadline
+    else pure ByteArray.empty
+  let block := if streaming then { block with
+      blockhash := Sha256.hash stream.hash, producedAt := time, certificates := if found.size != 0 then found else block.certificates }
+    else block
+  stream := { stream with time := time, certs := block.certificates }
   let mut closing : Array Sbpf.Account := Array.emptyWithCapacity 8
   -- the footer says when the block was produced: the clock takes the second, and an account keeps the nanoseconds
   let clockNow ← world.get Sbpf.clockSysvar
@@ -1594,7 +1623,7 @@ def lead (world : World) (c : Chain) (o0 : Options) (stream0 : Stream) (chained 
   let w0 : Waiting := ⟨stream0.slot, c.slot, ByteArray.empty, stream0.version, Alpenglow.parse certs, true, block, true⟩
   let r ← step world c w0 o false (Array.emptyWithCapacity 0) (Array.emptyWithCapacity 0) s1
   -- then the footer, with the bank hash, and the tick that ends the slot
-  let s2 ← r.stream.cut (Block.footer r.chain.bankHash r.stream.time producer certs) 64 false
+  let s2 ← r.stream.cut (Block.footer r.chain.bankHash r.stream.time producer r.stream.certs) 64 false
   let (tick, _) := Block.entries s2.hash #[#[]]
   let s3 ← s2.cut tick 64 true
   let id := Block.id s3.data c.slot c.id
@@ -1605,7 +1634,8 @@ def lead (world : World) (c : Chain) (o0 : Options) (stream0 : Stream) (chained 
       taken := taken.push (Tx.parseAt s3.offered[k] 0).1
   let made := { block with
     transactions := taken, blockhash := Sha256.hash r.stream.hash, bankHash := r.chain.bankHash, producedAt := r.stream.time }
-  return ({ w0 with id := id, block := made }, { r with chain := { r.chain with id := id }, stream := s3 })
+  return ({ w0 with id := id, block := { made with certificates := r.stream.certs }, final := Alpenglow.parse r.stream.certs },
+    { r with chain := { r.chain with id := id }, stream := s3 })
 
 /-- Where each validator takes shreds, by identity, as the node's directory says: the address packed as
 `ip <<< 16 ||| port`. -/
@@ -1644,24 +1674,19 @@ def finalEvent (c : Chain) : ByteArray := (ByteArray.emptyWithCapacity 41).push 
 
 def signersEvent (epoch : UInt64) : ByteArray := (ByteArray.emptyWithCapacity 9).push 3 ++ u64 epoch
 
+/-- What a footer's reward certificates name: how many votes, of which slot. -/
+def rewarding (c : Alpenglow.Certs) : String := Id.run do
+  let mut votes : UInt64 := 0
+  for b in c.rewardBits do
+    for r in [0:(Wire.u16 b 1).toNat] do
+      if Alpenglow.named b r then
+        votes := votes + 1
+  return if c.rewardBits.size == 0 then "no rewards" else s!"rewards for {votes} votes of slot {c.rewardSlot}"
+
 /-- That this node is about to lead the window from `slot` (the vote service then writes the reward
 certificates of its footers: `rewardsFor`). -/
 def leadEvent (slot : UInt64) : ByteArray := (ByteArray.emptyWithCapacity 9).push 4 ++ u64 slot
 
-/-- The certificates of the footer of this node's block for `slot`: none that it is final, and the reward
-certificates the vote service wrote for the slot eight before (`STATE/replay/rewards.bin`: each slot, the
-length, the footer's bytes) if they hold for the slot's validators `s`; empty for none at all. -/
-def rewardsFor (stateDir : String) (slot version : UInt64) (s : Alpenglow.Signers) : IO ByteArray := do
-  let f ← Sys.readFile s!"{stateDir}/replay/rewards.bin" 0x100000
-  let mut o := 0
-  while o + 12 <= f.size do
-    let len := (Wire.u32 f (o + 8)).toNat
-    if Wire.u64 f o + 8 == slot && o + 12 + len <= f.size then
-      let certs := (ByteArray.empty.push 0) ++ f.extract (o + 12) (o + 12 + len)
-      let c := Alpenglow.parse certs
-      return if c.error == "" && c.rewardSlot + 8 == slot && Alpenglow.rewardsProven c s version then certs else ByteArray.empty
-    o := o + 12 + len
-  return ByteArray.empty
 
 /-- The validators whose votes count in an epoch, in the order certificates name them (rank 0 first):
 each one's vote account, identity, BLS key and stake (120 bytes). -/
@@ -2027,10 +2052,13 @@ def main : IO Unit := do
           live := true, sock := shredSock, nodes := nodes, me := me, book := book,
           next := addressOf book (LeaderSchedule.leaderAt leaders (target + 4)), intake := (if ready then intake else noStream.intake),
           deadline := leadWindow + 200 * (target % 4 + 1) - 56 }
-      -- (the footer rewards those who voted eight slots before, as the vote service found them)
+      -- (the footer rewards those who voted eight slots before, as the vote service finds them by the end of
+      -- the slot; in shadow, waited for 100 ms at most)
       signers := signersFor final.manifest signers (target - 8)
-      let rewards ← if votes != 0 then rewardsFor stateDir (target) leadVersion signers else pure ByteArray.empty
-      let (w, r) ← lead world leadChain o stream leadRoot 0 rewards
+      let rewarded := { stream with
+        rewards := (if votes != 0 then s!"{stateDir}/replay/rewards.bin" else ""), signers := signers,
+        deadline := (if leadReal then stream.deadline else started + 100) }
+      let (w, r) ← lead world leadChain o rewarded leadRoot 0 ByteArray.empty
       let data := r.stream.data
       let check := Block.verify data leadKey 0 leadChain.latest leadRoot
       let ok := r.error == "" && check.error == ""
@@ -2042,7 +2070,7 @@ def main : IO Unit := do
         tree := tree.push r.chain
         tell sock votes (executedEvent w true)
         made := made + 1
-        IO.println s!"slot {target}: led, block {Base58.encode w.id} on slot {leadChain.slot}, {r.kept.size} of {r.stream.offered.size} transactions, {r.stream.count} shreds, bank hash {Base58.encode r.chain.bankHash} · {took} ms"
+        IO.println s!"slot {target}: led, block {Base58.encode w.id} on slot {leadChain.slot}, {r.kept.size} of {r.stream.offered.size} transactions, {rewarding w.final}, {r.stream.count} shreds, bank hash {Base58.encode r.chain.bankHash} · {took} ms"
         -- (the pool: what was offered and did not go in)
         if ready then
           let mut p : Array ByteArray := Array.emptyWithCapacity 10000
@@ -2068,7 +2096,7 @@ def main : IO Unit := do
         let order := Turbine.tree nodes me (Turbine.rng leadKey target true 0 true) 1
         let root := if hr : 0 < order.size then (if hn : order[0] < nodes.size then nodes[order[0]].vote else ByteArray.empty) else ByteArray.empty
         let addr := addressOf book root
-        IO.println s!"slot {target}: as its leader this node would make block {Base58.encode w.id} on slot {leadChain.slot}: {r.kept.size} of {offered.size} transactions, {r.stream.count} shreds, bank hash {Base58.encode r.chain.bankHash}, {if ok then "valid" else s!"NOT VALID ({if r.error != "" then r.error else check.error})"}, in {took} ms; its first shred to {Base58.encode root} at {if addr == 0 then "no known address" else s!"{Ip.toString (addr >>> 16).toUInt32}:{addr &&& 0xFFFF}"}"
+        IO.println s!"slot {target}: as its leader this node would make block {Base58.encode w.id} on slot {leadChain.slot}: {r.kept.size} of {offered.size} transactions, {rewarding w.final}, {r.stream.count} shreds, bank hash {Base58.encode r.chain.bankHash}, {if ok then "valid" else s!"NOT VALID ({if r.error != "" then r.error else check.error})"}, in {took} ms; its first shred to {Base58.encode root} at {if addr == 0 then "no known address" else s!"{Ip.toString (addr >>> 16).toUInt32}:{addr &&& 0xFFFF}"}"
     if (count != 0 && n == count) || (until_ != 0 && final.slot >= until_) then
       break
     -- (the vote service is told again every ten seconds, in case it started since)
