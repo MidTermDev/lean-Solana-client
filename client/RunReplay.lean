@@ -1470,6 +1470,7 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
       signatureFees := signatureFees + 5000 * paidFor
     -- what it changed is kept
     let mut balances := ""
+    let mut again := false
     let mut forget := false
     -- (the accounts it names follow the tables)
     for hk : k in [0:min keys.size (accounts.size - named)] do
@@ -1489,9 +1490,27 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
         if now.owner == Bank.stakeProgram then
           world := world.staked now.key
         if parallel && (changesProgram was || changesProgram now) then
-          forget := true
-    -- (a program changed: every worker forgets every program before its next transaction, and is sent them
-    -- again; what it is running does not use it, or it would have waited for this one)
+          if was.owner == Sbpf.loaderId || now.owner == Sbpf.loaderId then
+            again := true
+          else
+            forget := true
+    -- (a program of the upgradeable loader changed: it is registered again from what the transaction left, as
+    -- `Bank.process` does, and every worker is sent it again before it next runs it. One of the older loaders'
+    -- changed: every worker forgets every program before its next transaction, and is sent them again. What a
+    -- worker is running does not use it, or it would have waited for this one.)
+    if again then
+      machine := ((⟨machine, receipt.bank.accounts, latest, 5000⟩ : Bank.Bank).withPrograms keys true).machine
+      for wi in [0:pool.size] do
+        if hw : wi < pool.size then
+          let mut others : Array ByteArray := Array.emptyWithCapacity 64
+          for p in pool[wi].programs do
+            let mut named := false
+            for key in keys do
+              if p.extract 0 32 == key then
+                named := true
+            if !named then
+              others := others.push p
+          pool := pool.set wi { pool[wi] with programs := others } hw
     if forget then
       machine := Parallel.forgetPrograms machine
       for wi in [0:pool.size] do
