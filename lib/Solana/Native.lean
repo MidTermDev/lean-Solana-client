@@ -1,4 +1,5 @@
 import Solana.SbpfBase
+import Solana.Features
 import Solana.Alpenglow
 import Solana.ZkProof
 
@@ -741,8 +742,14 @@ def loaderInstruction (m : Machine) (st0 : State) (metas : Array Meta) (data : B
       return programError st 4
     let code := buffer.data.extract 37 buffer.data.size
     let programData := accountFor st (metaAt metas 0)
-    let required := if m.rentMinimum programData.data.size == 0 then 1 else m.rentMinimum programData.data.size
-    if programData.data.size < 45 + code.size then
+    -- (once the chain sizes the program's data to its code (SIMD-0433), it grows or shrinks to fit, up to
+    -- 10 MiB; before, it keeps its size, which must hold the code)
+    let fitted := Features.has m.features Features.programDataLength
+    let size := if fitted then 45 + code.size else programData.data.size
+    let required := if m.rentMinimum size == 0 then 1 else m.rentMinimum size
+    if fitted && size > 10485760 then
+      return programError st 4
+    if !fitted && programData.data.size < 45 + code.size then
       return programError st 5
     if programData.lamports + buffer.lamports < required then
       return programError st 6
@@ -759,7 +766,7 @@ def loaderInstruction (m : Machine) (st0 : State) (metas : Array Meta) (data : B
       return st.stop accountRule ruleReadOnly
     if !(metaAt metas 3).writable then
       return st.stop accountRule ruleReadOnlyBalance
-    let fresh := zeros (programDataHeader slot authority) (programData.data.size - 45)
+    let fresh := zeros (programDataHeader slot authority) (size - 45)
     let st1 := setAccount st (metaAt metas 0) { programData with data := code.copySlice 0 fresh 45 code.size, lamports := required }
     let st2 := setAccount st1 (metaAt metas 2) { (accountFor st1 (metaAt metas 2)) with data := buffer.data.extract 0 37, lamports := 0 }
     let spill := accountFor st2 (metaAt metas 3)

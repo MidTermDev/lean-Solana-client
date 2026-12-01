@@ -638,6 +638,7 @@ def turn (world : World) (machine : Sbpf.Machine) (manifest : Snapshot.Manifest)
     if h : v < validators.size then
       let r := Epoch.reward s.delegation ended s.effective s.active s.balance s.minimum isAdmitted[v]
         (terms[4 * v + 1]'(by omega)) (terms[4 * v + 2]'(by omega)) (terms[4 * v + 3]'(by omega)) before[v] (terms[4 * v]'(by omega))
+        (Features.has machine.features Features.inertStakes)
       if r.due then
         rows := Wire.putU64 (Wire.putU64 (Wire.putU64 (s.key.copySlice 0 rows rows.size 32) r.staker) r.stake) r.credits
         stakeRewards := stakeRewards + r.staker

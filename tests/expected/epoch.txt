@@ -17,4 +17,5 @@ a validator with no credits this epoch: nothing
 a stake made in this epoch:            reward 0, commission 0, stake 250000, credits 9000
 a validator not admitted:              nothing
 the same, its balance short:           reward 0, commission 0, stake 250000, credits 5000
+an inert stake, its credits gone back:  reward 0, commission 0, stake 250000, credits 9000 / once inert stake is left out (SIMD-0599): nothing
 all commission, none:                  reward 0, commission 1000, stake 250000, credits 9000 / reward 1000, commission 0, stake 251000, credits 9000

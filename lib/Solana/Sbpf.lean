@@ -1,6 +1,7 @@
 import Solana.Native
 import Solana.BlsCalls
 import Solana.Features
+import Crypto.BigModExp
 
 /-!
 # An sBPF virtual machine
@@ -858,6 +859,45 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
                     result := 1
                   else
                     mem := converted.copySlice 0 mem dest converted.size
+          else if id == sysBigModExp then
+            -- base ^ exponent mod modulus (SIMD-0529): a1 points at six numbers (the base's address and length,
+            -- the exponent's, the modulus's), a2 at where the result goes, as long as the modulus; all little-endian
+            units := units + 422
+            match readBytes p mem input a1 48 with
+            | none => status := accessViolation
+            | some params =>
+              let baseLen := Wire.u64 params 8
+              let expLen := Wire.u64 params 24
+              let modLen := Wire.u64 params 40
+              if baseLen > 512 || expLen > 512 || modLen > 512 then
+                status := runtimeError
+                detail := "ProgramFailedToComplete"
+              else
+                match readBytes p mem input (Wire.u64 params 16) expLen with
+                | none => status := accessViolation
+                | some exponent =>
+                  units := units + (BigModExp.cost baseLen modLen exponent + 188) / 189
+                  if units <= budget then
+                    let base0 := readBytes p mem input (Wire.u64 params 0) baseLen
+                    let modulus0 := readBytes p mem input (Wire.u64 params 32) modLen
+                    match base0 with
+                    | none => status := accessViolation
+                    | some base =>
+                      match modulus0 with
+                      | none => status := accessViolation
+                      | some modulus =>
+                        match BigModExp.run base exponent modulus with
+                        | none =>
+                          -- (an even modulus, or one of 0 or 1)
+                          status := runtimeError
+                          detail := "ProgramFailedToComplete"
+                        | some out =>
+                          let dest := writable p input a2 modLen
+                          stackHigh := max stackHigh (stackReach dest modLen.toNat)
+                          if Wire.ok dest then
+                            mem := out.copySlice 0 mem dest out.size
+                          else
+                            status := accessViolation
           else if id == sysPoseidon then
             -- the Poseidon hash of up to 12 numbers: a1 = which parameters (0), a2 = byte order, a3 the inputs
             -- (address and length pairs), r4 how many, r5 where the 32-byte result goes

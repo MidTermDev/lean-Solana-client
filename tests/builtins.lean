@@ -228,6 +228,17 @@ def main : IO Unit := do
   bank := bank.withClock ⟨3, 0, 0, 0, 0⟩
   bank ← signed "call the upgraded program" bank nobody #[transfer payer alice 3, ⟨program, counting, ByteArray.empty.push 1⟩]
   showAccount bank "tally" tally
+  -- once the chain sizes a program's data to its code (SIMD-0433), an upgrade fits the account to the code: here it
+  -- shrinks, and the rent it no longer needs goes to the spill account
+  let third := Ed25519.publicKey (key "a third buffer")
+  bank ← upload bank "a third buffer" (← IO.FS.readBinFile "tests/programs/noop.so")
+  bank := { bank with machine := { bank.machine with features := Features.bit Features.programDataLength } }
+  showAccount bank "the payer" payer
+  bank ← signed "upgrade it again, sized to its code" bank nobody #[tagged loader 3 ByteArray.empty
+    #[w programData, w program, w third, w payer, r rent, r clock, rs payer]]
+  showAccount bank "program data" programData
+  showAccount bank "the payer" payer
+  bank := { bank with machine := { bank.machine with features := 0 } }
   bank ← signed "hand the program to alice" bank nobody #[tagged loader 4 ByteArray.empty #[w programData, rs payer, r alice]]
   bank ← signed "the old authority extends it" bank nobody #[tagged loader 9 (u32le 10240)
     #[w programData, w program, rs payer, r system, ws payer]]

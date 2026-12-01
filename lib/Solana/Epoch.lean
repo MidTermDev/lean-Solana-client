@@ -127,9 +127,13 @@ def backed (current stake balance minimum : UInt64) : Bool :=
 stake in that epoch and whether any of it was effective or activating; `lamports` and `minimum` its
 balance and what its size must hold; `admitted` whether its validator is one the next epoch admits, and
 if so the validator's last entry of credits (its epoch, the credits, the credits before it; zeros if it
-has none), `total` the stake delegated to the validator in the epoch, and `bps` its commission. -/
+has none), `total` the stake delegated to the validator in the epoch, and `bps` its commission. Once the
+chain leaves out inert stake (`inert`: SIMD-0599), a delegation with none of it effective or activating in
+the epoch has no reward at all, not even one of nothing that notes its credits. -/
 def reward (d : Delegation) (epoch effective : UInt64) (active : Bool) (lamports minimum : UInt64) (admitted : Bool)
-    (creditsEpoch earnedTo creditsBefore total bps : UInt64) : Reward := Id.run do
+    (creditsEpoch earnedTo creditsBefore total bps : UInt64) (inert : Bool) : Reward := Id.run do
+  if inert && !active then
+    return ⟨false, 0, 0, d.stake, d.credits⟩
   if !admitted then
     return ⟨active && !(backed d.stake d.stake lamports minimum), 0, 0, d.stake, d.credits⟩
   let mut points : UInt64 := 0

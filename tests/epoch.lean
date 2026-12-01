@@ -50,11 +50,12 @@ def main : IO Unit := do
     IO.println line
   -- rewards for epoch 100: the validator earned credits 5,000 to 9,000 in it, with 1,000,000 delegated to it
   let stake : Epoch.Delegation := ⟨voter, 250000, 80, 0xFFFFFFFFFFFFFFFF, 5000⟩
-  IO.println s!"a quarter of the stake, 7% commission: {show_ (Epoch.reward stake 100 250000 true 3000000 2282880 true 100 9000 5000 1000000 700)}"
-  IO.println s!"credits seen up to 7,000 already:      {show_ (Epoch.reward { stake with credits := 7000 } 100 250000 true 3000000 2282880 true 100 9000 5000 1000000 700)}"
-  IO.println s!"credits seen beyond the validator's:   {show_ (Epoch.reward { stake with credits := 9500 } 100 250000 true 3000000 2282880 true 100 9000 5000 1000000 700)}"
-  IO.println s!"a validator with no credits this epoch: {show_ (Epoch.reward stake 100 250000 true 3000000 2282880 true 99 5000 4000 1000000 700)}"
-  IO.println s!"a stake made in this epoch:            {show_ (Epoch.reward { stake with activation := 100 } 100 0 true 3000000 2282880 true 100 9000 5000 1000000 700)}"
-  IO.println s!"a validator not admitted:              {show_ (Epoch.reward stake 100 250000 true 3000000 2282880 false 0 0 0 0 0)}"
-  IO.println s!"the same, its balance short:           {show_ (Epoch.reward stake 100 250000 true 2400000 2282880 false 0 0 0 0 0)}"
-  IO.println s!"all commission, none:                  {show_ (Epoch.reward stake 100 250000 true 3000000 2282880 true 100 9000 5000 1000000 10000)} / {show_ (Epoch.reward stake 100 250000 true 3000000 2282880 true 100 9000 5000 1000000 0)}"
+  IO.println s!"a quarter of the stake, 7% commission: {show_ (Epoch.reward stake 100 250000 true 3000000 2282880 true 100 9000 5000 1000000 700 false)}"
+  IO.println s!"credits seen up to 7,000 already:      {show_ (Epoch.reward { stake with credits := 7000 } 100 250000 true 3000000 2282880 true 100 9000 5000 1000000 700 false)}"
+  IO.println s!"credits seen beyond the validator's:   {show_ (Epoch.reward { stake with credits := 9500 } 100 250000 true 3000000 2282880 true 100 9000 5000 1000000 700 false)}"
+  IO.println s!"a validator with no credits this epoch: {show_ (Epoch.reward stake 100 250000 true 3000000 2282880 true 99 5000 4000 1000000 700 false)}"
+  IO.println s!"a stake made in this epoch:            {show_ (Epoch.reward { stake with activation := 100 } 100 0 true 3000000 2282880 true 100 9000 5000 1000000 700 false)}"
+  IO.println s!"a validator not admitted:              {show_ (Epoch.reward stake 100 250000 true 3000000 2282880 false 0 0 0 0 0 false)}"
+  IO.println s!"the same, its balance short:           {show_ (Epoch.reward stake 100 250000 true 2400000 2282880 false 0 0 0 0 0 false)}"
+  IO.println s!"an inert stake, its credits gone back:  {show_ (Epoch.reward { stake with credits := 9500 } 100 0 false 3000000 2282880 true 100 9000 5000 1000000 700 false)} / once inert stake is left out (SIMD-0599): {show_ (Epoch.reward { stake with credits := 9500 } 100 0 false 3000000 2282880 true 100 9000 5000 1000000 700 true)}"
+  IO.println s!"all commission, none:                  {show_ (Epoch.reward stake 100 250000 true 3000000 2282880 true 100 9000 5000 1000000 10000 false)} / {show_ (Epoch.reward stake 100 250000 true 3000000 2282880 true 100 9000 5000 1000000 0 false)}"
