@@ -1675,16 +1675,11 @@ def finalEvent (c : Chain) : ByteArray := (ByteArray.emptyWithCapacity 41).push 
 def signersEvent (epoch : UInt64) : ByteArray := (ByteArray.emptyWithCapacity 9).push 3 ++ u64 epoch
 
 /-- What a footer's reward certificates name: how many votes, of which slot. -/
-def rewarding (c : Alpenglow.Certs) : String := Id.run do
-  let mut votes : UInt64 := 0
-  for b in c.rewardBits do
-    for r in [0:(Wire.u16 b 1).toNat] do
-      if Alpenglow.named b r then
-        votes := votes + 1
-  return if c.rewardBits.size == 0 then "no rewards" else s!"rewards for {votes} votes of slot {c.rewardSlot}"
+def rewarding (c : Alpenglow.Certs) : String :=
+  if c.rewardBits.size == 0 then "no rewards" else s!"rewards for {Alpenglow.namedTotal c} votes of slot {c.rewardSlot}"
 
-/-- That this node is about to lead the window from `slot` (the vote service then writes the reward
-certificates of its footers: `rewardsFor`). -/
+/-- That this node is to lead the window from `slot` (the vote service then keeps the reward certificates of
+its footers written: `rewardsFor`). -/
 def leadEvent (slot : UInt64) : ByteArray := (ByteArray.emptyWithCapacity 9).push 4 ++ u64 slot
 
 
@@ -2324,6 +2319,9 @@ def main : IO Unit := do
           if LeaderSchedule.leaderAt leaders s == ByteArray.empty then
             leaders := LeaderSchedule.table final.manifest 0
           let ours := leading && LeaderSchedule.leaderAt leaders s == leadKey
+          -- (the vote service is told two windows ahead, to have the footers' reward certificates ready)
+          if (leading && LeaderSchedule.leaderAt leaders (s + 8) == leadKey) || (shadow != 0 && ((s + 8) / 4) % shadow == 0) then
+            tell sock votes (leadEvent (s + 8))
           if ours || (shadow != 0 && (s / 4) % shadow == 0) then
             let file ← Sys.readFile s!"{blocksDir}/{x.slot}.block" 0x8000000
             if file.size >= 104 + Shred.dataPayload then

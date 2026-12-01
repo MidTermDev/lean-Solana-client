@@ -445,6 +445,10 @@ def main : IO Unit := do
   let mut lastSaid := begun
   let mut lastStatus := begun
   let mut handshakes : Bucket := ⟨200000, 0⟩
+  -- the windows the executor is to lead, the votes their rewards had when last written, and when that was
+  let mut windows : Array UInt64 := Array.emptyWithCapacity 4
+  let mut rewardsWeight : UInt64 := 0
+  let mut rewardsAt : UInt64 := 0
   repeat
     let now := (← IO.monoMsNow).toUInt64
     if seconds != 0 && now - begun > 1000 * seconds then
@@ -485,28 +489,16 @@ def main : IO Unit := do
         side := { side with notes := mark (chain side.notes side.st b side.printed) b.slot 0 ByteArray.empty 32 ByteArray.empty false }
         side ← ({ side with st := (side.st.certificate 9 b.slot b.id now).certificate 8 b.slot b.id now }).act cfg now
       else if kind == 4 && d.size == 9 && started then
-        -- the executor is about to lead the window from this slot: the reward certificates its four footers
-        -- carry, of the slots eight before, from the votes heard (STATE/replay/rewards.bin: each slot, the
-        -- length, the footer's bytes)
+        -- the executor will lead the window from this slot: its footers' reward certificates are kept written
+        -- from the votes heard (below), until the window is over
         let first := Wire.u64 d 1
-        let mut out := ByteArray.emptyWithCapacity 4096
-        let mut said := ""
-        for k in [0:4] do
-          let slot := first + k.toUInt64 - rewardDelay
-          match find side.epochs (slot / slotsPerEpoch) with
-          | none => pure ()
-          | some e =>
-            let certs := side.pool.rewards e slot cfg.version
-            out := Fast.push32 (Wire.putU64 out slot) certs.size.toUInt64 ++ certs
-            let parsed := Alpenglow.parse ((ByteArray.empty.push 0) ++ certs)
-            let mut voters := 0
-            for b in parsed.rewardBits do
-              for r in [0:e.members.size] do
-                if Alpenglow.named b r then
-                  voters := voters + 1
-            said := said ++ s!" {slot}: {voters}"
-        let _ ← Sys.writeFileAtomic s!"{stateDir}/replay/rewards.bin" out
-        IO.println s!"leading from slot {first}: reward certificates written, voters named for slot{said}"
+        let mut known := false
+        for w in windows do
+          if w == first then
+            known := true
+        if !known then
+          windows := windows.push first
+          IO.println s!"to lead from slot {first}: its reward certificates, of slots {first - rewardDelay} to {first - rewardDelay + 3}, are kept written"
       else if kind == 3 && d.size == 9 && started then
         let epoch := Wire.u64 d 1
         if (find side.epochs epoch).isNone && epoch + 1 >= side.st.root / slotsPerEpoch then
@@ -518,6 +510,35 @@ def main : IO Unit := do
             IO.println s!"epoch {epoch}: {e.members.size} validators, {e.signers.total} lamports staked; {if rank < e.members.size then s!"this one has rank {rank}" else "this one is not among them"}"
     if !started then
       continue
+    -- ------------------------------------------------ the reward certificates of the windows to lead
+    -- (STATE/replay/rewards.bin: for each slot rewarded, the length and the footer's bytes; rewritten when
+    -- more votes for those slots have come, at most every 100 ms; a window is dropped once over)
+    if windows.size != 0 && now - rewardsAt >= 100 then
+      let mut kept : Array UInt64 := Array.emptyWithCapacity 4
+      for w in windows do
+        if w + 4 > side.st.root then
+          kept := kept.push w
+      windows := kept
+      let mut weight : UInt64 := 0
+      for w in windows do
+        for k in [0:4] do
+          weight := weight + side.pool.rewardWeight (w + k.toUInt64 - rewardDelay)
+      if weight != rewardsWeight then
+        let mut out := ByteArray.emptyWithCapacity 4096
+        let mut said := ""
+        for w in windows do
+          for k in [0:4] do
+            let slot := w + k.toUInt64 - rewardDelay
+            match find side.epochs (slot / slotsPerEpoch) with
+            | none => pure ()
+            | some e =>
+              let certs := side.pool.rewards e slot cfg.version
+              out := Fast.push32 (Wire.putU64 out slot) certs.size.toUInt64 ++ certs
+              said := said ++ s!" {slot}: {Alpenglow.namedTotal (Alpenglow.parse ((ByteArray.empty.push 0) ++ certs))}"
+        let _ ← Sys.writeFileAtomic s!"{stateDir}/replay/rewards.bin" out
+        rewardsWeight := weight
+        rewardsAt := now
+        IO.println s!"reward certificates written, votes named for slot{said}"
     side ← ({ side with st := side.st.tick now }).act cfg now
     -- ------------------------------------------------ whom to speak to
     let into := side.st.root % slotsPerEpoch

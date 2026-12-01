@@ -271,6 +271,17 @@ def Pool.vote (p : Pool) (e : Epoch) (rank : Nat) (m : Votes.Message) (version :
   let tallies := if h : at_ < p.tallies.size then p.tallies.set at_ t2 else p.tallies.push t2
   return (⟨p.root, tallies, known⟩, made)
 
+/-- How much of the votes in `slot` that rewards count (for a block, or to skip it) have been heard: their
+stake, added up. -/
+def Pool.rewardWeight (p : Pool) (slot : UInt64) : UInt64 := Id.run do
+  let mut sum : UInt64 := 0
+  for t in p.tallies do
+    if t.slot == slot then
+      for x in t.heard do
+        if x.kind == 1 || x.kind == 3 then
+          sum := sum + x.stake
+  return sum
+
 /-- The reward certificates of `slot` as a footer carries them, from the votes heard (`e`: its epoch's
 validators): who voted to skip it, and who voted for the block most of the stake voted for; each only if
 it holds (a false signature among the votes added up leaves it out), absent (a zero byte) if not. -/

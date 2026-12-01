@@ -257,6 +257,15 @@ def rewardCert (kind : UInt8) (slot : UInt64) (block signature bitmap : ByteArra
   Wire.putVarint (Wire.putU64 (ByteArray.empty.push 1) slot ++ (if kind == 1 then block else ByteArray.empty) ++ signature)
     bitmap.size.toUInt64 ++ bitmap
 
+/-- How many votes a footer's reward certificates name, in all. -/
+def namedTotal (c : Certs) : UInt64 := Id.run do
+  let mut votes : UInt64 := 0
+  for b in c.rewardBits do
+    for r in [0:(Wire.u16 b 1).toNat] do
+      if named b r then
+        votes := votes + 1
+  return votes
+
 /-- Do a footer's reward certificates hold: each signature the named validators' signatures of their vote
 added up? (No share of the stake is needed.) -/
 def rewardsProven (c : Certs) (s : Signers) (version : UInt64) : Bool := Id.run do
