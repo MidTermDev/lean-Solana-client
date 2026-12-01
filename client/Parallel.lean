@@ -28,13 +28,15 @@ lattice hash (`hashes`).
 namespace Parallel
 
 /-- A worker as the executor sees it: where its requests go and its answers come from, the programs it
-has registered (address, then from when each is callable and the size of its code), the program accounts
-of the first two loaders it holds, the transactions it has in hand (in the order sent), and whether it is to
-forget its programs before the next (a program changed since it was last sent one). -/
+has registered (address, then from when each is callable and the size of its code) and where each is
+(`index`, open-addressed, each a position plus one), the program accounts of the first two loaders it
+holds, the transactions it has in hand (in the order sent), and whether it is to forget its programs before
+the next (a program changed since it was last sent one). -/
 structure Worker where
   ask : Ipc.Ring
   hear : Ipc.Ring
   programs : Array ByteArray
+  index : Array Nat
   held : Array ByteArray
   queue : Array Nat
   forget : Bool
@@ -129,6 +131,39 @@ def versionOf (m : Sbpf.Machine) (key : ByteArray) : ByteArray :=
   if h : at_ < m.programs.size then Wire.putU64 (Wire.putU64 (key ++ ByteArray.empty) m.programs[at_].since) m.programs[at_].holderSize.toUInt64
   else ByteArray.empty
 
+/-- The open-addressed `index` of `programs`, by the first eight bytes of each address. -/
+def indexOf (programs : Array ByteArray) : Array Nat := Id.run do
+  let mut size : UInt64 := 64
+  while size < 2 * programs.size.toUInt64 do
+    size := 2 * size
+  let mut index : Array Nat := Array.replicate size.toNat 0
+  for hk : k in [0:programs.size] do
+    let mut i := (Wire.u64 programs[k] 0 * (0x9E3779B97F4A7C15 : UInt64) >>> 20).toNat &&& (index.size - 1)
+    for _ in [0:index.size] do
+      if hi : i < index.size then
+        if index[i] == 0 then
+          index := index.set i (k.toUInt64 + 1).toNat hi
+          break
+      i := (i + 1) &&& (index.size - 1)
+  return index
+
+/-- `w` with these programs registered. -/
+def Worker.withPrograms (w : Worker) (programs : Array ByteArray) : Worker :=
+  { w with programs := programs, index := indexOf programs }
+
+/-- Whether worker `w` has registered this version of a program. -/
+def Worker.has (w : Worker) (version : ByteArray) : Bool := Id.run do
+  let mut i := (Wire.u64 version 0 * (0x9E3779B97F4A7C15 : UInt64) >>> 20).toNat &&& (w.index.size - 1)
+  for _ in [0:w.index.size] do
+    let e := if h : i < w.index.size then w.index[i] else 0
+    if e == 0 then
+      return false
+    if h : e - 1 < w.programs.size then
+      if w.programs[e - 1] == version then
+        return true
+    i := (i + 1) &&& (w.index.size - 1)
+  return false
+
 /-- The programs of the upgradeable loader among a transaction's accounts whose code worker `w` lacks, at the
 version the executor's machine `m` has registered: the programs, and the addresses of their code. -/
 def Worker.lacks (w : Worker) (m : Sbpf.Machine) (accounts : Array Sbpf.Account) : Array ByteArray × Array ByteArray := Id.run do
@@ -136,12 +171,7 @@ def Worker.lacks (w : Worker) (m : Sbpf.Machine) (accounts : Array Sbpf.Account)
   let mut holders : Array ByteArray := Array.emptyWithCapacity 2
   for a in accounts do
     if a.owner == Sbpf.loaderId && Sbpf.loaderKind a == 2 then
-      let version := versionOf m a.key
-      let mut has := false
-      for p in w.programs do
-        if p == version then
-          has := true
-      if !has then
+      if !(w.has (versionOf m a.key)) then
         programs := programs.push a.key
         holders := holders.push (a.data.extract 4 36)
   return (programs, holders)
@@ -184,7 +214,8 @@ def Worker.request (w : Worker) (m : Sbpf.Machine) (tx blockhash : ByteArray) (a
           held := held.push a.key
       out := out.push a
       how := how.push (if has then 1 else if (if hh : k < holds.size then holds[k] else false) then 2 else 0)
-  return ({ w with programs := programs, held := held, forget := false }, txMessage w.forget tx blockhash out how register)
+  let w2 := if register.size != 0 then w.withPrograms programs else w
+  return ({ w2 with held := held, forget := false }, txMessage w.forget tx blockhash out how register)
 
 /-- A worker's answer: whether the transaction was charged, why it failed, its fee, units, limit and loaded
 bytes, and the accounts it changed. -/

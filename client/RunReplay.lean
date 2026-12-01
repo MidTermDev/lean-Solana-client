@@ -1025,6 +1025,13 @@ def featureAccounts (w : World) : IO (Array Sbpf.Account) := do
     out := out.push (← w.get key)
   return out
 
+/-- Whether `blockhash` is among the `recent` ones (32 bytes each). -/
+def knownIn (recent blockhash : ByteArray) : Bool := Id.run do
+  for k in [0:recent.size / 32] do
+    if Wire.eqAt recent (32 * k) blockhash 0 32 then
+      return true
+  return false
+
 /-- A transaction's accounts as it runs: those it names, those it takes from address tables (and the tables
 first), and the code of its programs, if the machine has not registered them (`all`: in any case). Returns
 the world (having remembered what it read), the addresses, the accounts, how many tables come first, and
@@ -1056,11 +1063,7 @@ def gather (world0 : World) (machine : Sbpf.Machine) (latest recent : ByteArray)
     if a.owner == Sbpf.loaderId && Sbpf.loaderKind a == 2 && (all || !(Bank.hasProgram ⟨machine, #[], latest, 5000⟩ a.key))
         && keyIndex keys (a.data.extract 4 36) == Sbpf.notFound then
       accounts := accounts.push (← world.get (a.data.extract 4 36))
-  let mut known := false
-  for k in [0:recent.size / 32] do
-    if Wire.eqAt recent (32 * k) msg.blockhash 0 32 then
-      known := true
-  return (world, keys, accounts, named, known)
+  return (world, keys, accounts, named, knownIn recent msg.blockhash)
 
 /-- The accounts a transaction uses, and whether it may write each, as far as which transactions must wait
 for which (`Parallel.plan`): its addresses, those of its tables' that it takes and the tables themselves,
@@ -1272,11 +1275,6 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   let mut holders : Array UInt64 := Array.replicate firsts.size 0
   let mut onWorker : Array Nat := Array.replicate n Parallel.idle
   let mut chained : Array (Array Nat) := Array.replicate pool.size (Array.emptyWithCapacity 0)
-  -- (what was read for each transaction sent, to keep it with)
-  let mut gotKeys : Array (Array ByteArray) := Array.replicate n (Array.emptyWithCapacity 0)
-  let mut gotAccounts : Array (Array Sbpf.Account) := Array.replicate n (Array.emptyWithCapacity 0)
-  let mut gotNamed : Array Nat := Array.replicate n 0
-  let mut gotKnown : Array Bool := Array.replicate n false
   -- ---- the transactions, in order
   let mut signatures : UInt64 := 0
   let mut fees : UInt64 := 0
@@ -1407,14 +1405,6 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
                   if ho : u < onWorker.size then
                     onWorker := onWorker.set u wi ho
                   holders := Parallel.noteHolders holders mine owns uses aligned wi
-                  -- (what was read for it stays good until it is kept: nothing it waits for is left to change it;
-                  -- what was read for one sent ahead is read again then)
-                  if !early then
-                    if hc : u < gotKeys.size ∧ u < gotAccounts.size ∧ u < gotNamed.size ∧ u < gotKnown.size then
-                      gotKeys := gotKeys.set u keys2 hc.1
-                      gotAccounts := gotAccounts.set u accounts2 hc.2.1
-                      gotNamed := gotNamed.set u named2 hc.2.2.1
-                      gotKnown := gotKnown.set u known2 hc.2.2.2
                   -- (those that wait for it may follow it there)
                   chained := Parallel.offer chained (if hu : u < unlocks.size then unlocks[u] else Array.emptyWithCapacity 0) deps onWorker writesTable
                 else if !early then
@@ -1459,18 +1449,12 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     let raw := if h : t < stream.offered.size then stream.offered[t] else ByteArray.empty
     let msg := tx.message
     -- its accounts: those it names, those it takes from address tables, the tables, and the code of its programs
-    -- (as read when it went to a worker)
-    let reuse := parallel && (if hk : t < gotKeys.size then gotKeys[t].size != 0 else false)
-    let (gathered, keys, accounts, named, known) ← if reuse then
-        pure (world, (if hk : t < gotKeys.size then gotKeys[t] else Array.emptyWithCapacity 0),
-          (if ha : t < gotAccounts.size then gotAccounts[t] else Array.emptyWithCapacity 0),
-          (if hn : t < gotNamed.size then gotNamed[t] else 0), (if hw : t < gotKnown.size then gotKnown[t] else false))
+    -- (none for one a worker ran: what it changed is read against the accounts as they are now)
+    let fromWorker := answered.size != 0
+    let (gathered, keys, accounts, named, known) ← if fromWorker then
+        pure (world, msg.keys, (Array.emptyWithCapacity 0 : Array Sbpf.Account), 0, knownIn c.recent msg.blockhash)
       else gather world machine latest c.recent tx false
     world := gathered
-    if reuse then
-      if hc : t < gotKeys.size ∧ t < gotAccounts.size then
-        gotKeys := gotKeys.set t (Array.emptyWithCapacity 0) hc.1
-        gotAccounts := gotAccounts.set t (Array.emptyWithCapacity 0) hc.2
     if o.lines then
       IO.println s!"begin {t}"
     if o.timing then
@@ -1533,19 +1517,28 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
           if program == Bank.ed25519Program || program == Bank.secp256k1Program || program == Bank.secp256r1Program then
             paidFor := paidFor + Wire.u8 ix.data 0
       signatureFees := signatureFees + 5000 * paidFor
-    -- what it changed is kept
+    -- what it changed is kept (each as it was, and as it is now)
     let mut balances := ""
+    let mut changes : Array (Sbpf.Account × Sbpf.Account) := Array.emptyWithCapacity 8
+    if fromWorker then
+      for now in receipt.bank.accounts do
+        if Bank.find receipt.bank.accounts now.key == changes.size then
+          changes := changes.push ((← world.get now.key), now)
+    else
+      -- (the accounts it names follow the tables)
+      for hk : k in [0:min keys.size (accounts.size - named)] do
+        have : k < min keys.size (accounts.size - named) := hk.upper
+        let key := keys[k]'(by omega)
+        let found := Bank.find receipt.bank.accounts key
+        let now := if hf : found < receipt.bank.accounts.size then receipt.bank.accounts[found]'hf else absent key
+        if o.lines then
+          balances := if k == 0 then toString now.lamports else s!"{balances},{now.lamports}"
+        changes := changes.push (accounts[named + k]'(by omega), now)
     let mut again := false
     let mut forget := false
-    -- (the accounts it names follow the tables)
-    for hk : k in [0:min keys.size (accounts.size - named)] do
-      have : k < min keys.size (accounts.size - named) := hk.upper
-      let was := accounts[named + k]'(by omega)
-      let key := keys[k]'(by omega)
-      let found := Bank.find receipt.bank.accounts key
-      let now := if hf : found < receipt.bank.accounts.size then receipt.bank.accounts[found]'hf else absent key
-      if o.lines then
-        balances := if k == 0 then toString now.lamports else s!"{balances},{now.lamports}"
+    for change in changes do
+      let was := change.1
+      let now := change.2
       if !(same was now) then
         if Sbpf.accountAt touchedSlots touched was.key == Sbpf.notFound then
           touchedSlots := Sbpf.accountLink touchedSlots touched was.key touched.size
@@ -1564,23 +1557,24 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     -- changed: every worker forgets every program before its next transaction, and is sent them again. What a
     -- worker is running does not use it, or it would have waited for this one.)
     if again then
-      machine := ((⟨machine, receipt.bank.accounts, latest, 5000⟩ : Bank.Bank).withPrograms keys true).machine
+      let (_, keysNow, accountsNow, _, _) ← gather world machine latest c.recent tx false
+      machine := ((⟨machine, accountsNow, latest, 5000⟩ : Bank.Bank).withPrograms keysNow true).machine
       for wi in [0:pool.size] do
         if hw : wi < pool.size then
           let mut others : Array ByteArray := Array.emptyWithCapacity 64
           for p in pool[wi].programs do
             let mut named := false
-            for key in keys do
+            for key in keysNow do
               if p.extract 0 32 == key then
                 named := true
             if !named then
               others := others.push p
-          pool := pool.set wi { pool[wi] with programs := others } hw
+          pool := pool.set wi (pool[wi].withPrograms others) hw
     if forget then
       machine := Parallel.forgetPrograms machine
       for wi in [0:pool.size] do
         if hw : wi < pool.size then
-          pool := pool.set wi { pool[wi] with programs := Array.emptyWithCapacity 64, held := Array.emptyWithCapacity 64, forget := true } hw
+          pool := pool.set wi { pool[wi].withPrograms (Array.emptyWithCapacity 64) with held := Array.emptyWithCapacity 64, forget := true } hw
     if o.timing then
       let now ← Sys.nowUs
       usKeep := usKeep + (now - mark)
@@ -2161,7 +2155,8 @@ def main : IO Unit := do
         Sys.exit 0
       if Sys.isErr pid then
         fail "cannot start a process to run transactions"
-      workers := workers.push ⟨ask, hear, Array.emptyWithCapacity 64, Array.emptyWithCapacity 64, Array.emptyWithCapacity 4, false⟩
+      workers := workers.push ⟨ask, hear, Array.emptyWithCapacity 64, Parallel.indexOf (Array.emptyWithCapacity 0), Array.emptyWithCapacity 64,
+        Array.emptyWithCapacity 4, false⟩
   let mut signaturesChecked : UInt64 := 0
   let mut signaturesBad : UInt64 := 0
   -- ---- the state
