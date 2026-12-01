@@ -304,7 +304,9 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
   -- The program's memory: stack, heap, then its input. The stack and the heap start as zeros, and the
   -- input is written straight after them.
   let packedInput := if p.packed then serializePacked accounts metas data programId else ByteArray.empty
-  let inputSize := if p.packed then packedInput.size.toUInt64 else serializedSize accounts metas repeated data
+  -- (and, once the chain gives programs their accounts' addresses, those after its own address)
+  let tail := if !p.packed && Features.has m.features Features.accountPointers then pointers accounts metas data else ByteArray.empty
+  let inputSize := if p.packed then packedInput.size.toUInt64 else serializedSize accounts metas repeated data + tail.size.toUInt64
   -- (the array the last run at this depth left, zeroed where it may not be zeros: see the end)
   let mut mem := Fast.scratch (stackBytes + p.heap) ((stackBytes + p.heap).toUInt64 + inputSize + 64).toNat depth stackBytes
   -- how far into the stack this run writes: the stores and system calls noted, the frames its calls
@@ -312,14 +314,14 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
   let mut stackHigh : Nat := 0
   let mut deepest : UInt64 := 0
   let mut invoked := false
-  mem := if p.packed then mem ++ packedInput else serializeOnto mem accounts metas data programId
+  mem := if p.packed then mem ++ packedInput else serializeOnto mem accounts metas data programId ++ tail
   let mut input : Input := ⟨mem.size - (stackBytes + p.heap), zonesOf accounts metas repeated programId p.packed⟩
   -- The registers, and after them what the program's translation into machine code keeps (`Jit`: the
   -- layout of `cpu`), which includes the saved registers of every call in progress inside the program.
   let mut regs := Vector.replicate Jit.cpuWords (0 : UInt64)
   regs := regs.set 1 inputStart (by decide)
   -- the second register points at the instruction's data in the input (its length sits just before it)
-  regs := regs.set 2 (inputStart + (input.len - 32 - data.size).toUInt64) (by decide)
+  regs := regs.set 2 (inputStart + (input.len - tail.size - 32 - data.size).toUInt64) (by decide)
   -- What the versions of sBPF change. In 1 and 2 a function moves the stack pointer itself. 2 re-encodes
   -- arithmetic and memory instructions. 3 goes back to version 0's instructions and adds 32-bit conditional
   -- jumps, calls that are either relative or name a system call by hash, and the stricter file format.

@@ -1361,6 +1361,30 @@ def serializeOnto (b0 : ByteArray) (accounts : Array Account) (metas : Array Met
 def serialize (accounts : Array Account) (metas : Array Meta) (instruction programId : ByteArray) : ByteArray :=
   serializeOnto (ByteArray.emptyWithCapacity 16384) accounts metas instruction programId
 
+/-- What follows the program's own address in its input once accounts' addresses are given to it (SIMD-0449):
+zeros to the next multiple of eight bytes, then for each account the instruction names (twice for one named
+twice) the address of its record in the program's memory, where the input starts at 0x400000000. -/
+def pointers (accounts : Array Account) (metas : Array Meta) (instruction : ByteArray) : ByteArray := Id.run do
+  let mut at_ : Array UInt64 := Array.emptyWithCapacity metas.size
+  let mut o : UInt64 := 8
+  for hi : i in [0:metas.size] do
+    let mt := metas[i]'(hi.upper)
+    let mut first := i
+    for hj : j in [0:i] do
+      if first == i && (metas[j]'(Nat.lt_trans hj.upper hi.upper)).index == mt.index then
+        first := j
+    if first != i then
+      at_ := at_.push (if h : first < at_.size then at_[first] else 0)
+      o := o + 8
+    else
+      at_ := at_.push (0x400000000 + o)
+      o := o + (accountSpan (accountOf accounts mt.index).data.size).toUInt64
+  let size := o + 8 + instruction.size.toUInt64 + 32
+  let mut b := Fast.pushZeros (ByteArray.emptyWithCapacity (8 * metas.size + 8)) ((8 - size % 8) % 8).toNat
+  for a in at_ do
+    b := Wire.putU64 b a
+  return b
+
 /-- How many bytes `serialize` will produce. -/
 def serializedSize (accounts : Array Account) (metas : Array Meta) (repeated : Array Bool) (instruction : ByteArray) : UInt64 := Id.run do
   let mut size : UInt64 := 8

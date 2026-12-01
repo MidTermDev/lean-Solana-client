@@ -20,3 +20,5 @@ inflation, doubled then full: 7b14ae47e17ab43fb81e85eb51b88e3f333333333333c33f00
 inflation, both at once: 8fcb7be54332cb3fb81e85eb51b88e3f333333333333d33f00000000000000000000000000000000
   epoch 1102's budget on 600M SOL: 58019419344811
 as it is now: 58019419344811
+account addresses: input of 20845 bytes, then 27: 000000080000000400000070280000040000000800000004000000; together a multiple of eight: true
+  the records at 8 and 10352 into the input begin with ff and ff; the repeat, at 20792, with 00 (it repeats the first)

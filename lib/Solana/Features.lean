@@ -79,7 +79,7 @@ def has (set : UInt64) (i : Nat) : Bool := (set >>> i.toUInt64) &&& 1 == 1
 /-- Rules this client does not have yet. Should the chain turn one of them on, the executor stops and says
 which, rather than go on to a bank hash that differs. (The ones no key exists for cannot be turned on.) -/
 def missing : UInt64 :=
-  bit bigModExp ||| bit revenueSharing ||| bit accountPointers ||| bit inertStakes ||| bit programDataLength
+  bit bigModExp ||| bit revenueSharing ||| bit inertStakes ||| bit programDataLength
     ||| bit 26 ||| bit 30 ||| bit 16
 
 def program : ByteArray := Base58.decode "Feature111111111111111111111111111111111111"

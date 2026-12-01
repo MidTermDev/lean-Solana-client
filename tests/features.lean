@@ -58,3 +58,14 @@ def main : IO Unit := do
     IO.println s!"inflation, {names[c]'hc.upper}: {Hex.encode inf}"
     IO.println s!"  epoch 1102's budget on 600M SOL: {Epoch.budget inf 1102 432000 600000000000000000}"
   IO.println s!"as it is now: {Epoch.budget mainnet 1102 432000 600000000000000000}"
+  -- #27: a program given its accounts' addresses. Two accounts of 3 and 100 bytes of data, the first named
+  -- again, and 5 bytes of instruction data: the input ends with 3 zeros (to a multiple of eight) and the
+  -- addresses of the records (the third, a repeat, the first's), each of 8 bytes.
+  let a : Sbpf.Account := ⟨Sha256.hash "a".toUTF8, Features.program, 1, Fast.pushZeros ByteArray.empty 3, false⟩
+  let b : Sbpf.Account := ⟨Sha256.hash "b".toUTF8, Features.program, 1, Fast.pushZeros ByteArray.empty 100, false⟩
+  let metas : Array Sbpf.Meta := #[⟨0, true, true⟩, ⟨1, false, true⟩, ⟨0, true, true⟩]
+  let data := "hello".toUTF8
+  let input := Sbpf.serialize #[a, b] metas data Features.program
+  let tail := Sbpf.pointers #[a, b] metas data
+  IO.println s!"account addresses: input of {input.size} bytes, then {tail.size}: {Hex.encode tail}; together a multiple of eight: {(input.size + tail.size) % 8 == 0}"
+  IO.println s!"  the records at 8 and {8 + Sbpf.accountSpan 3} into the input begin with {Hex.encode (input.extract 8 9)} and {Hex.encode (input.extract (8 + Sbpf.accountSpan 3) (9 + Sbpf.accountSpan 3))}; the repeat, at {8 + Sbpf.accountSpan 3 + Sbpf.accountSpan 100}, with {Hex.encode (input.extract (8 + Sbpf.accountSpan 3 + Sbpf.accountSpan 100) (9 + Sbpf.accountSpan 3 + Sbpf.accountSpan 100))} (it repeats the first)"
