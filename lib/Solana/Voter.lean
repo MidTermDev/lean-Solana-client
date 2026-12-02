@@ -138,6 +138,8 @@ structure State where
   /-- that nothing has been final for a while, and the last slot that was (`stall`) -/
   stalled : Bool
   standstill : UInt64
+  /-- the root's block id: it counts as certified, a parent fallback votes may build on -/
+  rootId : ByteArray
   deriving Inhabited
 
 def blank (slot : UInt64) : Slot :=
@@ -212,21 +214,33 @@ def State.skipFallbackVote (st0 : State) (slot : UInt64) : State :=
   if slot <= st.root || r.over || !r.any || r.skipFallback then st
   else (st.put { r with skipFallback := true }).does 5 slot ByteArray.empty
 
+/-- The highest slot known final (the root, if none after it is). -/
+def State.finalTop (st : State) : UInt64 := Id.run do
+  let mut top := st.root
+  for b in st.final do
+    if b.slot > top then
+      top := b.slot
+  return top
+
+/-- Has `p` a certificate (or is it the root's block)? -/
+def State.certifiedParent (st : State) (p : Block) : Bool :=
+  (p.slot == st.root && p.id == st.rootId) || among (st.about p.slot).certified p
+
 /-- The fallback votes for blocks found safe that can now be cast: in the first slot of a window at
-once; in a later one once the block is here and its parent has a certificate. A block not here is
-asked for. -/
+once; in a later one once the block is here and its parent has a certificate (unless a later slot is
+final by then). A block not here is asked for. -/
 def State.trySafe (st0 : State) : State := Id.run do
   let mut st := st0
   for r in st0.slots do
     for b in r.safe do
       if b.slot % 4 == 0 || b.slot == 1 then
         st := st.notarFallback b
-      else
+      else if b.slot > st.finalTop then
         let mut here := false
         for h in r.held do
           if h.block.same b then
             here := true
-            if among (st.about h.parent.slot).certified h.parent then
+            if st.certifiedParent h.parent then
               st := st.notarFallback b
         if !here then
           st := st.wants b
@@ -382,19 +396,24 @@ def State.tryRoot (st : State) : State := Id.run do
   for t in st.timers do
     if t.slot > best.slot then
       timers := timers.push t
-  return ({ st with root := best.slot, slots := slots, final := final, timers := timers }).does 20 best.slot best.id
+  return ({ st with root := best.slot, rootId := best.id, slots := slots, final := final, timers := timers }).does 20 best.slot best.id
 
-/-- After block `b` was executed or learnt to be final. If this validator joined mid-way, so that
-nothing has been ready yet for the window of a final block it holds, the block's own parent is
-taken as ready for it: its deadlines run and the slot gets voted in. Then the root moves, if it can. -/
-def State.settle (st0 : State) (b : Block) (now : UInt64) : State := Id.run do
+/-- Block `b` is final. If nothing has been ready yet in its window (this validator joined mid-way,
+say) and it holds the block, the block's own parent is taken as ready for it: its deadlines run and
+the slot gets voted in. -/
+def State.armFinal (st0 : State) (b : Block) (now : UInt64) : State := Id.run do
   let mut st := st0
-  let r := st.about b.slot
-  if among st.final b && first b.slot != 0 && st.highest < first b.slot then
-    for h in r.held do
+  if first b.slot != 0 && st.highest < first b.slot then
+    for h in (st0.about b.slot).held do
       if h.block.same b then
         st := st.parentReady b.slot h.parent now
-  return st.tryRoot
+  return st
+
+/-- After block `b` was executed or learnt to be final: the root moves, if it can; then, as `armFinal`,
+if it is final (in this order, as Agave's). -/
+def State.settle (st0 : State) (b : Block) (now : UInt64) : State :=
+  let st := st0.tryRoot
+  if among st.final b then st.armFinal b now else st
 
 def State.finalized (st0 : State) (b : Block) (now : UInt64) : State :=
   let st := if st0.stalled && b.slot > st0.standstill then { st0 with stalled := false } else st0
@@ -417,20 +436,22 @@ def State.spread (st0 : State) (from_ : UInt64) (parents : Array Block) (now : U
     s := s + 1
   return st
 
-/-- Block `b` has some certificate: it can be built on. -/
-def State.certifiedBlock (st : State) (b : Block) (now : UInt64) : State :=
+/-- Block `b` has some certificate: it can be built on (if after `floor`). -/
+def State.certifiedAbove (st : State) (b : Block) (now floor : UInt64) : State :=
   let r := st.about b.slot
-  if b.slot <= st.root || among r.certified b then st
+  if b.slot <= floor || among r.certified b then st
   else
     let st := (st.put { r with certified := r.certified.push b }).spread (b.slot + 1) ((Array.emptyWithCapacity 1 : Array Block).push b) now
     if st.waitsSafe then st.trySafe else st
+
+def State.certifiedBlock (st : State) (b : Block) (now : UInt64) : State := st.certifiedAbove b now st.root
 
 /-- A certificate, already checked against the epoch's validators: of kind 7 that a slot is final,
 8 that a block is final at once, 9 that a block is notarized, 10 the same with second votes, 11 that
 a slot is skipped. -/
 def State.certificate (st0 : State) (kind : UInt8) (slot : UInt64) (id : ByteArray) (now : UInt64) : State := Id.run do
   let mut st := st0
-  if slot < st.root then
+  if slot <= st.root then
     return st
   let b : Block := ⟨slot, id⟩
   let r := st.about slot
@@ -452,7 +473,9 @@ def State.certificate (st0 : State) (kind : UInt8) (slot : UInt64) (id : ByteArr
       st := st.finalized x now
     return st
   if kind == 8 then
-    return (st.certifiedBlock b now).finalized b now
+    -- (as Agave's pool reports them: the block final first, so that the rest of its window gets deadlines
+    -- if nothing was ready there; then what may be built on after it, counted from the root as it was)
+    return (st.finalized b now).certifiedAbove b now st.root
   if kind == 11 && !r.skipCert && slot > st.root then
     -- what could be built on in this slot can be built on in the slots after
     return (st.put { r with skipCert := true }).spread (slot + 1) r.ready now
@@ -486,11 +509,11 @@ def State.tick (st0 : State) (now : UInt64) : State := Id.run do
   for t in st0.timers do
     if t.at_ <= now && t.slot > st.root && !(st.about t.slot).any then
       st := st.skipWindow t.slot
-  return st.tryRoot
+  return st
 
 /-- A validator that starts from `root`, the last final block it has executed. -/
 def start (root : Block) (slotTime now : UInt64) : State :=
-  let st : State := ⟨root.slot, Array.emptyWithCapacity 64, Array.emptyWithCapacity 4, Array.emptyWithCapacity 24, 0, slotTime, 0, Array.emptyWithCapacity 8, false, 0⟩
+  let st : State := ⟨root.slot, Array.emptyWithCapacity 64, Array.emptyWithCapacity 4, Array.emptyWithCapacity 24, 0, slotTime, 0, Array.emptyWithCapacity 8, false, 0, root.id⟩
   st.parentReady (root.slot + 1) root now
 
 /-- The votes cast in the slots from the root on, to be put on disk before any of them is sent: for

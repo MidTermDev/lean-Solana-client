@@ -410,16 +410,13 @@ theorem tick_live (st : State) (now : UInt64) (t : Timer) (ht : t ∈ st.timers.
   unfold State.tick
   simp only [Id.run]
   generalize forIn (m := Id) st.timers _ _ = later
-  show t.slot ≤ (forIn (m := Id) st.timers { st with timers := later } (tickStep now)).tryRoot.root ∨
-    ((forIn (m := Id) st.timers { st with timers := later } (tickStep now)).tryRoot.about t.slot).any = true
+  show t.slot ≤ (forIn (m := Id) st.timers { st with timers := later } (tickStep now)).root ∨
+    ((forIn (m := Id) st.timers { st with timers := later } (tickStep now)).about t.slot).any = true
   rw [← Array.forIn_toList]
   obtain ⟨h1, _, h3⟩ := tick_loop now st.timers.toList { st with timers := later }
   rcases h3 t ht hdue with h | h
-  · left
-    have := tryRoot_root (forIn (m := Id) st.timers.toList { st with timers := later } (tickStep now))
-    rw [h1] at this
-    exact UInt64.le_trans h this
-  · exact tryRoot_keeps _ _ h
+  · left; rw [h1]; exact h
+  · right; exact h
 
 /-! ## Deadlines are set when a window is ready -/
 
@@ -708,10 +705,11 @@ theorem keeps_trySafe (st0 : State) : Keeps st0 st0.trySafe := by
   intro b s hs
   split
   · exact keeps_trans hs (keeps_notarFallback _ _)
+  split
   · rw [← Array.forIn_toList]
     have inner := forIn_value (fun p : State × Bool => Keeps st0 p.1) r.held.toList (s, false)
       (fun h p => if h.block.same b = true then
-          if among (p.fst.about h.parent.slot).certified h.parent = true then pure (ForInStep.yield (p.fst.notarFallback b, true))
+          if p.fst.certifiedParent h.parent = true then pure (ForInStep.yield (p.fst.notarFallback b, true))
           else pure (ForInStep.yield (p.fst, true))
         else pure (ForInStep.yield (p.fst, p.snd)))
       (by
@@ -726,6 +724,7 @@ theorem keeps_trySafe (st0 : State) : Keeps st0 st0.trySafe := by
     split
     · exact keeps_trans inner (keeps_wants _ _)
     · exact inner
+  · exact hs
 
 theorem keeps_tryWaiting (st0 : State) : Keeps st0 st0.tryWaiting := by
   unfold State.tryWaiting
@@ -801,20 +800,23 @@ theorem keeps_tryRoot (st : State) : Keeps st st.tryRoot := by
     · left; rw [h2]; exact List.mem_filter.mpr ⟨ht, by simpa using hs⟩
     · right; left; rw [h1]; exact UInt64.not_lt.mp hs
 
-theorem keeps_settle (st0 : State) (b : Block) (now : UInt64) : Keeps st0 (st0.settle b now) := by
-  unfold State.settle
+theorem keeps_armFinal (st0 : State) (b : Block) (now : UInt64) : Keeps st0 (st0.armFinal b now) := by
+  unfold State.armFinal
   simp only [Id.run]
   split
   · rw [← Array.forIn_toList]
-    have h := forIn_value (fun s => Keeps st0 s) (st0.about b.slot).held.toList st0
-      (fun h s => if h.block.same b = true then pure (ForInStep.yield (s.parentReady b.slot h.parent now)) else pure (ForInStep.yield s))
-      (by
-        intro h s hs
-        split
-        · exact keeps_trans hs (keeps_parentReady _ _ _ _)
-        · exact hs) (keeps_refl _)
-    generalize forIn (m := Id) (st0.about b.slot).held.toList st0 _ = res at h ⊢
-    exact keeps_trans h (keeps_tryRoot _)
+    refine forIn_value (fun s => Keeps st0 s) _ _ _ ?_ (keeps_refl _)
+    intro h s hs
+    split
+    · exact keeps_trans hs (keeps_parentReady _ _ _ _)
+    · exact hs
+  · exact keeps_refl _
+
+theorem keeps_settle (st0 : State) (b : Block) (now : UInt64) : Keeps st0 (st0.settle b now) := by
+  unfold State.settle
+  dsimp only
+  split
+  · exact keeps_trans (keeps_tryRoot _) (keeps_armFinal _ _ _)
   · exact keeps_tryRoot _
 
 theorem keeps_finalized (st0 : State) (b : Block) (now : UInt64) : Keeps st0 (st0.finalized b now) := by
@@ -861,8 +863,8 @@ theorem keeps_spread (st0 : State) (from_ : UInt64) (parents : Array Block) (now
   · exact inner
   · exact inner
 
-theorem keeps_certifiedBlock (st : State) (b : Block) (now : UInt64) : Keeps st (st.certifiedBlock b now) := by
-  unfold State.certifiedBlock
+theorem keeps_certifiedAbove (st : State) (b : Block) (now floor : UInt64) : Keeps st (st.certifiedAbove b now floor) := by
+  unfold State.certifiedAbove
   dsimp only
   split
   · exact keeps_refl _
@@ -872,6 +874,9 @@ theorem keeps_certifiedBlock (st : State) (b : Block) (now : UInt64) : Keeps st 
     split
     · exact keeps_trans h1 (keeps_trySafe _)
     · exact h1
+
+theorem keeps_certifiedBlock (st : State) (b : Block) (now : UInt64) : Keeps st (st.certifiedBlock b now) :=
+  keeps_certifiedAbove _ _ _ _
 
 theorem keeps_stall (st : State) (f : UInt64) : Keeps st (st.stall f) := by
   unfold State.stall; split
@@ -909,7 +914,7 @@ theorem keeps_certificate (st0 : State) (kind : UInt8) (slot : UInt64) (id : Byt
             intro x s hs
             exact keeps_trans hs (keeps_finalized _ _ _)
         · split
-          · exact keeps_trans (keeps_certifiedBlock _ _ _) (keeps_finalized _ _ _)
+          · exact keeps_trans (keeps_finalized _ _ _) (keeps_certifiedAbove _ _ _ _)
           · split
             · exact keeps_trans (keeps_put _ _ (by rw [about_slot]; exact fun h => h)) (keeps_spread _ _ _ _)
             · exact keeps_refl _
@@ -976,7 +981,7 @@ theorem tick_loop_timers (now : UInt64) (l : List Timer) (st : State) :
 
 theorem tick_eq (st : State) (now : UInt64) :
     st.tick now = (forIn (m := Id) st.timers.toList
-      { st with timers := forIn (m := Id) st.timers (Array.emptyWithCapacity st.timers.size) (laterStep now) } (tickStep now)).tryRoot := by
+      { st with timers := forIn (m := Id) st.timers (Array.emptyWithCapacity st.timers.size) (laterStep now) } (tickStep now)) := by
   rw [Array.forIn_toList]; rfl
 
 theorem keeps_tick (st : State) (now : UInt64) : Keeps st (st.tick now) := by
@@ -988,22 +993,15 @@ theorem keeps_tick (st : State) (now : UInt64) : Keeps st (st.tick now) := by
   obtain ⟨h1, h2, _⟩ := tick_loop now st.timers.toList { st with timers := later }
   have h4 := tick_loop_timers now st.timers.toList { st with timers := later }
   generalize forIn (m := Id) st.timers.toList { st with timers := later } (tickStep now) = s at h1 h2 h4 hlive ⊢
-  have kr := keeps_tryRoot s
-  refine ⟨?_, ?_, ?_⟩
-  · have := kr.1; rw [h1] at this; exact this
-  · intro t ht
-    by_cases hd : t.at_ ≤ now
-    · rcases hlive t ht hd with h | h
-      · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr h)
-    · have hin : t ∈ s.timers.toList := by
-        rw [h4]; show t ∈ later.toList
-        rw [hlater]; simp [ht, UInt64.not_le.mp hd]
-      exact kr.2.1 t hin
-  · intro x hx
-    rcases kr.2.2 x (h2 x hx) with h | h
-    · exact Or.inl h
-    · exact Or.inr h
+  refine ⟨by rw [h1]; exact UInt64.le_refl _, ?_, fun x hx => Or.inl (h2 x hx)⟩
+  intro t ht
+  by_cases hd : t.at_ ≤ now
+  · rcases hlive t ht hd with h | h
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr h)
+  · left
+    rw [h4]; show t ∈ later.toList
+    rw [hlater]; simp [ht, UInt64.not_le.mp hd]
 
 /-! ## Any run of events -/
 
