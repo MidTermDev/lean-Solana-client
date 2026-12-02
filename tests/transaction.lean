@@ -64,6 +64,20 @@ def send (label : String) (bank : Bank.Bank) (tx : Tx.Transaction) : IO Bank.Ban
 def run (label : String) (bank : Bank.Bank) (instructions : Array Tx.Instruction) : IO Bank.Bank :=
   send label bank (Tx.sign (Tx.compile (Ed25519.publicKey (key "payer")) instructions bank.blockhash) #[key "payer"])
 
+/-- The same in the version-1 layout, its budget in the message: a unit limit, and 64 MiB of accounts to load. -/
+def runV1 (label : String) (bank : Bank.Bank) (instructions : Array Tx.Instruction) (units : UInt64) : IO Bank.Bank := do
+  let m := Tx.compile (Ed25519.publicKey (key "payer")) instructions bank.blockhash
+  let mut b := (((ByteArray.empty.push 0x81).push m.signers.toUInt8).push m.readonlySigned.toUInt8).push m.readonlyUnsigned.toUInt8
+  b := ((Wire.putU32 b 12 ++ m.blockhash).push m.instructions.size.toUInt8).push m.keys.size.toUInt8
+  for k in m.keys do
+    b := b ++ k
+  b := Wire.putU32 (Wire.putU32 b units) 67108864
+  for ix in m.instructions do
+    b := Wire.putU16 ((b.push ix.program.toUInt8).push ix.accounts.size.toUInt8) ix.data.size.toUInt64
+  for ix in m.instructions do
+    b := b ++ ix.accounts ++ ix.data
+  send label bank (Tx.parse (b ++ Ed25519.sign (key "payer") (Ed25519.publicKey (key "payer")) b))
+
 def count (bank : Bank.Bank) (counter : ByteArray) : IO Unit := do
   let account := bank.get counter
   if account.lamports == 0 then
@@ -150,3 +164,8 @@ def main : IO Unit := do
   let all := (bank.get alice).lamports
   bank ← send "alice sends everything she has" bank (Tx.sign (Tx.compile payer #[transfer alice payer all] blockhash) #[key "payer", key "alice"])
   IO.println s!"  alice exists: {(bank.get alice).lamports != 0}"
+
+  -- a version-1 message carries its budget itself: an instruction to the budget program in it, even the
+  -- same one twice, is only a call to that program (as on mainnet, slot 476647351)
+  IO.println "--- not yet checked against Agave: version-1 messages"
+  bank ← runV1 "a v1 message with the same budget instruction twice" bank #[unitLimit 1000, unitLimit 1000] 10000

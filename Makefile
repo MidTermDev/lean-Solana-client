@@ -100,7 +100,8 @@ P = tests/programs
 oracle:
 	cargo build --release --quiet --manifest-path tests/oracle/Cargo.toml --target-dir build/oracle
 	cargo build --release --quiet --manifest-path tests/oracle-next/Cargo.toml --target-dir build/oracle-next
-	build/oracle/release/oracle transaction $(P)/sysvar_probe.so $(P)/counter.so | diff - tests/expected/transaction.txt
+	awk '/^--- not yet checked against Agave/ {exit} {print}' tests/expected/transaction.txt > build/oracle/transaction-agave.txt
+	build/oracle/release/oracle transaction $(P)/sysvar_probe.so $(P)/counter.so | diff - build/oracle/transaction-agave.txt
 	awk '/^--- not yet checked against Agave/ {exit} {print}' tests/expected/builtins.txt > build/oracle/builtins-agave.txt
 	build/oracle/release/oracle builtins $(P)/counter.so $(P)/noop.so | diff - build/oracle/builtins-agave.txt
 	build/oracle-next/release/oracle-next anchor $(P)/anchor_vault.so $(P)/anchor_vault_v3.so | diff - tests/expected/anchor.txt

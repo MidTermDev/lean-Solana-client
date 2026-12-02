@@ -178,3 +178,7 @@ alice sends everything she has: success, fee 10000, 150 units
   signature iqZGe2XdmFnZmDn6vJBb6Te2mYxjWMVLsovNwaAUXWx71N32wwWkZo1F7a7fGpW4BdTm2RPStfKF4qP6rqR34vH
   payer 11998957689, alice 0
   alice exists: false
+--- not yet checked against Agave: version-1 messages
+a v1 message with the same budget instruction twice: success, fee 5000, 300 units
+  signature 5pj7CRoiswLJHQvcF2DwPQCbpb8KLFrK5tmhQESDXtiMGFikVphrNp76X8hcYe8uy6SLRxDq5PR43pPwhTesmGQW
+  payer 11998952689, alice 0

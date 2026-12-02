@@ -478,7 +478,8 @@ def budget (msg : Tx.Message) (keys : Array ByteArray) : Budget := Id.run do
   for h : i in [0:msg.instructions.size] do
     let ix := msg.instructions[i]'h.upper
     let program := keyAt keys ix.program
-    if program == Sbpf.computeBudgetProgram then
+    -- (a version-1 message's budget is its own: instructions to the budget program are only calls to it)
+    if program == Sbpf.computeBudgetProgram && !msg.v1 then
       let tag := Wire.u8 ix.data 0
       let invalid := s!"InstructionError({i}, InvalidInstructionData)"
       if tag == 1 && ix.data.size >= 5 then
