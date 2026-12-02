@@ -228,17 +228,6 @@ def main : IO Unit := do
   bank := bank.withClock ⟨3, 0, 0, 0, 0⟩
   bank ← signed "call the upgraded program" bank nobody #[transfer payer alice 3, ⟨program, counting, ByteArray.empty.push 1⟩]
   showAccount bank "tally" tally
-  -- once the chain sizes a program's data to its code (SIMD-0433), an upgrade fits the account to the code: here it
-  -- shrinks, and the rent it no longer needs goes to the spill account
-  let third := Ed25519.publicKey (key "a third buffer")
-  bank ← upload bank "a third buffer" (← IO.FS.readBinFile "tests/programs/noop.so")
-  bank := { bank with machine := { bank.machine with features := Features.bit Features.programDataLength } }
-  showAccount bank "the payer" payer
-  bank ← signed "upgrade it again, sized to its code" bank nobody #[tagged loader 3 ByteArray.empty
-    #[w programData, w program, w third, w payer, r rent, r clock, rs payer]]
-  showAccount bank "program data" programData
-  showAccount bank "the payer" payer
-  bank := { bank with machine := { bank.machine with features := 0 } }
   bank ← signed "hand the program to alice" bank nobody #[tagged loader 4 ByteArray.empty #[w programData, rs payer, r alice]]
   bank ← signed "the old authority extends it" bank nobody #[tagged loader 9 (u32le 10240)
     #[w programData, w program, rs payer, r system, ws payer]]
@@ -253,3 +242,22 @@ def main : IO Unit := do
     #[w programData, w program, rs alice, r system, ws payer]]
   showAccount bank "program data" programData
   bank ← signed "an instruction for the old loader" bank nobody #[⟨Sbpf.loaderV2, Array.emptyWithCapacity 0, u32le 0⟩]
+  -- once the chain sizes a program's data to its code (SIMD-0433, in Agave 4.4, which no LiteSVM yet runs: `make
+  -- oracle` compares Agave's output with what is printed above the line), an upgrade fits the account to the
+  -- code: here it shrinks, and the rent it no longer needs goes to the spill account
+  IO.println "--- not yet checked against Agave: SIMD-0433"
+  let fourth := Ed25519.publicKey (key "a fourth buffer")
+  bank ← upload bank "a fourth buffer" counterCode
+  let program2 := Ed25519.publicKey (key "a second program")
+  let (programData2, _) := Sbpf.findProgramAddress #[program2] loader
+  bank ← signed "deploy a second program" bank #[key "a second program"] #[createAccount payer program2 1141440 36 loader,
+    tagged loader 2 (u64le (2 * counterCode.size).toUInt64) #[ws payer, w programData2, w program2, w fourth, r rent, r clock, r system, rs payer]]
+  bank := bank.withClock ⟨4, 0, 0, 0, 0⟩
+  let third := Ed25519.publicKey (key "a third buffer")
+  bank ← upload bank "a third buffer" (← IO.FS.readBinFile "tests/programs/noop.so")
+  bank := { bank with machine := { bank.machine with features := Features.bit Features.programDataLength } }
+  showAccount bank "the payer" payer
+  bank ← signed "upgrade it, sized to its code" bank nobody #[tagged loader 3 ByteArray.empty
+    #[w programData2, w program2, w third, w payer, r rent, r clock, rs payer]]
+  showAccount bank "program data" programData2
+  showAccount bank "the payer" payer

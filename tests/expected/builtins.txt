@@ -170,40 +170,54 @@ call the upgraded program: success, fee 5000, 152 units
   signature 5Cg8a686g9pvnVBizZXomXjqgBuGt5rEXjMYDQJmZg1jrNuu8XcHTmv2MaZLA2p3X79biqXrj6FYm6GXih8pdWGU
   payer 4969792356, alice 2750100003
   tally: 946560 lamports, 8 bytes, owner 99dYJS2xWZoi4MVXHn5DbGAFdhF61Ls8Dx9LPNyySGHw, data 4cnpTijzsPmWH6rXccpLfwW9Fc13cMnQAd7DL5XpQ5Px
-create a third buffer: success, fee 10000, 2520 units
-  signature 3voBbgTFVLshSWEHKmkbPLVJUPJqwQdywQuMcK9XD4o6BbbgPxNqVj4KRDefTEomy6z4Gsm45aRH4pxpKKH5JD59
-  payer 4966184036, alice 2750100003
-write piece 0 into a third buffer: success, fee 5000, 2370 units
-  signature bUqvNS7VrYfjGaCtUwuz3FP3TonMsLNNh2xU6gKvQrffRaX11vkPPkVUtDwN5hXokYyC6fGbQ5jDFJetpSFY2QJ
-  payer 4966179036, alice 2750100003
-  a third buffer: 3598320 lamports, 389 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data BDwtpMH6P5NiM6J24mNw75dDpwYGdK9FULxRraonXb57
-  the payer: 4966179036 lamports, 0 bytes, owner 11111111111111111111111111111111, data GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn
-upgrade it again, sized to its code: success, fee 5000, 2370 units
-  signature mzzAPZTiNv5qM6u3MfJrvegM1qBvDLkmeqiutzYqkKfmtSESHnXCEYtVQ4SBRxX1YKkN767ru9T3CSPXiV9JJSP
-  payer 4984805956, alice 2750100003
-  program data: 3654000 lamports, 397 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data 5cxv2aq9HiiDfD7PQcr513ZidcGNP5SWLPisn3QUYWVS
-  the payer: 4984805956 lamports, 0 bytes, owner 11111111111111111111111111111111, data GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn
 hand the program to alice: success, fee 5000, 2370 units
   signature 2js4ig7Csz881TFmJi4p4U2R3W5sJzaUV7yikWzRXV2Ha1sbk9SVrNLptAJAUy7tcbijAh5qrXrEF13tHATzeRu6
-  payer 4984800956, alice 2750100003
-the old authority extends it: InstructionError(0, InvalidArgument), fee 5000, 2370 units
+  payer 4969787356, alice 2750100003
+the old authority extends it: InstructionError(0, IncorrectAuthority), fee 5000, 2370 units
   signature 4pbCBTSsTnvUZskdbJExvvEU4QSs7qPWtiix5QnFY6cqoZ8ptHULNvMTV4oRQtmvptZYvnfTKBBKtzmkZFQhPVru
-  payer 4984795956, alice 2750100003
-alice extends it: InstructionError(0, InvalidArgument), fee 10000, 2370 units
+  payer 4969782356, alice 2750100003
+alice extends it: success, fee 10000, 2520 units
   signature 5o1mV9CDM1x9ad3GxN53uEAMqsVs7gDthgU9x9Mz9wRMCSsjFSw6Z6FyRr5DFbtcQYxhzDMbDLdU7e1MvdgPBUib
-  payer 4984785956, alice 2750100003
-  program data: 3654000 lamports, 397 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data Em9brwvrWimU17HXLpDq9yGnCDe7jNMWYX2TwYYbEib7
+  payer 4898501956, alice 2750100003
+  program data: 89958000 lamports, 12797 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data 7kh6mjeJpJvxk6ySpkcCpJv9pepu4HySdWDsUgQ6WDYs
 close the second buffer: InstructionError(0, InvalidAccountData), fee 5000, 2370 units
   signature 3tEwaKR2He9sEMXrzVVyAcPZHVwDWGfvhwY9UkfnsA5mA7yskB31sSjDjCtA8vp9C4SGEtq6LdGEjwyooG7SvdWL
-  payer 4984780956, alice 2750100003
+  payer 4898496956, alice 2750100003
   a second buffer: no such account
 alice makes the program immutable: success, fee 10000, 2520 units
   signature 4PtZwFwGUVxceLBm59KxrhJHL3KE1PKyzBY27JLpAJq6qXZvFsh5JGaVaqaCFYcXTtru7BVsKSHgD8DwiQKVq3v2
-  payer 4984770952, alice 2750100007
+  payer 4898486952, alice 2750100007
 alice extends the immutable program: InstructionError(0, InvalidArgument), fee 10000, 2370 units
   signature 4haF99bhkg4QhoTcvHX5dVUW8hpUmoJwyZPANuALChWcCMKhMttLcmBL3DppyU1UsXMa2Uoo1czi7TReS32Bk3bF
-  payer 4984760952, alice 2750100007
-  program data: 3654000 lamports, 397 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data 6wAjvV1UyFkeNnYnizgsQYutBLfYB789mUcFpbYnE2MF
+  payer 4898476952, alice 2750100007
+  program data: 89958000 lamports, 12797 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data srwbbbsdmTeX6fmb3houWoLQ31vy875AC2TqqJpnn9Z
 an instruction for the old loader: InstructionError(0, UnsupportedProgramId), fee 5000, 570 units
   signature 3sxpVzMik1H95kTkKxX2GbZmHJZrh8zayCrW1AjZDcgNhh9oWDZHkp83pfX1zWu4JWSY1cDgTrfLt4eseBZvAvuG
-  payer 4984755952, alice 2750100007
+  payer 4898471952, alice 2750100007
+--- not yet checked against Agave: SIMD-0433
+create a fourth buffer: success, fee 10000, 2520 units
+  signature 3tMTeHkTGiHEtxzbo73xNafNYcWbksnsDRA9hD5iJC6dZong9diZByf4TuQ5SSJAWGytAT4pDtbtDRkE2c3mPdnS
+  payer 4888571792, alice 2750100007
+write piece 0 into a fourth buffer: success, fee 5000, 2370 units
+  signature 3VoEqAjmiYahbvvEiWouZum8wSp9CXEuTy8V17Z49j3tsLj1u1VyEqCLbU52mwST9aBsV5nnCf4SDgZD4ewjFx5H
+  payer 4888566792, alice 2750100007
+write piece 1 into a fourth buffer: success, fee 5000, 2370 units
+  signature 432ignSHUa43UadnzrEyKHw695MN1FSDKCnrYnN4MzGo2u82tcQrW6Gj38EAXExUvmfAS3DEvt8GuGjdSnH7i78J
+  payer 4888561792, alice 2750100007
+  a fourth buffer: 9890160 lamports, 1293 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data DJgEAedgiTeV4EGyvfPFjNpuc9tfuBsaXcxcj6eLgj4y
+deploy a second program: success, fee 10000, 2670 units
+  signature 4rVDxKsoCT64Vf3F8GoLQ8qDcWvYuGkeXtpeeekzZThjTguGnvxgak9mrUdHoyxnPmarv5uHokvbeMLDLQsxp3o9
+  payer 4878612912, alice 2750100007
+create a third buffer: success, fee 10000, 2520 units
+  signature 3voBbgTFVLshSWEHKmkbPLVJUPJqwQdywQuMcK9XD4o6BbbgPxNqVj4KRDefTEomy6z4Gsm45aRH4pxpKKH5JD59
+  payer 4875004592, alice 2750100007
+write piece 0 into a third buffer: success, fee 5000, 2370 units
+  signature bUqvNS7VrYfjGaCtUwuz3FP3TonMsLNNh2xU6gKvQrffRaX11vkPPkVUtDwN5hXokYyC6fGbQ5jDFJetpSFY2QJ
+  payer 4874999592, alice 2750100007
+  a third buffer: 3598320 lamports, 389 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data BDwtpMH6P5NiM6J24mNw75dDpwYGdK9FULxRraonXb57
+  the payer: 4874999592 lamports, 0 bytes, owner 11111111111111111111111111111111, data GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn
+upgrade it, sized to its code: success, fee 5000, 2370 units
+  signature 3aYSWsY3QPaGxjUjBt268aPERkkzionYmZViTH4JurRVaPLrhnNabRXyP2fZ4wVKjfJuGVTsgWcFKVSd4iUUbYEa
+  payer 4893626512, alice 2750100007
+  program data: 3654000 lamports, 397 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data FFri6p16KbTKRyHZEMbhj7Ba9tbezUC9y9SMMyknbSY5
+  the payer: 4893626512 lamports, 0 bytes, owner 11111111111111111111111111111111, data GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn
