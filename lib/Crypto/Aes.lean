@@ -67,6 +67,27 @@ def roundKeys (key : ByteArray) : ByteArray := Id.run do
     out := Fast.push32 (Fast.push32 (Fast.push32 (Fast.push32 out w0.toUInt64) w1.toUInt64) w2.toUInt64) w3.toUInt64
   return out
 
+/-- Each byte substituted and then mixed as it would be in row 0 of a column (twice, itself, itself, thrice),
+as a word; the other rows are the same word turned (`mixed`). -/
+def mixTable : Vector UInt32 256 := Id.run do
+  let mut t : Vector UInt32 256 := Vector.replicate 256 0
+  for h : i in [0:256] do
+    let s := sbox[i]'h.upper
+    t := t.set i (pack (double s) s s (double s ^^^ s)) h.upper
+  return t
+
+/-- A word turned by `k` bytes. -/
+@[inline] def turn (w : UInt32) (k : UInt32) : UInt32 := if k == 0 then w else (w <<< (8 * k)) ||| (w >>> (32 - 8 * k))
+
+/-- `column` for the rounds but the last, from `mixTable`: the four bytes' rows of the mix, added. -/
+@[inline] def mixed (c0 c1 c2 c3 : UInt32) : UInt32 :=
+  let a := c0.toUInt8
+  let b := (c1 >>> 8).toUInt8
+  let c := (c2 >>> 16).toUInt8
+  let d := (c3 >>> 24).toUInt8
+  mixTable[a.toNat]'a.toNat_lt ^^^ turn (mixTable[b.toNat]'b.toNat_lt) 1 ^^^ turn (mixTable[c.toNat]'c.toNat_lt) 2
+    ^^^ turn (mixTable[d.toNat]'d.toNat_lt) 3
+
 /-- A column of the next round's state, before its round key: byte r substituted from column r of these
 (each row taken from r columns on), then mixed, every byte twice itself, thrice the next, and the other
 two (not in the last round). -/
@@ -76,9 +97,7 @@ two (not in the last round). -/
   let c := sub (c2 >>> 16).toUInt8
   let d := sub (c3 >>> 24).toUInt8
   if last then pack a b c d
-  else
-    let all := a ^^^ b ^^^ c ^^^ d
-    pack (a ^^^ all ^^^ double (a ^^^ b)) (b ^^^ all ^^^ double (b ^^^ c)) (c ^^^ all ^^^ double (c ^^^ d)) (d ^^^ all ^^^ double (d ^^^ a))
+  else mixed c0 c1 c2 c3
 
 /-- One block encrypted: the 16 bytes at `from_` in `block`, under round keys `keys` (zeros if there is no
 such block, or not all the keys). -/
@@ -154,12 +173,20 @@ def table (hh hl : UInt64) : Array UInt64 := Id.run do
         t := (t.set (i + j) ih (by omega)).set (i + j + 16) il (by simp; omega)
   return t
 
-/-- What multiplying by x⁴ carries past the end, for each value of the four bits that fall off. -/
-def carried (rem : UInt64) : UInt64 :=
-  let r := rem &&& 15
-  -- (the reduction polynomial's multiples: bit 3 of the four is worth 0xE100, and each lower one half)
-  (((if r &&& 8 != 0 then 0xE100 else 0) ^^^ (if r &&& 4 != 0 then 0x7080 else 0) ^^^
-    (if r &&& 2 != 0 then 0x3840 else 0) ^^^ (if r &&& 1 != 0 then 0x1C20 else 0)) : UInt64) <<< 48
+/-- What multiplying by x⁴ carries past the end, for each value of the four bits that fall off (the low
+four of the index; the reduction polynomial's multiples: bit 3 of the four is worth 0xE100, each lower one
+half that). -/
+def carriedTable : Vector UInt64 256 := Id.run do
+  let mut t : Vector UInt64 256 := Vector.replicate 256 0
+  for h : i in [0:256] do
+    let r := i.toUInt64
+    t := t.set i ((((if r &&& 8 != 0 then 0xE100 else 0) ^^^ (if r &&& 4 != 0 then 0x7080 else 0) ^^^
+      (if r &&& 2 != 0 then 0x3840 else 0) ^^^ (if r &&& 1 != 0 then 0x1C20 else 0)) : UInt64) <<< 48) h.upper
+  return t
+
+@[inline] def carried (rem : UInt64) : UInt64 :=
+  let r := (rem &&& 15).toUInt8
+  carriedTable[r.toNat]'r.toNat_lt
 
 /-- `times`, four bits at a time, with the key's `table`. -/
 def timesBy (xh xl : UInt64) (t : Array UInt64) : UInt64 × UInt64 := Id.run do
