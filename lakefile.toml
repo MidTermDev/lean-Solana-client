@@ -6,7 +6,7 @@
 # leanc alone. This exists so every line of Lean in the repo can be checked
 # by the reference implementation.
 name = "lean-solana-client"
-defaultTargets = ["Rt", "Lib", "Client"]
+defaultTargets = ["Rt", "Lib", "Client", "Proofs"]
 
 [[lean_lib]]
 name = "Rt"
@@ -22,3 +22,10 @@ globs = ["Crypto.+", "Encoding.+", "Net.+", "Solana.+", "Sys", "Ipc", "Fmt", "Ta
 name = "Client"
 srcDir = "client"
 globs = ["Layout", "Directory", "Parallel", "NetTiles", "VerifyTile", "GossipTile", "Export", "HttpTile", "RunProgram", "RunTx", "RunBlock", "RunSnapshot", "RunReplay", "RunQuic", "RunVote", "BlockTile", "TurbineTile", "FollowTile", "RepairTile", "TpuTile", "Dashboard", "Main"]
+
+# Theorems about the client's code, checked by Lean's kernel (official toolchain only: leanc does not
+# build them, and the client does not import them).
+[[lean_lib]]
+name = "Proofs"
+srcDir = "proofs"
+globs = ["Proofs.+"]
