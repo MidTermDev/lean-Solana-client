@@ -132,17 +132,62 @@ def times (xh xl hh hl : UInt64) : UInt64 × UInt64 := Id.run do
     vh := (vh >>> 1) ^^^ (if carry == 1 then 0xe100000000000000 else 0)
   return (zh, zl)
 
+/-- The multiples of the hash key by each 4-bit polynomial: 16 high halves, then the 16 low (`timesBy`). -/
+def table (hh hl : UInt64) : Array UInt64 := Id.run do
+  let mut t : Array UInt64 := Array.replicate 32 0
+  let mut vh := hh
+  let mut vl := hl
+  for k in [0:4] do
+    let i := if k == 0 then 8 else if k == 1 then 4 else if k == 2 then 2 else 1
+    if k != 0 then
+      let carry := vl &&& 1
+      vl := (vl >>> 1) ||| (vh <<< 63)
+      vh := (vh >>> 1) ^^^ (if carry == 1 then 0xe100000000000000 else 0)
+    if h : i + 16 < t.size then
+      t := (t.set i vh (by omega)).set (i + 16) vl (by simp; omega)
+  for k in [0:3] do
+    let i := if k == 0 then 2 else if k == 1 then 4 else 8
+    for j in [1:i] do
+      if h : i + j + 16 < t.size then
+        let ih := t[i]'(by omega) ^^^ (if hj : j < t.size then t[j] else 0)
+        let il := t[i + 16]'(by omega) ^^^ (if hj : j + 16 < t.size then t[j + 16] else 0)
+        t := (t.set (i + j) ih (by omega)).set (i + j + 16) il (by simp; omega)
+  return t
+
+/-- What multiplying by x⁴ carries past the end, for each value of the four bits that fall off. -/
+def carried (rem : UInt64) : UInt64 :=
+  let r := rem &&& 15
+  -- (the reduction polynomial's multiples: bit 3 of the four is worth 0xE100, and each lower one half)
+  (((if r &&& 8 != 0 then 0xE100 else 0) ^^^ (if r &&& 4 != 0 then 0x7080 else 0) ^^^
+    (if r &&& 2 != 0 then 0x3840 else 0) ^^^ (if r &&& 1 != 0 then 0x1C20 else 0)) : UInt64) <<< 48
+
+/-- `times`, four bits at a time, with the key's `table`. -/
+def timesBy (xh xl : UInt64) (t : Array UInt64) : UInt64 × UInt64 := Id.run do
+  let mut zh : UInt64 := 0
+  let mut zl : UInt64 := 0
+  for k in [0:32] do
+    -- the nibbles from the last
+    let n := (if k < 16 then (xl >>> (4 * k).toUInt64) else (xh >>> (4 * (k - 16)).toUInt64)) &&& 15
+    if k != 0 then
+      let rem := zl
+      zl := (zh <<< 60) ||| (zl >>> 4)
+      zh := (zh >>> 4) ^^^ carried rem
+    zh := zh ^^^ (if h : n.toNat < t.size then t[n.toNat] else 0)
+    zl := zl ^^^ (if h : n.toNat + 16 < t.size then t[n.toNat + 16] else 0)
+  return (zh, zl)
+
 /-- The tag before it is masked: `extra` and `sealed`, each padded to whole blocks, then their lengths in bits, folded in one block at a time. -/
 def digest (hh hl : UInt64) (extra sealed : ByteArray) : UInt64 × UInt64 := Id.run do
+  let t := table hh hl
   let mut yh : UInt64 := 0
   let mut yl : UInt64 := 0
   for part in [0:2] do
     let data := if part == 0 then extra else sealed
     for block in [0:(data.size + 15) / 16] do
-      let (zh, zl) := times (yh ^^^ be64 data (16 * block)) (yl ^^^ be64 data (16 * block + 8)) hh hl
+      let (zh, zl) := timesBy (yh ^^^ be64 data (16 * block)) (yl ^^^ be64 data (16 * block + 8)) t
       yh := zh
       yl := zl
-  return times (yh ^^^ (8 * extra.size.toUInt64)) (yl ^^^ (8 * sealed.size.toUInt64)) hh hl
+  return timesBy (yh ^^^ (8 * extra.size.toUInt64)) (yl ^^^ (8 * sealed.size.toUInt64)) t
 
 /-- `data` combined with the encryptions of the counter blocks that follow `nonce ‖ 1` (none for a nonce
 too short). -/

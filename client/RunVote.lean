@@ -281,6 +281,9 @@ structure Peer where
   dialed : UInt64
   /-- why its connection last closed, as said in the log -/
   said : String
+  /-- dials in a row that found no handshake: the next waits 2^fails seconds, at most a minute (a peer
+  that does not answer is not asked again every second, each time with handshake packets to seal) -/
+  fails : UInt64
   deriving Inhabited
 
 /-- The connection ids this side gives out begin with their link's place. -/
@@ -560,7 +563,7 @@ def main : IO Unit := do
         for h : k in [0:ls.size] do
           if ls[k].out && !ls[k].conn.closed && ls[k].node == x then
             link := k
-        fresh := fresh.push ⟨x, 0, link, 0, ""⟩
+        fresh := fresh.push ⟨x, 0, link, 0, "", 0⟩
       peers := addressed fresh book
       for h : k in [0:ls.size] do
         let l := ls[k]
@@ -656,7 +659,8 @@ def main : IO Unit := do
           if (!c.established && now - l.opened > 2000) || (c.established && now - l.heard > 6000) then
             -- no handshake within 2 seconds, or nothing heard for longer than validators wait (5)
             links := put links k { l with conn := { c with closed := true, error := if c.established then "nothing heard for 6 seconds" else "no handshake within 2 seconds" } }
-          else if l.out && !c.established && now - l.sent > 300 then
+          else if l.out && !c.established && now - l.sent > max 300 (l.sent - l.opened) then
+            -- (sent again after 300 ms, then each time after twice as long)
             let (after, packets) := c.again
             send udp l packets
             links := put links k { l with conn := after, sent := now }
@@ -675,17 +679,19 @@ def main : IO Unit := do
       for h : j in [0:ps.size] do
         let mut x := ps[j]
         let mut live := false
+        let mut failed := false
         if h2 : x.link < links.size then
           let l := links[x.link]
           if l.out && l.node == x.node then
             live := !l.conn.closed
+            failed := l.conn.closed && !l.conn.established
             if l.conn.closed && l.conn.error != x.said then
               -- (why it closed is said once, until the reason changes)
               IO.println s!"to {short l.node} at {Ip.toString l.ip}:{l.port}: {l.conn.error}"
               x := { x with said := l.conn.error }
             else if live && packAddr l.ip l.port != x.addr then
               links := put links x.link (← shut udp l 1 "PEER_MOVED")
-        if !live && x.node != me && x.addr != 0 && now - x.dialed >= 1000 && place links < 0x10000 then
+        if !live && x.node != me && x.addr != 0 && now - x.dialed >= min (60000 : UInt64) ((1000 : UInt64) <<< min x.fails 6) && place links < 0x10000 then
           let fresh ← IO.getRandomBytes 78
           let n := place links
           let ip := addrIp x.addr
@@ -693,7 +699,7 @@ def main : IO Unit := do
           let (c, hello) := Quic.connect (fresh.extract 0 32) (fresh.extract 32 64) (idAt n (fresh.extract 64 70)) (fresh.extract 70 78) seed me s!"{Ip.toString ip}.{p}.sol" "alpenglow-v1"
           udp.send ip p hello
           links := put links n ⟨c, ip, p, x.node, true, now, now, now, ⟨0, now⟩, 0⟩
-          x := { x with link := n, dialed := now }
+          x := { x with link := n, dialed := now, fails := if failed then x.fails + 1 else 0 }
         if h3 : j < peers.size then
           peers := peers.set j x
     -- (what was queued to send this round goes now)
