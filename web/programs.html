@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Executor Profile · Lean Client</title>
+<meta name="description" content="Where the Lean Solana client spends its time executing mainnet, by program: hot and cold time, compute units and machine code, live from the node.">
+<meta property="og:title" content="Lean Executor Profile">
+<meta property="og:description" content="Live per-program time of the Lean executor on mainnet.">
+<meta property="og:image" content="https://leanclient.app/og.png">
+<meta name="theme-color" content="#0002fd">
+<link rel="icon" href="logo.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Instrument+Sans:wght@400..600&family=Silkscreen&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<style>
+  /* Lean Client's page, for its verifier: white pixels on #0002fd, paper on the blue, stepped corners. */
+  :root {
+    --brand: #0002fd; --page: #0002fd; --on: #ffffff; --on-2: rgba(255, 255, 255, 0.82); --on-3: rgba(255, 255, 255, 0.66);
+    --on-line: rgba(255, 255, 255, 0.28); --paper: #ffffff; --paper-2: #f0f1ff; --paper-3: #e1e2ff;
+    --ink: #07093f; --ink-2: #3f4386; --ink-3: #7477b2; --accent: #0002fd; --deep: #00016e; --ok: #00a86b; --bad: #e5484d;
+    --step: 4px; --gutter: 24px;
+    --display: "Bricolage Grotesque", "Instrument Sans", system-ui, sans-serif;
+    --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --pixel: "Silkscreen", "Geist Mono", monospace;
+    --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    color-scheme: light;
+  }
+  :root[data-theme="night"] {
+    --page: #03042a; --on-line: rgba(255, 255, 255, 0.16); --paper: #0a0c45; --paper-2: #10135a; --paper-3: #1b1f76;
+    --ink: #eef0ff; --ink-2: #b2b5ec; --ink-3: #8084c8; --accent: #7075ff; --deep: #000000; --ok: #3fe0a0; --bad: #ff7b7f;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 80px; background: var(--page); }
+  body { margin: 0; background: var(--page); color: var(--on); font-family: var(--sans); font-size: 17px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: clip; }
+  a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  a:hover { text-decoration-thickness: 2px; }
+  ::selection { background: #fff; color: var(--brand); }
+  :focus-visible { outline: 2px dashed currentColor; outline-offset: 3px; }
+  code, pre { font-family: var(--mono); }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 32px; }
+  .tag { font-family: var(--pixel); font-size: 16px; letter-spacing: 0.02em; text-transform: uppercase; line-height: 1; font-weight: 400; }
+
+  /* navigation */
+  .nav { position: sticky; top: 0; z-index: 30; background: var(--page); transition: box-shadow .2s; }
+  .nav.scrolled { box-shadow: 0 1px 0 var(--on-line); }
+  .nav .wrap { display: flex; align-items: center; height: 68px; gap: 8px; }
+  .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--on); text-decoration: none; margin-right: auto; }
+  .brand svg { width: 30px; height: auto; display: block; }
+  .brand .sub { font-family: var(--pixel); font-size: 22px; letter-spacing: .04em; line-height: 1; margin-left: 2px; }
+  .nav a.link { color: var(--on-2); text-decoration: none; font-size: 15px; padding: 8px 12px; position: relative; white-space: nowrap; }
+  .nav a.link:hover { color: var(--on); }
+  .nav a.link::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 4px; height: 2px; background: var(--on);
+    transform: scaleX(0); transform-origin: left; transition: transform .2s steps(6); }
+  .nav a.link:hover::after { transform: scaleX(1); }
+  .theme { display: inline-flex; align-items: center; gap: 8px; background: none; border: 1px solid var(--on-line); color: var(--on);
+    height: 36px; padding: 0 12px; cursor: pointer; font: inherit; font-size: 14px; margin-left: 6px; }
+  .theme:hover { border-color: var(--on); }
+  .theme svg { width: 14px; height: 14px; shape-rendering: crispEdges; }
+
+  /* buttons: paper with a hard pixel shadow that presses in */
+  .btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; font: 600 16px var(--sans);
+    text-decoration: none; cursor: pointer; border: 0; transition: transform .08s, box-shadow .08s; white-space: nowrap; }
+  .btn.solid { background: var(--paper); color: var(--accent); box-shadow: 5px 5px 0 var(--deep); }
+  .btn.solid:hover { transform: translate(-2px, -2px); box-shadow: 7px 7px 0 var(--deep); }
+  .btn.solid:active { transform: translate(4px, 4px); box-shadow: 1px 1px 0 var(--deep); }
+  .btn.ghost { background: transparent; color: var(--on); box-shadow: inset 0 0 0 2px var(--on); }
+  .btn.ghost:hover { background: var(--on); color: var(--brand); }
+  :root[data-theme="night"] .btn.ghost:hover { color: var(--page); }
+  :root[data-theme="night"] .btn.solid { background: var(--brand); color: #fff; }
+  .gh { height: 36px; padding: 0 14px; font-size: 14px; margin-left: 4px; box-shadow: 3px 3px 0 var(--deep) !important; }
+
+  /* hero */
+  .hero { padding: 64px 0 96px; }
+  .hero-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 56px; align-items: center; }
+  .hello { display: inline-flex; align-items: center; gap: 10px; color: var(--on-2); }
+  .hello i { width: 8px; height: 8px; background: var(--on); display: inline-block; animation: blink 1.2s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  h1 { font-family: var(--display); font-weight: 650; font-size: clamp(46px, 6.2vw, 86px); line-height: 0.98; letter-spacing: -0.032em; margin: 24px 0 28px; }
+  .lede { font-size: 19px; line-height: 1.55; color: var(--on-2); max-width: 600px; margin: 0 0 34px; }
+  .lede b { color: var(--on); font-weight: 600; }
+  .cta { display: flex; gap: 18px; flex-wrap: wrap; }
+
+  /* a verification, as a receipt: paper with stepped corners and a hard shadow */
+  .receipt { background: var(--paper); color: var(--ink); padding: 28px; box-shadow: 10px 10px 0 var(--deep); min-width: 0; }
+  .receipt .top { display: flex; justify-content: space-between; gap: 12px; color: var(--ink-3); font-size: 13px; }
+  .receipt .top .tag { font-size: 13px; color: var(--accent); }
+  .verdict { display: flex; align-items: center; gap: 14px; margin: 26px 0 22px; font-family: var(--pixel); font-size: clamp(30px, 3.4vw, 42px);
+    line-height: 1; text-transform: uppercase; color: var(--ink-3); }
+  .verdict svg { width: 40px; height: 40px; flex: none; shape-rendering: crispEdges; display: none; }
+  .verdict.yes { color: var(--ok); } .verdict.yes svg { display: block; }
+  .verdict.no { color: var(--bad); }
+  dl.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 18px; margin: 0; padding-top: 18px; border-top: 1px solid var(--paper-3); font-size: 14px; }
+  dl.kv dt { color: var(--ink-3); }
+  dl.kv dd { margin: 0; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+  dl.kv a { color: var(--accent); }
+
+  /* sections */
+  section { padding: 96px 0 104px; }
+  .paper { background: var(--paper); color: var(--ink); margin: 0 var(--gutter); --b: 14px;
+    clip-path: polygon(0 calc(var(--b) * 5), calc(var(--b) * 1) calc(var(--b) * 5), calc(var(--b) * 1) calc(var(--b) * 3), calc(var(--b) * 2) calc(var(--b) * 3), calc(var(--b) * 2) calc(var(--b) * 2), calc(var(--b) * 3) calc(var(--b) * 2), calc(var(--b) * 3) calc(var(--b) * 1), calc(var(--b) * 5) calc(var(--b) * 1), calc(var(--b) * 5) 0, calc(100% - var(--b) * 5) 0, calc(100% - var(--b) * 5) calc(var(--b) * 1), calc(100% - var(--b) * 3) calc(var(--b) * 1), calc(100% - var(--b) * 3) calc(var(--b) * 2), calc(100% - var(--b) * 2) calc(var(--b) * 2), calc(100% - var(--b) * 2) calc(var(--b) * 3), calc(100% - var(--b) * 1) calc(var(--b) * 3), calc(100% - var(--b) * 1) calc(var(--b) * 5), 100% calc(var(--b) * 5), 100% calc(100% - var(--b) * 5), calc(100% - var(--b) * 1) calc(100% - var(--b) * 5), calc(100% - var(--b) * 1) calc(100% - var(--b) * 3), calc(100% - var(--b) * 2) calc(100% - var(--b) * 3), calc(100% - var(--b) * 2) calc(100% - var(--b) * 2), calc(100% - var(--b) * 3) calc(100% - var(--b) * 2), calc(100% - var(--b) * 3) calc(100% - var(--b) * 1), calc(100% - var(--b) * 5) calc(100% - var(--b) * 1), calc(100% - var(--b) * 5) 100%, calc(var(--b) * 5) 100%, calc(var(--b) * 5) calc(100% - var(--b) * 1), calc(var(--b) * 3) calc(100% - var(--b) * 1), calc(var(--b) * 3) calc(100% - var(--b) * 2), calc(var(--b) * 2) calc(100% - var(--b) * 2), calc(var(--b) * 2) calc(100% - var(--b) * 3), calc(var(--b) * 1) calc(100% - var(--b) * 3), calc(var(--b) * 1) calc(100% - var(--b) * 5), 0 calc(100% - var(--b) * 5)); }
+  .head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: end; margin-bottom: 48px; }
+  .head .tag { color: var(--on-3); display: block; margin-bottom: 18px; }
+  .paper .head .tag { color: var(--accent); }
+  h2 { font-family: var(--display); font-weight: 650; font-size: clamp(36px, 4.4vw, 58px); line-height: 1.02; letter-spacing: -0.03em; margin: 0; }
+  .intro { font-size: 18px; color: var(--on-2); margin: 0; }
+  .paper .intro { color: var(--ink-2); }
+  .intro a, .card a { color: inherit; }
+  .paper .intro a, .paper .card a { color: var(--accent); }
+  h3 { font-family: var(--display); font-weight: 600; font-size: 21px; letter-spacing: -0.02em; line-height: 1.2; margin: 0 0 10px; }
+  .grid { display: grid; gap: 20px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .card { background: var(--paper-2); padding: 28px; min-width: 0; display: flex; flex-direction: column; }
+  .card p { margin: 0; color: var(--ink-2); font-size: 16px; }
+  .card .tag { color: var(--accent); display: block; margin-bottom: 18px; }
+  .card .cmd { margin-top: auto; padding-top: 20px; background: none; }
+
+  /* commands, each with a copy button */
+  .cmd { display: flex; align-items: stretch; min-width: 0; }
+  .cmd pre { flex: 1; margin: 0; padding: 12px 14px; background: var(--paper); font-size: 13px; line-height: 1.6; color: var(--ink);
+    white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+  .alias { margin-bottom: 20px; }
+  .alias pre { background: var(--paper-2); }
+  .copy { border: 0; background: var(--paper-3); color: var(--ink-2); cursor: pointer; padding: 0 14px; font-family: var(--pixel); font-size: 11px;
+    text-transform: uppercase; letter-spacing: .06em; }
+  .copy:hover { color: var(--accent); }
+  .copy.done { color: var(--ok); }
+
+  /* the checker */
+  .ask { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 28px; }
+  .ask input { flex: 1 1 380px; min-width: 0; height: 52px; border: 0; padding: 0 16px; font: 15px var(--mono); background: var(--paper); color: var(--ink);
+    box-shadow: inset 0 0 0 2px transparent; }
+  .ask input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+  .ask .btn { height: 52px; }
+  .examples { color: var(--on-3); font-size: 14px; margin: -14px 0 28px; }
+  .examples button { background: none; border: 0; padding: 0; color: var(--on-2); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  #result { max-width: 760px; }
+  #result[hidden] { display: none; }
+
+  /* footer */
+  footer { padding: 72px 0 64px; }
+  footer .wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 40px; align-items: end; }
+  footer .lc svg { width: 112px; height: auto; display: block; }
+  footer p { margin: 0; color: var(--on-2); font-size: 15px; max-width: 520px; }
+  footer p b { color: var(--on); font-family: var(--display); font-size: 24px; letter-spacing: -0.02em; display: block; margin-bottom: 6px; }
+  footer nav { display: grid; gap: 6px; text-align: right; font-size: 15px; }
+  footer nav a { color: var(--on-2); text-decoration: none; }
+  footer nav a:hover { color: var(--on); text-decoration: underline; }
+
+  @media (max-width: 1060px) {
+    .nav a.opt { display: none; }
+    .hero-grid, .head, .grid { grid-template-columns: 1fr; }
+    .head { gap: 18px; }
+    footer .wrap { grid-template-columns: auto minmax(0, 1fr); }
+    footer nav { grid-column: 1 / -1; text-align: left; grid-auto-flow: column; justify-content: start; gap: 22px; }
+  }
+  @media (max-width: 660px) {
+    :root { --gutter: 10px; }
+    .paper { --b: 9px; }
+    .wrap { padding-left: 18px; padding-right: 18px; }
+    .theme span { display: none; }
+    .nav .gh { display: none; }
+    section { padding: 72px 0 80px; }
+    .receipt, .card { padding: 20px; }
+    footer .wrap { grid-template-columns: 1fr; gap: 24px; }
+    footer nav { grid-auto-flow: row; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  /* the profile */
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; margin-top: 8px; }
+  .stat { background: var(--paper); color: var(--ink); padding: 20px 22px; box-shadow: 6px 6px 0 var(--deep); min-width: 0; }
+  .stat .tag { font-size: 12px; color: var(--accent); display: block; margin-bottom: 12px; }
+  .stat b { font-family: var(--display); font-size: clamp(26px, 3vw, 36px); letter-spacing: -0.02em; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat small { display: block; color: var(--ink-3); font-size: 13px; margin-top: 4px; }
+  .frame { overflow-x: auto; background: var(--paper); color: var(--ink); box-shadow: 10px 10px 0 var(--deep); }
+  table.prog { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+  table.prog th, table.prog td { padding: 9px 12px; border-bottom: 1px solid var(--paper-3); text-align: left; vertical-align: middle; }
+  table.prog th { font: 400 12px/1.2 var(--pixel); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); white-space: nowrap; cursor: pointer; user-select: none; }
+  table.prog th:hover, table.prog th.on { color: var(--accent); }
+  table.prog td.n, table.prog th.n { text-align: right; white-space: nowrap; }
+  table.prog td.rk { color: var(--ink-3); width: 3ch; }
+  table.prog td.name { min-width: 230px; }
+  table.prog td.name b { display: block; font-weight: 600; }
+  table.prog td.name a { font: 12px var(--mono); color: var(--ink-3); text-decoration: none; overflow-wrap: anywhere; }
+  table.prog td.name a:hover { color: var(--accent); text-decoration: underline; }
+  td.nscu { font: 600 15px var(--mono); color: var(--accent); }
+  td.bar { min-width: 140px; width: 20%; }
+  td.bar span { display: inline-block; height: 12px; vertical-align: middle; }
+  .hot { background: var(--accent); } .cold { background: #ff9f1c; }
+  .key { display: flex; flex-wrap: wrap; gap: 20px; color: var(--on-2); font-size: 14px; margin: 0 0 18px; align-items: center; }
+  .key i { display: inline-block; width: 14px; height: 12px; margin-right: 8px; vertical-align: middle; }
+  .key .hot { background: #fff; } :root[data-theme="night"] .key .hot { background: var(--accent); }
+  .meta { color: var(--on-3); font-size: 14px; margin: 18px 0 0; }
+  .bar-wrap { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+  .bar-wrap input { flex: 1 1 260px; min-width: 0; height: 44px; border: 0; padding: 0 14px; font: 14px var(--mono); background: var(--paper); color: var(--ink); }
+  .how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+  @media (max-width: 1060px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .how { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="lc" viewBox="0 0 643 602"><path fill="currentColor" shape-rendering="crispEdges" d="M172 0h109v34h-109zM108 34h173v33h-173zM74 67h172v33h-172zM37 100h176v30h-176zM37 130h135v36h-135zM342 130h232v36h-232zM0 166h140v31h-140zM315 166h293v31h-293zM0 197h140v34h-140zM281 197h362v34h-362zM0 231h140v29h-140zM246 231h163v29h-163zM539 231h104v29h-104zM0 260h140v37h-140zM213 260h163v37h-163zM539 260h104v37h-104zM0 297h140v70h-140zM213 297h129v70h-129zM0 367h140v32h-140zM0 399h376v34h-376zM0 433h376v31h-376zM539 433h104v31h-104zM37 464h372v34h-372zM506 464h137v34h-137zM37 498h606v12h-606zM213 510h395v28h-395zM281 538h293v31h-293zM315 569h224v33h-224z"/></symbol>
+<symbol id="tick" viewBox="0 0 10 10"><path fill="currentColor" d="M0 0h10v10H0zM2 5v1h1v1h1v1h1V7h1V6h1V5h1V4h1V3H8v1H7v1H6v1H5v1H4V6H3V5z" fill-rule="evenodd"/></symbol></svg>
+
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Lean Client home"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span class="sub">PROFILE</span></a>
+    <a class="link opt" href="#table">Programs</a>
+    <a class="link opt" href="#how">How it is measured</a>
+    <a class="link" href="/">Lean Client</a>
+    <a class="btn solid gh" href="https://github.com/MidTermDev/lean-Solana-client">GitHub</a>
+    <button class="theme" id="theme" type="button" aria-label="Switch between blue and night">
+      <svg viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 0h3v1H2zM1 1h1v1H1zM0 2h1v3H0zM1 5h1v1H1zM2 6h3v1H2zM5 5h1v1H5zM6 4h1v1H6zM3 1h1v1H3zM2 2h1v3H2zM3 5h2v1H3z"/></svg>
+      <span id="theme-name">Night</span>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap hero" style="padding-bottom: 48px">
+    <span class="hello tag"><i></i>live · mainnet · every minute</span>
+    <h1>Where the executor spends its time.</h1>
+    <p class="lede">For each program: <b>wall-clock nanoseconds per compute unit</b>, live. The Lean client executes every mainnet block. Its workers time each transaction and split the time among the
+      programs it ran. <b>Hot</b> is time in machine code translated earlier; <b>cold</b> is time in transactions where a program's
+      code was being translated as it ran.</p>
+    <div class="stats">
+      <div class="stat"><span class="tag">transactions</span><b id="sTx">–</b><small id="sSince">since the executor started</small></div>
+      <div class="stat"><span class="tag">worker time</span><b id="sTime">–</b><small>across 8 workers</small></div>
+      <div class="stat"><span class="tag">wall ns / CU</span><b id="sNs">–</b><small id="sHot">all programs</small></div>
+      <div class="stat"><span class="tag">top program</span><b id="sTop" style="font-size: 22px">–</b><small id="sTopShare">&nbsp;</small></div>
+    </div>
+  </div>
+
+  <div class="wrap" id="table" style="padding-bottom: 96px">
+    <div class="bar-wrap">
+      <input id="filter" type="search" placeholder="Filter by name or address" aria-label="Filter programs">
+      <span class="key" style="margin: 0"><span><i class="hot"></i>hot</span><span><i class="cold"></i>cold</span></span>
+    </div>
+    <div class="frame"><table class="prog">
+      <thead><tr><th></th><th data-k="name">program</th><th data-k="nspcu" class="n" title="wall-clock worker time per compute unit">wall ns / CU</th><th data-k="us" class="on">time</th><th data-k="share" class="n">share</th><th data-k="coldp" class="n">cold</th>
+        <th data-k="calls" class="n">calls</th><th data-k="cu" class="n">own CU</th><th data-k="sbpf" class="n">sBPF</th>
+        <th data-k="instructions" class="n">instr.</th><th data-k="machine_code_bytes" class="n">x86 code</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="12" style="padding: 28px; color: var(--ink-3)">Loading from the node…</td></tr></tbody>
+    </table></div>
+    <p class="meta" id="meta">The raw data: <a href="/api/programs.json">/api/programs.json</a>, the top 300 programs by time.</p>
+  </div>
+
+  <section class="paper" id="how">
+    <div class="wrap">
+      <div class="head"><div><span class="tag">how it is measured</span><h2>Time by program, from the executor itself.</h2></div>
+        <p class="intro">Counters built into the executor (<a href="https://github.com/MidTermDev/lean-Solana-client/blob/main/client/Parallel.lean">client/Parallel.lean</a>), cumulative since it last started, refreshed every minute.</p></div>
+      <div class="how">
+        <div class="card"><span class="tag">own units</span><h3>Calls between programs, taken apart</h3><p>Every invocation records the compute units it used. A program's own units are those less the units of the programs it called.</p></div>
+        <div class="card"><span class="tag">wall ns / CU</span><h3>Each transaction's time, shared out</h3><p>A transaction's wall-clock worker time (loading accounts, input, running, calls, the result) is split among its programs by their own units. A program's time divided by its own units is its wall ns per CU.</p></div>
+        <div class="card"><span class="tag">hot · cold</span><h3>Translated as it runs</h3><p>The translator to x86-64 is lazy: a run is translated the first time it executes. Time is cold when a program's machine code grew during the transaction.</p></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="lc"><svg viewBox="0 0 643 602" style="color: #fff" aria-hidden="true"><use href="#lc"/></svg></div>
+    <p><b>Lean Client</b>A Solana client written in Lean, executing mainnet. Open source (MIT).</p>
+    <nav aria-label="More">
+      <a href="/">Lean Client</a>
+      <a href="/verify">Lean Verify</a>
+      <a href="https://github.com/MidTermDev/lean-Solana-client">GitHub</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const root = document.documentElement;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const showTheme = () => { $("theme-name").textContent = root.dataset.theme === "night" ? "Blue" : "Night"; };
+$("theme").onclick = () => {
+  root.dataset.theme = root.dataset.theme === "night" ? "blue" : "night";
+  try { localStorage.setItem("theme", root.dataset.theme); } catch (e) {}
+  showTheme();
+};
+showTheme();
+addEventListener("scroll", () => $("nav").classList.toggle("scrolled", scrollY > 8), { passive: true });
+
+const NAMES = {
+  pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA: "PumpSwap AMM", ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL: "Associated Token Account",
+  "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P": "Pump.fun", EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih: "Phoenix Eternal",
+  TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb: "Token-2022", LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: "Meteora DLMM",
+  PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY: "Phoenix", whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: "Orca Whirlpool",
+  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: "Raydium CLMM", JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4: "Jupiter v6",
+  cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: "Meteora DAMM v2", pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ: "Pump fees",
+  TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA: "SPL Token", ComputeBudget111111111111111111111111111111: "Compute Budget",
+  "11111111111111111111111111111111": "System Program",
+};
+let rows = [], key = "us", desc = true;
+const fmt = (n) => n.toLocaleString("en-US");
+const dur = (us) => us >= 3.6e9 ? (us / 3.6e9).toFixed(1) + " h" : us >= 6e7 ? (us / 6e7).toFixed(1) + " min" : (us / 1e6).toFixed(1) + " s";
+function render() {
+  const f = $("filter").value.trim().toLowerCase();
+  const list = rows.filter((r) => !f || r.program.toLowerCase().includes(f) || r.name.toLowerCase().includes(f))
+    .sort((a, b) => { const x = a[key], y = b[key]; const c = typeof x === "string" ? x.localeCompare(y) : x - y; return desc ? -c : c; });
+  const top = Math.max(1, ...rows.map((r) => r.us));
+  $("rows").innerHTML = list.map((r) => `<tr><td class="rk">${r.rank}</td>
+    <td class="name">${r.name ? `<b>${esc(r.name)}</b>` : ""}<a href="https://solscan.io/account/${esc(r.program)}">${esc(r.program)}</a></td>
+    <td class="n nscu">${r.nspcu.toFixed(1)}</td>
+    <td class="bar"><span class="hot" style="width:${(100 * r.hot_us / top).toFixed(2)}%"></span><span class="cold" style="width:${(100 * r.cold_us / top).toFixed(2)}%"></span></td>
+    <td class="n">${r.share.toFixed(1)}%</td><td class="n">${r.coldp.toFixed(0)}%</td><td class="n">${fmt(r.calls)}</td><td class="n">${fmt(r.cu)}</td><td class="n">${r.compiled ? "v" + r.sbpf : "built in"}</td>
+    <td class="n">${r.compiled ? fmt(r.instructions) : "–"}</td><td class="n">${r.compiled ? (r.machine_code_bytes / 1048576).toFixed(1) + " MB" : "–"}</td></tr>`).join("")
+    || `<tr><td colspan="12" style="padding: 28px; color: var(--ink-3)">No program matches.</td></tr>`;
+}
+for (const th of document.querySelectorAll("th[data-k]")) {
+  th.onclick = () => {
+    const k = th.dataset.k; desc = key === k ? !desc : k !== "name"; key = k;
+    for (const t of document.querySelectorAll("th[data-k]")) t.classList.toggle("on", t === th);
+    render();
+  };
+}
+$("filter").oninput = render;
+async function load() {
+  try {
+    const r = await fetch("/api/programs.json", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    const total = Math.max(1, d.us);
+    rows = d.programs.map((p, i) => ({ ...p, rank: i + 1, name: NAMES[p.program] || "", share: 100 * p.us / total,
+      coldp: 100 * p.cold_us / Math.max(1, p.us), nspcu: p.cu ? p.us * 1000 / p.cu : 0 }));
+    const hot = rows.reduce((s, p) => s + p.hot_us, 0), cold = rows.reduce((s, p) => s + p.cold_us, 0);
+    $("sTx").textContent = fmt(d.transactions);
+    $("sSince").textContent = "since " + new Date(d.since * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    $("sTime").textContent = dur(d.us);
+    const cus = rows.reduce((s, p) => s + p.cu, 0);
+    $("sNs").textContent = (cus ? (hot + cold) * 1000 / cus : 0).toFixed(1);
+    $("sHot").textContent = (100 * hot / Math.max(1, hot + cold)).toFixed(0) + "% of it hot";
+    if (rows[0]) { $("sTop").textContent = rows[0].name || rows[0].program.slice(0, 8) + "…"; $("sTopShare").textContent = rows[0].share.toFixed(1) + "% of worker time"; }
+    $("meta").innerHTML = `Updated ${esc(new Date(d.updated * 1000).toLocaleTimeString())}. The raw data: <a href="/api/programs.json">/api/programs.json</a>, the top ${rows.length} programs by time.`;
+    render();
+  } catch (e) {
+    if (!rows.length) $("rows").innerHTML = `<tr><td colspan="12" style="padding: 28px; color: var(--ink-3)">The node did not answer. It will be asked again in a minute.</td></tr>`;
+  }
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

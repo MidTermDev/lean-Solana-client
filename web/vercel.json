@@ -9,12 +9,20 @@
       "destination": "/api/proxy?p=nodes.json"
     },
     {
+      "source": "/api/programs.json",
+      "destination": "/api/proxy?p=programs.json"
+    },
+    {
       "source": "/metrics",
       "destination": "/api/proxy?p=metrics"
     },
     {
       "source": "/verify",
       "destination": "/verify.html"
+    },
+    {
+      "source": "/programs",
+      "destination": "/programs.html"
     }
   ],
   "redirects": [
