@@ -15,6 +15,12 @@ about the functions the vote service runs:
 * `skipWindow_live`: what a deadline does: every slot of the window after the root that was not voted
   in is voted to be skipped.
 * `skip_keeps`, `put_about_same`, `put_about_other`: a vote once noted is never taken back.
+* `keeps_run`: no event the vote service gives the rules (a block, a certificate, the stake that voted in
+  a slot, a stall, the time) moves the root back, takes a deadline away (other than by the time passing it
+  or the root), or takes back a vote (unless the root passes its slot).
+* `deadline_met` and `voted_by_deadline`, end to end: when a window becomes ready to be built on, then
+  whatever events follow, once the time is told past now plus a wait of at most an hour plus a slot time,
+  its slot is voted in, unless the root has passed it.
 -/
 
 namespace Voter
@@ -571,5 +577,495 @@ theorem parentReady_arms (st : State) (slot : UInt64) (parent : Block) (now : UI
     have hT := (startTimers_keeps s1.tryWaiting slot now).2.1
     rw [hT]
     exact (arm_deadlines _ _ _ _).2
+
+/-! ## No event takes a deadline away -/
+
+
+/-- What every event keeps: the root never goes back; every deadline stays, or its slot is passed by the
+root or voted in; every slot voted in stays so, unless the root passes it. -/
+def Keeps (a b : State) : Prop :=
+  a.root ≤ b.root ∧
+  (∀ t ∈ a.timers.toList, t ∈ b.timers.toList ∨ t.slot ≤ b.root ∨ (b.about t.slot).any = true) ∧
+  (∀ x, (a.about x).any = true → (b.about x).any = true ∨ x ≤ b.root)
+
+theorem keeps_refl (a : State) : Keeps a a :=
+  ⟨UInt64.le_refl _, fun t ht => Or.inl ht, fun _ h => Or.inl h⟩
+
+theorem keeps_trans {a b c : State} (h1 : Keeps a b) (h2 : Keeps b c) : Keeps a c := by
+  obtain ⟨r1, t1, v1⟩ := h1
+  obtain ⟨r2, t2, v2⟩ := h2
+  refine ⟨UInt64.le_trans r1 r2, ?_, ?_⟩
+  · intro t ht
+    rcases t1 t ht with h | h | h
+    · exact t2 t h
+    · exact Or.inr (Or.inl (UInt64.le_trans h r2))
+    · rcases v2 _ h with h' | h'
+      · exact Or.inr (Or.inr h')
+      · exact Or.inr (Or.inl h')
+  · intro x hx
+    rcases v1 x hx with h | h
+    · exact v2 x h
+    · exact Or.inr (UInt64.le_trans h r2)
+
+theorem keeps_of (a b : State) (hr : b.root = a.root) (ht : b.timers = a.timers)
+    (hv : ∀ x, (a.about x).any = true → (b.about x).any = true) : Keeps a b :=
+  ⟨by rw [hr]; exact UInt64.le_refl _, fun t h => Or.inl (by rw [ht]; exact h), fun x h => Or.inl (hv x h)⟩
+
+/-- A record put in that keeps its slot's votes. -/
+theorem keeps_put (st : State) (r : Slot) (h : (st.about r.slot).any = true → r.any = true) : Keeps st (st.put r) := by
+  apply keeps_of _ _ (put_root _ _) (put_timers _ _)
+  intro x hx
+  by_cases hxr : x = r.slot
+  · subst hxr; rw [put_about_same]; exact h hx
+  · rw [put_about_other _ _ _ hxr]; exact hx
+
+theorem keeps_does (st : State) (k : UInt8) (s : UInt64) (id : ByteArray) : Keeps st (st.does k s id) :=
+  keeps_of _ _ (does_root _ _ _ _) (does_timers _ _ _ _) (fun x h => by rw [does_about]; exact h)
+
+theorem keeps_skip (st : State) (x : UInt64) : Keeps st (st.skip x) :=
+  keeps_of _ _ (skip_root _ _) (skip_timers _ _) (fun y h => skip_keeps _ _ _ h)
+
+theorem keeps_skipWindow (st : State) (s : UInt64) : Keeps st (st.skipWindow s) :=
+  keeps_of _ _ (skipWindow_root _ _) (skipWindow_timers _ _) (fun y h => skipWindow_keeps _ _ _ h)
+
+/-- `{ r with … }` for the record of its own slot, any field but the votes changed. -/
+theorem any_with (r : Slot) : (r.any = true → ({ r with voted := r.voted } : Slot).any = true) := fun h => h
+
+theorem keeps_wants (st : State) (b : Block) : Keeps st (st.wants b) := by
+  unfold State.wants; split
+  · exact keeps_refl _
+  · exact keeps_does _ _ _ _
+
+theorem keeps_tryFinal (st : State) (b : Block) : Keeps st (st.tryFinal b) := by
+  unfold State.tryFinal; dsimp only; split
+  · exact keeps_refl _
+  · exact keeps_trans (keeps_put _ _ (by rw [about_slot]; exact fun h => h)) (keeps_does _ _ _ _)
+
+theorem keeps_tryNotarize (st : State) (b p : Block) : Keeps st (st.tryNotarize b p).1 := by
+  unfold State.tryNotarize
+  simp only [Id.run]
+  split
+  · exact keeps_refl _
+  · rename_i hn
+    have hna : (st.about b.slot).any = false := by simp at hn; simpa using hn.1
+    have hp : Keeps st (((st.put { st.about b.slot with voted := b.id }).does 1 b.slot b.id).tryFinal b) :=
+      keeps_trans (keeps_trans (keeps_put _ _ (by rw [about_slot, hna]; simp)) (keeps_does _ _ _ _)) (keeps_tryFinal _ _)
+    split
+    · split
+      · exact keeps_refl _
+      · exact hp
+    · split
+      · exact keeps_refl _
+      · exact hp
+
+
+/-- A loop each of whose steps (going on or stopping) keeps `P` keeps `P`. -/
+theorem forIn_value {α β : Type} (P : β → Prop) (l : List α) (init : β) (f : α → β → Id (ForInStep β))
+    (hf : ∀ a b, P b → P (f a b).value) (h0 : P init) : P (forIn (m := Id) l init f) := by
+  induction l generalizing init with
+  | nil => exact h0
+  | cons a rest ih =>
+    rw [List.forIn_cons]
+    have h1 := hf a init h0
+    generalize f a init = s at h1
+    cases s with
+    | done c => exact h1
+    | yield c => exact ih c h1
+
+theorem keeps_notarFallback (st : State) (b : Block) : Keeps st (st.notarFallback b) := by
+  unfold State.notarFallback; dsimp only
+  refine keeps_trans (keeps_skipWindow st b.slot) ?_
+  split
+  · exact keeps_refl _
+  · rename_i hn
+    have ha : ((st.skipWindow b.slot).about b.slot).any = true := by
+      cases hc : ((st.skipWindow b.slot).about b.slot).any
+      · exact absurd (by simp [hc]) hn
+      · rfl
+    exact keeps_trans (keeps_put _ _ (by rw [about_slot]; intro _; exact ha)) (keeps_does _ _ _ _)
+
+theorem keeps_skipFallbackVote (st : State) (s : UInt64) : Keeps st (st.skipFallbackVote s) := by
+  unfold State.skipFallbackVote; dsimp only
+  refine keeps_trans (keeps_skipWindow st s) ?_
+  split
+  · exact keeps_refl _
+  · rename_i hn
+    have ha : ((st.skipWindow s).about s).any = true := by
+      cases hc : ((st.skipWindow s).about s).any
+      · exact absurd (by simp [hc]) hn
+      · rfl
+    exact keeps_trans (keeps_put _ _ (by rw [about_slot]; intro _; exact ha)) (keeps_does _ _ _ _)
+
+theorem keeps_trySafe (st0 : State) : Keeps st0 st0.trySafe := by
+  unfold State.trySafe
+  simp only [Id.run, bind_pure]
+  rw [← Array.forIn_toList]
+  refine forIn_value (fun s => Keeps st0 s) _ _ _ ?_ (keeps_refl _)
+  intro r s hs
+  show Keeps st0 (forIn (m := Id) r.safe s _)
+  rw [← Array.forIn_toList]
+  refine forIn_value (fun s => Keeps st0 s) _ _ _ ?_ hs
+  intro b s hs
+  split
+  · exact keeps_trans hs (keeps_notarFallback _ _)
+  · rw [← Array.forIn_toList]
+    have inner := forIn_value (fun p : State × Bool => Keeps st0 p.1) r.held.toList (s, false)
+      (fun h p => if h.block.same b = true then
+          if among (p.fst.about h.parent.slot).certified h.parent = true then pure (ForInStep.yield (p.fst.notarFallback b, true))
+          else pure (ForInStep.yield (p.fst, true))
+        else pure (ForInStep.yield (p.fst, p.snd)))
+      (by
+        intro h p hp
+        split
+        · split
+          · exact keeps_trans hp (keeps_notarFallback _ _)
+          · exact hp
+        · exact hp) hs
+    generalize forIn (m := Id) r.held.toList (s, false) _ = res at inner ⊢
+    show Keeps st0 (if (!res.snd) = true then pure (ForInStep.yield (res.fst.wants b)) else pure (ForInStep.yield res.fst) : Id _).value
+    split
+    · exact keeps_trans inner (keeps_wants _ _)
+    · exact inner
+
+theorem keeps_tryWaiting (st0 : State) : Keeps st0 st0.tryWaiting := by
+  unfold State.tryWaiting
+  simp only [Id.run, bind_pure]
+  rw [← Array.forIn_toList]
+  refine forIn_value (fun s => Keeps st0 s) _ _ _ ?_ (keeps_refl _)
+  intro r s hs
+  show Keeps st0 (forIn (m := Id) r.held s _)
+  rw [← Array.forIn_toList]
+  refine forIn_value (fun s => Keeps st0 s) _ _ _ ?_ hs
+  intro h s hs
+  exact keeps_trans hs (keeps_tryNotarize _ _ _)
+
+theorem keeps_startTimers (st : State) (slot now : UInt64) : Keeps st (st.startTimers slot now) := by
+  obtain ⟨hr, _, ht⟩ := startTimers_keeps st slot now
+  refine ⟨by rw [hr]; exact UInt64.le_refl _, fun t h => Or.inl (ht t h), fun x h => Or.inl ?_⟩
+  rw [startTimers_eq]
+  split
+  · exact h
+  · exact h
+
+theorem keeps_parentReady (st : State) (slot : UInt64) (p : Block) (now : UInt64) : Keeps st (st.parentReady slot p now) := by
+  unfold State.parentReady
+  split
+  · exact keeps_refl _
+  · dsimp only
+    have h1 : Keeps st (if among (st.about slot).ready p then st else st.put { st.about slot with ready := (st.about slot).ready.push p }) := by
+      split
+      · exact keeps_refl _
+      · exact keeps_put _ _ (by rw [about_slot]; exact fun h => h)
+    have h2 := keeps_trans (keeps_trans h1 (keeps_tryWaiting _)) (keeps_startTimers _ slot now)
+    generalize ((if among (st.about slot).ready p then st else st.put { st.about slot with ready := (st.about slot).ready.push p }).tryWaiting).startTimers slot now = s at h2 ⊢
+    exact keeps_trans h2 (keeps_of _ _ rfl rfl (fun x h => h))
+
+def keepTimer (r : UInt64) (t : Timer) (acc : Array Timer) : Id (ForInStep (Array Timer)) :=
+  if t.slot > r then pure (ForInStep.yield (acc.push t)) else pure (ForInStep.yield acc)
+
+theorem keep_timers (r : UInt64) (l : List Timer) (acc : Array Timer) :
+    (forIn (m := Id) l acc (keepTimer r)).toList = acc.toList ++ l.filter (fun t => decide (t.slot > r)) := by
+  induction l generalizing acc with
+  | nil => simp; rfl
+  | cons t rest ih =>
+    rw [List.forIn_cons]
+    by_cases ht : t.slot > r
+    · have : keepTimer r t acc = pure (ForInStep.yield (acc.push t)) := by simp [keepTimer, ht]
+      rw [this]; show (forIn rest (acc.push t) (keepTimer r)).toList = _
+      rw [ih]; simp [ht]
+    · have : keepTimer r t acc = pure (ForInStep.yield acc) := by simp [keepTimer, ht]
+      rw [this]; show (forIn rest acc (keepTimer r)).toList = _
+      rw [ih]; simp [ht]
+
+theorem tryRoot_timers (st : State) :
+    st.tryRoot = st ∨
+      (st.tryRoot.root = st.best.slot ∧ st.tryRoot.timers.toList = st.timers.toList.filter (fun t => decide (t.slot > st.best.slot))) := by
+  unfold State.tryRoot
+  simp only [Id.run]
+  by_cases h : st.best.slot ≤ st.root
+  · left; simp [h]; rfl
+  · right
+    simp only [h, ite_false]
+    refine ⟨does_root _ _ _ _, ?_⟩
+    refine (congrArg Array.toList (does_timers _ _ _ _)).trans ?_
+    show (forIn (m := Id) st.timers (Array.emptyWithCapacity st.timers.size) (keepTimer st.best.slot)).toList = _
+    rw [← Array.forIn_toList, keep_timers]
+    simp
+
+theorem keeps_tryRoot (st : State) : Keeps st st.tryRoot := by
+  refine ⟨tryRoot_root st, ?_, fun x h => (tryRoot_keeps st x h).symm⟩
+  intro t ht
+  rcases tryRoot_timers st with h | ⟨h1, h2⟩
+  · left; rw [h]; exact ht
+  · by_cases hs : t.slot > st.best.slot
+    · left; rw [h2]; exact List.mem_filter.mpr ⟨ht, by simpa using hs⟩
+    · right; left; rw [h1]; exact UInt64.not_lt.mp hs
+
+theorem keeps_settle (st0 : State) (b : Block) (now : UInt64) : Keeps st0 (st0.settle b now) := by
+  unfold State.settle
+  simp only [Id.run]
+  split
+  · rw [← Array.forIn_toList]
+    have h := forIn_value (fun s => Keeps st0 s) (st0.about b.slot).held.toList st0
+      (fun h s => if h.block.same b = true then pure (ForInStep.yield (s.parentReady b.slot h.parent now)) else pure (ForInStep.yield s))
+      (by
+        intro h s hs
+        split
+        · exact keeps_trans hs (keeps_parentReady _ _ _ _)
+        · exact hs) (keeps_refl _)
+    generalize forIn (m := Id) (st0.about b.slot).held.toList st0 _ = res at h ⊢
+    exact keeps_trans h (keeps_tryRoot _)
+  · exact keeps_tryRoot _
+
+theorem keeps_finalized (st0 : State) (b : Block) (now : UInt64) : Keeps st0 (st0.finalized b now) := by
+  unfold State.finalized
+  dsimp only
+  have h0 : Keeps st0 (if st0.stalled && b.slot > st0.standstill then { st0 with stalled := false } else st0) := by
+    split
+    · exact keeps_of _ _ rfl rfl (fun x h => h)
+    · exact keeps_refl _
+  generalize (if st0.stalled && b.slot > st0.standstill then { st0 with stalled := false } else st0) = st at h0 ⊢
+  split
+  · exact h0
+  · split
+    · exact keeps_trans h0 (keeps_settle _ _ _)
+    · have e1 : Keeps st ({ st with final := st.final.push b } : State) := keeps_of st _ rfl rfl (fun x h => h)
+      have e2 := keeps_wants ({ st with final := st.final.push b } : State) b
+      have e3 := keeps_settle (({ st with final := st.final.push b } : State).wants b) b now
+      exact keeps_trans h0 (keeps_trans (keeps_trans e1 e2) e3)
+
+theorem keeps_spread (st0 : State) (from_ : UInt64) (parents : Array Block) (now : UInt64) : Keeps st0 (st0.spread from_ parents now) := by
+  unfold State.spread
+  simp only [Id.run]
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  refine forIn_value (fun p : State × UInt64 => Keeps st0 p.1) _ (st0, from_) _ ?_ (keeps_refl _)
+  intro _ p hp
+  rw [← Array.forIn_toList]
+  have inner := forIn_value (fun s => Keeps st0 s) parents.toList p.1
+    (fun q s => if (!among (s.about p.2).ready q) = true then
+        pure (ForInStep.yield (if (p.2 % 4 == 0) = true then s.parentReady p.2 q now
+          else s.put { s.about p.2 with ready := (s.about p.2).ready.push q }))
+      else pure (ForInStep.yield s))
+    (by
+      intro q s hs
+      split
+      · show Keeps st0 (if (p.2 % 4 == 0) = true then s.parentReady p.2 q now
+          else s.put { s.about p.2 with ready := (s.about p.2).ready.push q })
+        split
+        · exact keeps_trans hs (keeps_parentReady _ _ _ _)
+        · exact keeps_trans hs (keeps_put _ _ (by rw [about_slot]; exact fun h => h))
+      · exact hs) hp
+  generalize forIn (m := Id) parents.toList p.1 _ = res at inner ⊢
+  show Keeps st0 ((if (!(res.about p.2).skipCert) = true then pure (ForInStep.done (res, p.2)) else pure (ForInStep.yield (res, p.2 + 1)) : Id _).value).1
+  split
+  · exact inner
+  · exact inner
+
+theorem keeps_certifiedBlock (st : State) (b : Block) (now : UInt64) : Keeps st (st.certifiedBlock b now) := by
+  unfold State.certifiedBlock
+  dsimp only
+  split
+  · exact keeps_refl _
+  · have h1 := keeps_trans (keeps_put st { st.about b.slot with certified := (st.about b.slot).certified.push b }
+      (by rw [about_slot]; exact fun h => h)) (keeps_spread _ (b.slot + 1) ((Array.emptyWithCapacity 1 : Array Block).push b) now)
+    generalize (st.put { st.about b.slot with certified := (st.about b.slot).certified.push b }).spread (b.slot + 1) ((Array.emptyWithCapacity 1 : Array Block).push b) now = s at h1 ⊢
+    split
+    · exact keeps_trans h1 (keeps_trySafe _)
+    · exact h1
+
+theorem keeps_stall (st : State) (f : UInt64) : Keeps st (st.stall f) := by
+  unfold State.stall; split
+  · exact keeps_refl _
+  · exact keeps_of _ _ rfl rfl (fun x h => h)
+
+theorem keeps_certificate (st0 : State) (kind : UInt8) (slot : UInt64) (id : ByteArray) (now : UInt64) :
+    Keeps st0 (st0.certificate kind slot id now) := by
+  unfold State.certificate
+  simp only [Id.run]
+  have hp : ∀ (r : Slot), r = st0.about slot → (r.any = true → ({ r with notarized := r.notarized.push ⟨slot, id⟩ } : Slot).any = true) :=
+    fun r _ h => h
+  split
+  · exact keeps_refl _
+  · split
+    · -- 10
+      split
+      · exact keeps_trans (keeps_wants _ _) (keeps_certifiedBlock _ _ _)
+      · exact keeps_certifiedBlock _ _ _
+    · split
+      · -- 9
+        split
+        · exact keeps_refl _
+        · have h1 : Keeps st0 ((((st0.put { st0.about slot with notarized := (st0.about slot).notarized.push ⟨slot, id⟩ }).tryFinal ⟨slot, id⟩).wants ⟨slot, id⟩).certifiedBlock ⟨slot, id⟩ now) :=
+            keeps_trans (keeps_trans (keeps_trans (keeps_put _ _ (by rw [about_slot]; exact fun h => h)) (keeps_tryFinal _ _)) (keeps_wants _ _)) (keeps_certifiedBlock _ _ _)
+          split
+          · exact keeps_trans h1 (keeps_finalized _ _ _)
+          · exact h1
+      · split
+        · -- 7
+          split
+          · exact keeps_refl _
+          · rw [← Array.forIn_toList]
+            refine forIn_value (fun s => Keeps st0 s) _ _ _ ?_ (keeps_put _ _ (by rw [about_slot]; exact fun h => h))
+            intro x s hs
+            exact keeps_trans hs (keeps_finalized _ _ _)
+        · split
+          · exact keeps_trans (keeps_certifiedBlock _ _ _) (keeps_finalized _ _ _)
+          · split
+            · exact keeps_trans (keeps_put _ _ (by rw [about_slot]; exact fun h => h)) (keeps_spread _ _ _ _)
+            · exact keeps_refl _
+
+theorem keeps_withSafe (st : State) (slot : UInt64) (safe : Array Block) : Keeps st (st.withSafe slot safe) := by
+  unfold State.withSafe; dsimp only; split
+  · exact keeps_trans (keeps_put _ _ (by rw [about_slot]; exact fun h => h)) (keeps_trySafe _)
+  · exact keeps_refl _
+
+theorem keeps_weigh (st : State) (slot : UInt64) (notar : Array (ByteArray × UInt64)) (skip total : UInt64) :
+    Keeps st (st.weigh slot notar skip total) := by
+  unfold State.weigh; dsimp only; split
+  · exact keeps_refl _
+  · split
+    · exact keeps_trans (keeps_withSafe _ _ _) (keeps_skipFallbackVote _ _)
+    · exact keeps_withSafe _ _ _
+
+theorem keeps_hold (st : State) (b p : Block) : Keeps st (st.hold b p) := by
+  unfold State.hold; dsimp only; split
+  · exact keeps_refl _
+  · exact keeps_put _ _ (by rw [about_slot]; exact fun h => h)
+
+theorem keeps_notarizeHeld (st : State) (b p : Block) : Keeps st (st.notarizeHeld b p) := by
+  unfold State.notarizeHeld; dsimp only; split
+  · exact keeps_trans (keeps_tryNotarize _ _ _) (keeps_tryWaiting _)
+  · exact keeps_tryNotarize _ _ _
+
+theorem keeps_safeAgain (st : State) : Keeps st st.safeAgain := by
+  unfold State.safeAgain; split
+  · exact keeps_trySafe _
+  · exact keeps_refl _
+
+theorem keeps_block (st : State) (b p : Block) (now : UInt64) : Keeps st (st.block b p now) := by
+  unfold State.block; split
+  · exact keeps_refl _
+  · exact keeps_trans (keeps_trans (keeps_trans (keeps_hold _ _ _) (keeps_notarizeHeld _ _ _)) (keeps_safeAgain _)) (keeps_settle _ _ _)
+
+def laterStep (now : UInt64) (t : Timer) (acc : Array Timer) : Id (ForInStep (Array Timer)) :=
+  if t.at_ > now then pure (ForInStep.yield (acc.push t)) else pure (ForInStep.yield acc)
+
+theorem later_timers (now : UInt64) (l : List Timer) (acc : Array Timer) :
+    (forIn (m := Id) l acc (laterStep now)).toList = acc.toList ++ l.filter (fun t => decide (t.at_ > now)) := by
+  induction l generalizing acc with
+  | nil => simp; rfl
+  | cons t rest ih =>
+    rw [List.forIn_cons]
+    by_cases ht : t.at_ > now
+    · have : laterStep now t acc = pure (ForInStep.yield (acc.push t)) := by simp [laterStep, ht]
+      rw [this]; show (forIn rest (acc.push t) (laterStep now)).toList = _
+      rw [ih]; simp [ht]
+    · have : laterStep now t acc = pure (ForInStep.yield acc) := by simp [laterStep, ht]
+      rw [this]; show (forIn rest acc (laterStep now)).toList = _
+      rw [ih]; simp [ht]
+
+theorem tick_loop_timers (now : UInt64) (l : List Timer) (st : State) :
+    (forIn (m := Id) l st (tickStep now)).timers = st.timers := by
+  refine forIn_value (fun s => s.timers = st.timers) l st _ ?_ rfl
+  intro t s hs
+  show (tickStep now t s).value.timers = st.timers
+  unfold tickStep
+  split
+  · show (s.skipWindow t.slot).timers = _; rw [skipWindow_timers]; exact hs
+  · exact hs
+
+theorem tick_eq (st : State) (now : UInt64) :
+    st.tick now = (forIn (m := Id) st.timers.toList
+      { st with timers := forIn (m := Id) st.timers (Array.emptyWithCapacity st.timers.size) (laterStep now) } (tickStep now)).tryRoot := by
+  rw [Array.forIn_toList]; rfl
+
+theorem keeps_tick (st : State) (now : UInt64) : Keeps st (st.tick now) := by
+  have hlive := tick_live st now
+  rw [tick_eq] at hlive ⊢
+  have hlater := later_timers now st.timers.toList (Array.emptyWithCapacity st.timers.size)
+  rw [Array.forIn_toList] at hlater
+  generalize forIn (m := Id) st.timers (Array.emptyWithCapacity st.timers.size) (laterStep now) = later at hlive hlater ⊢
+  obtain ⟨h1, h2, _⟩ := tick_loop now st.timers.toList { st with timers := later }
+  have h4 := tick_loop_timers now st.timers.toList { st with timers := later }
+  generalize forIn (m := Id) st.timers.toList { st with timers := later } (tickStep now) = s at h1 h2 h4 hlive ⊢
+  have kr := keeps_tryRoot s
+  refine ⟨?_, ?_, ?_⟩
+  · have := kr.1; rw [h1] at this; exact this
+  · intro t ht
+    by_cases hd : t.at_ ≤ now
+    · rcases hlive t ht hd with h | h
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr h)
+    · have hin : t ∈ s.timers.toList := by
+        rw [h4]; show t ∈ later.toList
+        rw [hlater]; simp [ht, UInt64.not_le.mp hd]
+      exact kr.2.1 t hin
+  · intro x hx
+    rcases kr.2.2 x (h2 x hx) with h | h
+    · exact Or.inl h
+    · exact Or.inr h
+
+/-! ## Any run of events -/
+
+/-- What the vote service tells the rules: a block executed and found valid, a certificate checked, the
+stake that voted in a slot, that nothing has been final for a while, the time. -/
+inductive Event where
+  | block (b parent : Block) (now : UInt64)
+  | certificate (kind : UInt8) (slot : UInt64) (id : ByteArray) (now : UInt64)
+  | weigh (slot : UInt64) (notar : Array (ByteArray × UInt64)) (skip total : UInt64)
+  | stall (final : UInt64)
+  | tick (now : UInt64)
+
+def Event.apply (st : State) : Event → State
+  | .block b p now => st.block b p now
+  | .certificate k s id now => st.certificate k s id now
+  | .weigh s notar skip total => st.weigh s notar skip total
+  | .stall f => st.stall f
+  | .tick now => st.tick now
+
+def run (st : State) : List Event → State
+  | [] => st
+  | e :: es => run (e.apply st) es
+
+theorem keeps_apply (st : State) (e : Event) : Keeps st (e.apply st) := by
+  cases e with
+  | block b p now => exact keeps_block _ _ _ _
+  | certificate k s id now => exact keeps_certificate _ _ _ _ _
+  | weigh s notar skip total => exact keeps_weigh _ _ _ _ _
+  | stall f => exact keeps_stall _ _
+  | tick now => exact keeps_tick _ _
+
+theorem keeps_run (st : State) (es : List Event) : Keeps st (run st es) := by
+  induction es generalizing st with
+  | nil => exact keeps_refl _
+  | cons e es ih => exact keeps_trans (keeps_apply st e) (ih _)
+
+/-- **Liveness, end to end.** A deadline the rules hold is met: whatever events come after (blocks,
+certificates, votes weighed, stalls, other ticks), once the time is told past it, its slot is voted in, a
+block or a skip, unless the root has passed it. -/
+theorem deadline_met (st : State) (t : Timer) (ht : t ∈ st.timers.toList) (es : List Event) (now : UInt64)
+    (hdue : t.at_ ≤ now) :
+    t.slot ≤ ((run st es).tick now).root ∨ (((run st es).tick now).about t.slot).any = true := by
+  have k := keeps_run st es
+  have kt := keeps_tick (run st es) now
+  rcases k.2.1 t ht with h | h | h
+  · exact tick_live _ now t h hdue
+  · exact Or.inl (UInt64.le_trans h kt.1)
+  · rcases kt.2.2 _ h with h' | h'
+    · exact Or.inr h'
+    · exact Or.inl h'
+
+/-- **Liveness, from the window being ready.** When the window of `slot` (after the root, its deadlines
+not yet running) becomes ready to be built on at `now`, then whatever events follow, once the time is
+told past `now` plus a wait of at most an hour plus one slot time, `slot` is voted in, unless the root has
+passed it. (The later slots of the window likewise, `i + 1` slot times on: `parentReady_arms`.) -/
+theorem voted_by_deadline (st : State) (slot : UInt64) (parent : Block) (now : UInt64) (h : st.root < slot)
+    (fresh : ¬ ∃ t ∈ st.timers.toList, t.ready = slot) (es : List Event) :
+    ∃ wait ≤ (3600000 : UInt64), ∀ later, now + wait + (st.parentReady slot parent now).slotTime ≤ later →
+      let st' := (run (st.parentReady slot parent now) es).tick later
+      slot ≤ st'.root ∨ (st'.about slot).any = true := by
+  rcases parentReady_arms st slot parent now h with hr | ⟨wait, hw, h0, _⟩
+  · exact absurd hr fresh
+  · exact ⟨wait, hw, fun later hl => deadline_met _ _ h0 es later hl⟩
 
 end Voter

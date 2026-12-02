@@ -239,16 +239,9 @@ def State.waitsSafe (st : State) : Bool := Id.run do
       return true
   return false
 
-/-- What the stake voted in `slot` (once this validator has voted there): `notar`, the stake that voted
-for each block; `skip`, that voted to skip; `total`, all of it. A block with two fifths of the stake,
-or one fifth and three fifths for it or to skip, is safe to vote for as a fallback, unless it is the
-one voted for here; and the slot is safe to skip as a fallback if this validator voted for a block
-and two fifths of the stake voted to skip or for blocks other than the most voted for. -/
-def State.weigh (st0 : State) (slot : UInt64) (notar : Array (ByteArray × UInt64)) (skip total : UInt64) : State := Id.run do
-  let r := st0.about slot
-  if slot <= st0.root || !r.any || total == 0 || total > 0x0FFFFFFFFFFFFFFF then
-    return st0
-  let mut st := st0
+/-- Of the votes for blocks in `r`'s slot (`notar`, with `skip` to skip it, out of `total`): their stake
+added up, the most any block has, and the blocks safe to vote for as a fallback (with those found before). -/
+def safeBlocks (r : Slot) (slot : UInt64) (notar : Array (ByteArray × UInt64)) (skip total : UInt64) : UInt64 × UInt64 × Array Block := Id.run do
   let mut sum : UInt64 := 0
   let mut top : UInt64 := 0
   let mut safe := r.safe
@@ -259,12 +252,30 @@ def State.weigh (st0 : State) (slot : UInt64) (notar : Array (ByteArray × UInt6
     let both := if skip + n > total then total else skip + n
     if r.voted != x.1 && (5 * n >= 2 * total || (5 * n >= total && 5 * both >= 3 * total)) && !(among safe ⟨slot, x.1⟩) then
       safe := safe.push ⟨slot, x.1⟩
-  if safe.size != r.safe.size then
-    st := (st.put { r with safe := safe }).trySafe
-  let other := if skip + (sum - top) > total then total else skip + (sum - top)
-  if r.voted.size != 0 && 5 * other >= 2 * total then
-    st := st.skipFallbackVote slot
-  return st
+  return (sum, top, safe)
+
+/-- The blocks of `slot` found safe to vote for as a fallback noted, and their votes cast where they can be. -/
+def State.withSafe (st : State) (slot : UInt64) (safe : Array Block) : State :=
+  let r := st.about slot
+  if safe.size != r.safe.size then (st.put { r with safe := safe }).trySafe else st
+
+/-- Did two fifths of the stake vote to skip the slot or for blocks other than the most voted for? -/
+def split (found : UInt64 × UInt64 × Array Block) (skip total : UInt64) : Bool :=
+  let other := if skip + (found.1 - found.2.1) > total then total else skip + (found.1 - found.2.1)
+  5 * other >= 2 * total
+
+/-- What the stake voted in `slot` (once this validator has voted there): `notar`, the stake that voted
+for each block; `skip`, that voted to skip; `total`, all of it. A block with two fifths of the stake,
+or one fifth and three fifths for it or to skip, is safe to vote for as a fallback, unless it is the
+one voted for here; and the slot is safe to skip as a fallback if this validator voted for a block
+and two fifths of the stake voted to skip or for blocks other than the most voted for. -/
+def State.weigh (st : State) (slot : UInt64) (notar : Array (ByteArray × UInt64)) (skip total : UInt64) : State :=
+  let r := st.about slot
+  if slot <= st.root || !r.any || total == 0 || total > 0x0FFFFFFFFFFFFFFF then st
+  else
+    let found := safeBlocks r slot notar skip total
+    if r.voted.size != 0 && split found skip total then (st.withSafe slot found.2.2).skipFallbackVote slot
+    else st.withSafe slot found.2.2
 
 /-- Nothing has been final for a while, the last final slot being `final`: from now on the deadlines
 of the slots after it grow (until a later slot is final). -/
@@ -447,19 +458,22 @@ def State.certificate (st0 : State) (kind : UInt8) (slot : UInt64) (id : ByteArr
     return (st.put { r with skipCert := true }).spread (slot + 1) r.ready now
   return st
 
-/-- Block `b`, built on `parent`, has been executed here and found valid. -/
-def State.block (st0 : State) (b parent : Block) (now : UInt64) : State := Id.run do
-  let mut st := st0
-  if b.slot <= st.root then
-    return st
+/-- Block `b`, built on `parent`, is held for its slot (once). -/
+def State.hold (st : State) (b parent : Block) : State :=
   let r := st.about b.slot
-  if !(r.holds b) then
-    st := st.put { r with held := r.held.push ⟨b, parent⟩ }
-  let (after, voted) := st.tryNotarize b parent
-  st := if voted then after.tryWaiting else after
-  if st.waitsSafe then
-    st := st.trySafe
-  return st.settle b now
+  if r.holds b then st else st.put { r with held := r.held.push ⟨b, parent⟩ }
+
+/-- A vote for block `b` if the rules allow it, and then for the blocks that waited for it. -/
+def State.notarizeHeld (st : State) (b parent : Block) : State :=
+  let tried := st.tryNotarize b parent
+  if tried.2 then tried.1.tryWaiting else tried.1
+
+/-- The fallback votes waiting for a block or a certificate, tried again. -/
+def State.safeAgain (st : State) : State := if st.waitsSafe then st.trySafe else st
+
+/-- Block `b`, built on `parent`, has been executed here and found valid. -/
+def State.block (st : State) (b parent : Block) (now : UInt64) : State :=
+  if b.slot <= st.root then st else (((st.hold b parent).notarizeHeld b parent).safeAgain).settle b now
 
 /-- The time is `now`: slots whose deadline has passed without a vote are skipped, each with every
 slot of its window not yet voted in. -/
