@@ -33,3 +33,22 @@ block 409 J on H: votes for 409 J
 restart with no record: nothing
 block 409 J on H: nothing
 time 5600: votes to skip 409; votes to skip 410; votes to skip 411
+restart at root 408 H, from the record: nothing
+certificates: 409 I notarized, 410 and 411 skipped: votes final 409; wants block 409 I
+block 412 K on I: votes for 412 K
+votes in 412: K 39, L 20, skip 0: nothing
+votes in 412: K 39, L 40, skip 0: votes to skip 413; votes to skip 414; votes to skip 415; votes as a fallback for 412 L
+the same again: nothing
+certificate: 412 K notarized (no final vote: the slot had a fallback vote): nothing
+votes in 412: K 50, L 15, skip 30: votes as a fallback to skip 412
+block 413 M on K: nothing
+votes in 413: M 50, N 15, skip 30: votes as a fallback for 413 M
+the record of votes: 336 bytes
+restart, the record put back: nothing
+votes in 412 and 413 again: wants block 413 M
+time 7000: votes to skip 410; votes to skip 411
+votes in 415: P 45, skip 0 (P not here): wants block 415 P
+block 415 P on O arrives: nothing
+certificate: 414 O notarized: wants block 414 O; votes as a fallback for 415 P
+wait for slot 416: 400 ms; stalled at 408: 441 ms, for slot 448: 648 ms, slot 100000: 3600000 ms
+votes to send again after slot 411: 8

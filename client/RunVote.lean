@@ -1,5 +1,6 @@
 import Net.Quic
 import Solana.VoteService
+import Solana.VoteGuard
 import RunBlock
 import Layout
 
@@ -157,11 +158,91 @@ structure Side where
   missed : UInt64
   /-- the last epoch it was said this validator is not among the validators of -/
   outside : UInt64
+  /-- the highest slot known final and when that became known; the certificates known; while nothing
+  becomes final, what is sent again and where in that it is (spec 5.2) -/
+  finalTop : UInt64
+  finalAt : UInt64
+  certs : Array Votes.Message
+  again : Array ByteArray
+  againAt : Nat
+  /-- every vote cast from the root on: none is signed that contradicts one of them -/
+  guard : VoteGuard.Guard
+  /-- votes the rules asked for that the guard refused (none, unless the rules are wrong) -/
+  refused : UInt64
   deriving Inhabited
 
-/-- A certificate that holds, made here or received: the rules take it, the log notes it, and it goes to the peers. -/
-def Side.use (s : Side) (c : Votes.Message) (cfg : Config) (now : UInt64) : Side :=
-  { s with st := s.st.certificate c.kind c.slot c.block now, notes := mark s.notes c.slot 0 ByteArray.empty (1 <<< (c.kind - 7).toUInt64) ByteArray.empty false, outbox := if s.sending then s.outbox.add (c.bytes cfg.version) else s.outbox }
+/-- Is `a` before `b`, byte by byte (as blocks of one slot are ordered)? -/
+def lessBytes (a b : ByteArray) : Bool := Id.run do
+  for h : k in [0:a.size] do
+    if h2 : k < b.size then
+      if a[k] != b[k] then
+        return a[k] < b[k]
+    else
+      return false
+  return a.size < b.size
+
+/-- A slot is known final: what was being sent again while nothing was is no longer. -/
+def Side.final (s : Side) (slot now : UInt64) : Side :=
+  if slot > s.finalTop then { s with finalTop := slot, finalAt := now, again := Array.emptyWithCapacity 0, againAt := 0 } else s
+
+/-- A certificate that holds, made here or received: the rules take it, the log notes it, it is kept, and it goes to the peers. -/
+def Side.use (s0 : Side) (c : Votes.Message) (cfg : Config) (now : UInt64) : Side :=
+  let s := if c.kind == 7 || c.kind == 8 then s0.final c.slot now else s0
+  let outbox := if s.sending then s.outbox.add (c.bytes cfg.version) else s.outbox
+  let certs := if s.certs.size < 4096 then s.certs.push c else s.certs
+  { s with st := s.st.certificate c.kind c.slot c.block now, notes := mark s.notes c.slot 0 ByteArray.empty (1 <<< (c.kind - 7).toUInt64) ByteArray.empty false, outbox := outbox, certs := certs }
+
+/-- A vote of this validator's for its peers, signed, if it is one of the validators of the vote's epoch. -/
+def Side.signed (s : Side) (cfg : Config) (a : Voter.Act) : Option (Epoch × Nat × Votes.Message) :=
+  match find s.epochs (a.slot / slotsPerEpoch) with
+  | none => none
+  | some e =>
+    let rank := e.own cfg.account cfg.me cfg.bls
+    if rank >= e.members.size then none else some (e, rank, Votes.cast cfg.secret a.kind a.slot a.id cfg.version)
+
+/-- Puts a vote to the guard: whether it may be signed and sent, and the side with it noted. -/
+def Side.allow (s : Side) (a : Voter.Act) : Side × Bool :=
+  let (g, ok) := s.guard.admit ⟨a.kind, a.slot, a.id⟩
+  ({ s with guard := g, refused := if ok then s.refused else s.refused + 1 }, ok)
+
+/-- A vote counted (this validator's or another's): the rules weigh the slot's votes for the fallbacks. -/
+def Side.weighed (s : Side) (e : Epoch) (m : Votes.Message) : Side :=
+  if m.kind != 1 && m.kind != 3 then s
+  else
+    let (notar, skip) := s.pool.weights m.slot
+    { s with st := s.st.weigh m.slot notar skip e.signers.total }
+
+/-- Nothing has become final for ten seconds: the deadlines grow, and the proof of the last final slot,
+this validator's votes and the certificates known since are sent again, 20 a second at most. -/
+def Side.stalled (s : Side) (cfg : Config) (now : UInt64) : Side := Id.run do
+  let mut again : Array ByteArray := Array.emptyWithCapacity 64
+  for c in s.certs do
+    if c.slot == s.finalTop && (c.kind == 7 || c.kind == 8 || c.kind == 9) then
+      again := again.push (c.bytes cfg.version)
+  let mut s2 := s
+  if s.sending then
+    for a in s.st.cast s.finalTop do
+      let (after, ok) := s2.allow a
+      s2 := after
+      if ok then
+        match s.signed cfg a with
+        | none => pure ()
+        | some (_, _, m) => again := again.push (m.bytes cfg.version)
+  for c in s.certs do
+    if c.slot > s.finalTop then
+      again := again.push (c.bytes cfg.version)
+  return { s2 with st := s.st.stall s.finalTop, finalAt := now, again := again, againAt := if s.againAt < again.size then s.againAt else 0 }
+
+/-- What is sent again this second, while nothing becomes final: the next 20, from where it was left. -/
+def Side.resend (s0 : Side) : Side := Id.run do
+  let mut s := s0
+  if !s.sending then
+    return s
+  for _ in [0:(min 20 s.again.size)] do
+    let k := if s.againAt < s.again.size then s.againAt else 0
+    if h : k < s.again.size then
+      s := { s with outbox := s.outbox.add s.again[k], againAt := k + 1 }
+  return s
 
 /-- The root moved to `root`: the slots up to it go into the log, and what is about them is forgotten. -/
 def Side.rooted (s0 : Side) (cfg : Config) (root : UInt64) : IO Side := do
@@ -185,7 +266,11 @@ def Side.rooted (s0 : Side) (cfg : Config) (root : UInt64) : IO Side := do
   for e in s.epochs do
     if e.signers.epoch + 1 >= root / slotsPerEpoch then
       epochs := epochs.push e
-  return { s with notes := notes, printed := root, pool := s.pool.prune root, epochs := epochs }
+  let mut certs : Array Votes.Message := Array.emptyWithCapacity s.certs.size
+  for c in s.certs do
+    if c.slot >= root then
+      certs := certs.push c
+  return { s with notes := notes, printed := root, pool := s.pool.prune root, epochs := epochs, certs := certs, guard := s.guard.prune root }
 
 /-- Does what the rules ask, until they ask nothing more: each vote goes into the record, the record to
 the disk, and then, if this validator sends, the vote is signed, counted with the others' and queued;
@@ -199,31 +284,39 @@ def Side.act (s0 : Side) (cfg : Config) (now : UInt64) : IO Side := do
     s := { s with st := { s.st with acts := Array.emptyWithCapacity 8 } }
     let mut votes : Array Voter.Act := Array.emptyWithCapacity 4
     for a in acts do
-      if a.kind <= 3 then
+      if a.kind <= 5 then
         votes := votes.push a
         s := { s with notes := mark s.notes a.slot (1 <<< a.kind.toUInt64) a.id 0 ByteArray.empty false }
       else if a.kind == 20 then
         s ← s.rooted cfg a.slot
     if votes.size != 0 then
+      -- (each vote to the guard before the record: one that contradicts a vote cast before stops the service
+      -- before it is written down, as Agave's does; a fourth fallback in a slot is only left out)
+      let mut allowed : Array Voter.Act := Array.emptyWithCapacity votes.size
+      for a in votes do
+        let v : VoteGuard.Vote := ⟨a.kind, a.slot, a.id⟩
+        if s.guard.clashes v then
+          fail s!"the rules asked for a vote of kind {a.kind} in slot {a.slot} that contradicts one cast before: stopping rather than cast it"
+        let (after, ok) := s.allow a
+        s := after
+        if ok then
+          allowed := allowed.push a
+        else
+          IO.println s!"left out: a vote of kind {a.kind} in slot {a.slot} (a fourth fallback, or before the record)"
       if !(← Sys.writeFileDurable cfg.record cfg.recordDir (recordFile cfg.me s.st)) then
         fail s!"cannot write the record of votes to {cfg.record}: stopping rather than vote without it"
-      for a in votes do
-        match find s.epochs (a.slot / slotsPerEpoch) with
+      for a in allowed do
+        match s.signed cfg a with
         | none =>
-          if s.outside != a.slot / slotsPerEpoch + 1 then
-            IO.println s!"the validators of epoch {a.slot / slotsPerEpoch} are not known yet (the executor writes them down): votes are recorded, not sent"
-            s := { s with outside := a.slot / slotsPerEpoch + 1 }
-        | some e =>
-          let rank := e.own cfg.account cfg.me cfg.bls
-          if rank >= e.members.size then
-            if s.outside != e.signers.epoch + 1 then
-              IO.println s!"not among the validators of epoch {e.signers.epoch} (vote account, identity and BLS key): votes are recorded, not sent"
-              s := { s with outside := e.signers.epoch + 1 }
-          else if s.sending then
-            let m := Votes.cast cfg.secret a.kind a.slot a.id cfg.version
+          let epoch := a.slot / slotsPerEpoch
+          if s.outside != epoch + 1 then
+            IO.println s!"not among the validators of epoch {epoch} (vote account, identity and BLS key), or they are not known yet (the executor writes them down): votes are recorded, not sent"
+            s := { s with outside := epoch + 1 }
+        | some (e, rank, m) =>
+          if s.sending then
             s := { s with outbox := s.outbox.add (m.bytes cfg.version), cast := s.cast + 1 }
             let (pool, made) := s.pool.vote e rank m cfg.version
-            s := { s with pool := pool }
+            s := { s with pool := pool }.weighed e m
             match made with
             | none => pure ()
             | some c => s := { (s.use c cfg now) with made := s.made + 1 }
@@ -239,9 +332,13 @@ def Side.message (s0 : Side) (cfg : Config) (node d : ByteArray) (now : UInt64) 
       | none => return (s0, false)
       | some (e, rank) =>
         let (pool, made) := s0.pool.vote e rank m cfg.version
-        let s := { s0 with pool := pool, heard := s0.heard + 1 }
+        let s := ({ s0 with pool := pool, heard := s0.heard + 1 }).weighed e m
         match made with
-        | none => return (s, false)
+        | none =>
+          if s.st.acts.size == 0 then
+            return (s, false)
+          let after ← s.act cfg now
+          return (after, false)
         | some c =>
           let after ← ({ (s.use c cfg now) with made := s.made + 1 }).act cfg now
           return (after, false)
@@ -436,7 +533,7 @@ def main : IO Unit := do
   let begun := (← IO.monoMsNow).toUInt64
   let mut started := false
   let mut early : Array Voter.Held := Array.emptyWithCapacity 64
-  let mut side : Side := ⟨Voter.start ⟨0, ByteArray.empty⟩ slotMs 0, Pool.empty, Outbox.empty, Array.emptyWithCapacity 4, false, Array.emptyWithCapacity 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
+  let mut side : Side := ⟨Voter.start ⟨0, ByteArray.empty⟩ slotMs 0, Pool.empty, Outbox.empty, Array.emptyWithCapacity 4, false, Array.emptyWithCapacity 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, Array.emptyWithCapacity 256, Array.emptyWithCapacity 0, 0, ⟨0, Array.emptyWithCapacity 64⟩, 0⟩
   let mut links : Array Link := Array.emptyWithCapacity 1024
   let mut peers : Array Peer := Array.emptyWithCapacity 0
   let mut ids : Array ByteArray := Array.emptyWithCapacity 0
@@ -452,6 +549,8 @@ def main : IO Unit := do
   let mut windows : Array UInt64 := Array.emptyWithCapacity 4
   let mut rewardsWeight : UInt64 := 0
   let mut rewardsAt : UInt64 := 0
+  let mut lastAgain : UInt64 := 0
+  let mut readyTold : UInt64 := 0
   repeat
     let now := (← IO.monoMsNow).toUInt64
     if seconds != 0 && now - begun > 1000 * seconds then
@@ -478,7 +577,11 @@ def main : IO Unit := do
           if x.block.slot > b.slot then
             st := st.block x.block x.parent now
         early := Array.emptyWithCapacity 0
-        side := { side with st := st, printed := b.slot, pool := side.pool.prune b.slot }
+        -- (the guard holds every vote the record holds: what was cast before a restart is never contradicted)
+        let mut cast : Array VoteGuard.Vote := Array.emptyWithCapacity 64
+        for a in st.cast 0 do
+          cast := cast.push ⟨a.kind, a.slot, a.id⟩
+        side := { side with st := st, printed := b.slot, pool := side.pool.prune b.slot, finalTop := b.slot, finalAt := now, guard := ⟨st.since, cast⟩ }
         started := true
         IO.println s!"from the final block {short b.id} of slot {b.slot}"
         for k in [0:3] do
@@ -489,7 +592,7 @@ def main : IO Unit := do
         side ← side.act cfg now
       else if kind == 2 && d.size == 41 then
         -- a block proven final: it has a certificate that it is notarized too (one that it is final is that and more)
-        side := { side with notes := mark (chain side.notes side.st b side.printed) b.slot 0 ByteArray.empty 32 ByteArray.empty false }
+        side := { side.final b.slot now with notes := mark (chain side.notes side.st b side.printed) b.slot 0 ByteArray.empty 32 ByteArray.empty false }
         side ← ({ side with st := (side.st.certificate 9 b.slot b.id now).certificate 8 b.slot b.id now }).act cfg now
       else if kind == 4 && d.size == 9 && started then
         -- the executor will lead the window from this slot: its footers' reward certificates are kept written
@@ -543,6 +646,26 @@ def main : IO Unit := do
         rewardsAt := now
         IO.println s!"reward certificates written, votes named for slot{said}"
     side ← ({ side with st := side.st.tick now }).act cfg now
+    -- ------------------------------------------------ nothing final for ten seconds: deadlines grow, and what was sent goes again
+    if now - side.finalAt > 10000 then
+      side := side.stalled cfg now
+      IO.println s!"nothing final since slot {side.finalTop} for ten seconds: {side.again.size} messages to send again, 20 a second, and deadlines grow"
+    if side.again.size != 0 && now - lastAgain >= 1000 then
+      lastAgain := now
+      side := side.resend
+    -- ------------------------------------------------ the window ready to be built on, for the executor to lead (STATE/replay/ready.bin)
+    if side.st.highest > readyTold && side.st.highest % 4 == 0 then
+      let ready := (side.st.about side.st.highest).ready
+      let mut best : Option Voter.Block := none
+      for p in ready do
+        best := match best with
+          | none => some p
+          | some b => if p.slot < b.slot || (p.slot == b.slot && lessBytes p.id b.id) then some p else some b
+      match best with
+      | none => pure ()
+      | some p =>
+        if ← Sys.writeFileAtomic s!"{stateDir}/replay/ready.bin" ((Wire.putU64 (Wire.putU64 (ByteArray.emptyWithCapacity 48) side.st.highest) p.slot) ++ p.id) then
+          readyTold := side.st.highest
     -- ------------------------------------------------ whom to speak to
     let into := side.st.root % slotsPerEpoch
     let key := ((side.st.root / slotsPerEpoch) * 4 + (if into < 8 then 1 else 0) + (if into >= slotsPerEpoch - 30000 then 2 else 0)) * 64 + side.epochs.size.toUInt64
@@ -598,7 +721,7 @@ def main : IO Unit := do
           let (begins, room) := handshakes.take 200 200 now
           handshakes := begins
           if room then
-            links := put links j ⟨c, got.ip, got.port, ByteArray.empty, false, now, now, now, ⟨100000, now⟩, 0⟩
+            links := put links j ⟨c, got.ip, got.port, ByteArray.empty, false, now, now, now, ⟨0, now⟩, 0⟩
             k := j
       if h : k < links.size then
         let l := links[k]
@@ -718,6 +841,6 @@ def main : IO Unit := do
       let _ ← Sys.writeFileAtomic s!"{stateDir}/vote.json" (s!"\{\"root\": {side.st.root}, \"sending\": {side.sending}, \"shadow\": {shadow}, \"peers\": {peers.size}, \"connected\": {outward}, \"inward\": {inward}, \"cast\": {side.cast}, \"heard\": {side.heard}, \"agreed\": {side.agreed}, \"other\": {side.other}, \"skipped\": {side.missed}, \"forMs\": {now - begun}}".toUTF8)
       if now - lastSaid >= 60000 then
         lastSaid := now
-        IO.println s!"root {side.st.root}: connected to {outward} of {peers.size} validators, {inward} connected here; votes: {side.cast} cast, {side.heard} heard; certificates: {side.made} made here, {side.received} received, {side.bad} did not hold; {side.outbox.dropped} messages over the budget, not sent; of the slots logged, final the block voted for {side.agreed}, another {side.other}, one voted to be skipped {side.missed}"
+        IO.println s!"root {side.st.root}: connected to {outward} of {peers.size} validators, {inward} connected here; votes: {side.cast} cast, {side.heard} heard; certificates: {side.made} made here, {side.received} received, {side.bad} did not hold; {side.outbox.dropped} messages over the budget, not sent; {side.refused} refused by the guard; of the slots logged, final the block voted for {side.agreed}, another {side.other}, one voted to be skipped {side.missed}"
 
 end RunVote

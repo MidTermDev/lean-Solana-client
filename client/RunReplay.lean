@@ -50,7 +50,9 @@ def usage : String :=
   "  --votes PORT   tell a vote service on 127.0.0.1:PORT (UDP) of each block executed, each block made\n" ++
   "                 final, and the validators of each epoch (written to STATE/replay/signers-EPOCH.bin)\n" ++
   "  --identity FILE with --live: the node's identity key (32 bytes). In the slots the schedule gives it, it\n" ++
-  "                 leads: it makes each block, executes it, and sends its shreds out\n" ++
+  "                 leads: once the vote service finds a window of its ready to be built on (STATE/replay/ready.bin),\n" ++
+  "                 it makes each block, executes it, and sends its shreds out; each slot at most once, ever\n" ++
+  "                 (the last led is on disk, STATE/replay/led.bin, before its first shred goes)\n" ++
   "  --shadow N     with --live: for every Nth window of four slots, make the block this node would make as\n" ++
   "                 its leader, execute and check it, and say so; nothing is sent or kept. Without --live:\n" ++
   "                 make every Nth block again from its own transactions as this node would lead it, and say\n" ++
@@ -2488,6 +2490,13 @@ def main : IO Unit := do
   let mut leadReal := false
   let mut leadWindow : UInt64 := 0
   let mut made : UInt64 := 0
+  -- (the last slot led, as on disk: no slot is ever led twice, which would be two blocks for it; the window
+  -- the vote service last said was ready, and when that was looked for)
+  let ledFile := s!"{stateDir}/replay/led.bin"
+  let ledBytes ← Sys.readFile ledFile 8
+  let mut led : UInt64 := if ledBytes.size == 8 then Wire.u64 ledBytes 0 else 0
+  let mut readySeen : UInt64 := 0
+  let mut readyAt : UInt64 := 0
   -- ---- with --transactions: those received for the blocks it leads, and when each came (ms)
   let opened : Option Ipc.Ring ← if transactions == "" then pure none else Ipc.Ring.openFile transactions 8192 4112
   if transactions != "" && opened.isNone then
@@ -2522,8 +2531,30 @@ def main : IO Unit := do
               pa := pa.push at_
           pool := p
           poolAt := pa
+    -- ---- a window of this node's that the vote service found ready to be built on (Agave leads from that,
+    -- on its least parent, if that block was executed here)
+    if leading && leadNext == 0 && (← Sys.nowMs) - readyAt >= 10 then
+      readyAt ← Sys.nowMs
+      let rb ← Sys.readFile s!"{stateDir}/replay/ready.bin" 48
+      let s := if rb.size == 48 then Wire.u64 rb 0 else 0
+      if s > readySeen && s > led && s > final.slot && LeaderSchedule.leaderAt leaders s == leadKey then
+        let at_ := chainAt tree (Wire.u64 rb 8) (rb.extract 16 48)
+        let parent := if h : at_ < tree.size then some tree[at_] else if final.slot == Wire.u64 rb 8 && final.id == rb.extract 16 48 then some final else none
+        match parent with
+        | none => pure ()  -- (not executed yet: looked for again)
+        | some c =>
+          let file ← Sys.readFile s!"{blocksDir}/{c.slot}.block" 0x8000000
+          readySeen := s
+          if file.size >= 104 + Shred.dataPayload then
+            leadNext := s
+            leadChain := c
+            leadRoot := Block.rootOf (file.extract (file.size - Shred.dataPayload) file.size)
+            leadAt := 0
+            leadReal := true
+      if s > readySeen && s + 4 <= final.slot then
+        readySeen := s
     -- ---- a block to make as the slot's leader (or as if this node were)
-    if leadNext != 0 && (← Sys.nowMs) >= leadAt then
+    if leadNext != 0 && (← Sys.nowMs) >= leadAt && (!leadReal || leadNext > led) then
       let started ← Sys.nowMs
       let target := leadNext
       leadNext := 0
@@ -2556,6 +2587,12 @@ def main : IO Unit := do
       let rewarded := { stream with
         rewards := (if votes != 0 then s!"{stateDir}/replay/rewards.bin" else ""), signers := signers,
         deadline := (if leadReal then stream.deadline else started + 100) }
+      if leadReal then
+        -- (on disk before the first shred goes)
+        led := target
+        if !(← Sys.writeFileDurable ledFile s!"{stateDir}/replay" (u64 target)) then
+          fail s!"cannot write {ledFile}: not leading without it"
+          return
       let (w, r) ← lead world leadChain o rewarded leadRoot 0 ByteArray.empty
       let data := r.stream.data
       let check := Block.verify data leadKey 0 leadChain.latest leadRoot
@@ -2817,16 +2854,16 @@ def main : IO Unit := do
       tell sock votes (executedEvent x valid)
       if valid then
         tree := tree.push r.chain
+        leadVersion := x.version
         -- the block that ends a window: the next window's leader builds on it
         if (x.slot + 1) % 4 == 0 then
           let s := x.slot + 1
           if LeaderSchedule.leaderAt leaders s == ByteArray.empty then
             leaders := LeaderSchedule.table final.manifest 0
-          let ours := leading && LeaderSchedule.leaderAt leaders s == leadKey
           -- (the vote service is told two windows ahead, to have the footers' reward certificates ready)
           if (leading && LeaderSchedule.leaderAt leaders (s + 8) == leadKey) || (shadow != 0 && ((s + 8) / 4) % shadow == 0) then
             tell sock votes (leadEvent (s + 8))
-          if ours || (shadow != 0 && (s / 4) % shadow == 0) then
+          if shadow != 0 && (s / 4) % shadow == 0 && leadNext == 0 then
             let file ← Sys.readFile s!"{blocksDir}/{x.slot}.block" 0x8000000
             if file.size >= 104 + Shred.dataPayload then
               tell sock votes (leadEvent s)
@@ -2835,7 +2872,7 @@ def main : IO Unit := do
               leadRoot := Block.rootOf (file.extract (file.size - Shred.dataPayload) file.size)
               leadAt := 0
               leadVersion := x.version
-              leadReal := ours
+              leadReal := false
       else
         invalid := invalid + 1
         IO.println s!"slot {x.slot}: {if r.error != "" then r.error else "its bank hash is not the one its footer states"}, so it is not built on"

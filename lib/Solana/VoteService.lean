@@ -271,6 +271,20 @@ def Pool.vote (p : Pool) (e : Epoch) (rank : Nat) (m : Votes.Message) (version :
   let tallies := if h : at_ < p.tallies.size then p.tallies.set at_ t2 else p.tallies.push t2
   return (⟨p.root, tallies, known⟩, made)
 
+/-- What the stake voted in `slot`, as the fallback votes weigh it (`Voter.State.weigh`): for each block,
+the stake that voted for it; and the stake that voted to skip. -/
+def Pool.weights (p : Pool) (slot : UInt64) : Array (ByteArray × UInt64) × UInt64 := Id.run do
+  let mut notar : Array (ByteArray × UInt64) := Array.emptyWithCapacity 2
+  let mut skip : UInt64 := 0
+  for t in p.tallies do
+    if t.slot == slot then
+      for x in t.heard do
+        if x.kind == 1 then
+          notar := notar.push (x.block, x.stake)
+        else if x.kind == 3 then
+          skip := x.stake
+  return (notar, skip)
+
 /-- How much of the votes in `slot` that rewards count (for a block, or to skip it) have been heard: their
 stake, added up. -/
 def Pool.rewardWeight (p : Pool) (slot : UInt64) : UInt64 := Id.run do

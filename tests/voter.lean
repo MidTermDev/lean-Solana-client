@@ -17,6 +17,7 @@ def after (what : String) (st : State) : IO State := do
   let mut said := ""
   for a in st.acts do
     let verb := if a.kind == 1 then "votes for" else if a.kind == 2 then "votes final" else if a.kind == 3 then "votes to skip"
+      else if a.kind == 4 then "votes as a fallback for" else if a.kind == 5 then "votes as a fallback to skip"
       else if a.kind == 20 then "takes as root" else "wants block"
     said := said ++ s!"{if said == "" then "" else "; "}{verb} {a.slot}{name a.id}"
   IO.println s!"{what}: {if said == "" then "nothing" else said}"
@@ -78,3 +79,35 @@ def main : IO Unit := do
   let mut fresh ← after "restart with no record" (start h 200 5000)
   fresh ← after "block 409 J on H" (fresh.block (block 409 "J") h 5010)
   fresh ← after "time 5600" (fresh.tick 5600)
+
+  -- the second votes. Stake is counted out of 100: in slot 412 this validator voted for K, 40 voted for
+  -- another version L; then it votes for L as a fallback, after skipping the rest of the window, and never final
+  let k := block 412 "K"
+  let l := block 412 "L"
+  let mut st2 ← after "restart at root 408 H, from the record" ((start h 200 6000).recall record)
+  st2 ← after "certificates: 409 I notarized, 410 and 411 skipped" (((st2.certificate 9 409 i.id 6010).certificate 11 410 ByteArray.empty 6010).certificate 11 411 ByteArray.empty 6010)
+  st2 ← after "block 412 K on I" (st2.block k i 6100)
+  st2 ← after "votes in 412: K 39, L 20, skip 0" (st2.weigh 412 #[(k.id, 39), (l.id, 20)] 0 100)
+  st2 ← after "votes in 412: K 39, L 40, skip 0" (st2.weigh 412 #[(k.id, 39), (l.id, 40)] 0 100)
+  st2 ← after "the same again" (st2.weigh 412 #[(k.id, 39), (l.id, 40)] 0 100)
+  st2 ← after "certificate: 412 K notarized (no final vote: the slot had a fallback vote)" (st2.certificate 9 412 k.id 6200)
+  -- 412, voted for K: 30 voted to skip and 15 for L, two fifths not for K: safe to skip as a fallback too
+  st2 ← after "votes in 412: K 50, L 15, skip 30" (st2.weigh 412 #[(k.id, 50), (l.id, 15)] 30 100)
+  -- 413 was voted to skip with the rest of the window; M on K (notarized) has half the stake: a fallback for it
+  let m := block 413 "M"
+  st2 ← after "block 413 M on K" (st2.block m k 6300)
+  st2 ← after "votes in 413: M 50, N 15, skip 30" (st2.weigh 413 #[(m.id, 50), ((block 413 "N").id, 15)] 30 100)
+  IO.println s!"the record of votes: {st2.record.size} bytes"
+  let mut st3 ← after "restart, the record put back" ((start h 200 7000).recall st2.record)
+  st3 ← after "votes in 412 and 413 again" ((st3.weigh 412 #[(k.id, 39), (l.id, 40)] 0 100).weigh 413 #[(m.id, 50), ((block 413 "N").id, 15)] 30 100)
+  -- a later block of a window, found safe, waits for its parent's certificate
+  let o := block 414 "O"
+  let p := block 415 "P"
+  st2 ← after "time 7000" (st2.tick 7000)
+  st2 ← after "votes in 415: P 45, skip 0 (P not here)" (st2.weigh 415 #[(p.id, 45)] 0 100)
+  st2 ← after "block 415 P on O arrives" (st2.block p o 7100)
+  st2 ← after "certificate: 414 O notarized" (st2.certificate 9 414 o.id 7200)
+  -- nothing final for a while: the deadlines grow, a twentieth a window
+  IO.println s!"wait for slot 416: {st2.delay 416} ms; stalled at 408: {(st2.stall 408).delay 416} ms, for slot 448: {(st2.stall 408).delay 448} ms, slot 100000: {(st2.stall 408).delay 100000} ms"
+  IO.println s!"votes to send again after slot 411: {(st2.cast 411).size}"
+
