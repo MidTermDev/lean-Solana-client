@@ -98,9 +98,12 @@ structure Held where
   unsaved : Array UInt64
   /-- stake accounts that transactions changed (32 bytes each; see `World.stakeKeys`) -/
   stakes : ByteArray
+  /-- how many of them were held, unchanged, when they were last written to a log (`World.save` keeps them,
+  so that the blocks after a save do not read them all again) -/
+  kept : Nat
 
 def Held.empty (size : Nat) : Held :=
-  ⟨Array.replicate size 0, Array.emptyWithCapacity 1024, 0, Array.emptyWithCapacity 1024, Array.emptyWithCapacity 1024, ByteArray.empty⟩
+  ⟨Array.replicate size 0, Array.emptyWithCapacity 1024, 0, Array.emptyWithCapacity 1024, Array.emptyWithCapacity 1024, ByteArray.empty, 0⟩
 
 /-- Where the account at `key` is among those held, or `Sbpf.notFound`. -/
 def Held.find (l : Held) (key : ByteArray) : Nat := Sbpf.accountAt l.slots l.accounts key
@@ -117,27 +120,27 @@ def relinked (slots : Array UInt64) (accounts : Array Sbpf.Account) : Array UInt
 /-- Holds an account as it is now, with what it adds to the lattice hash (empty if not known); `changed`
 says it differs from what the logs and the snapshot have. -/
 def Held.keep (l : Held) (a : Sbpf.Account) (changed : Bool) (hash : ByteArray) : Held :=
-  let ⟨slots, accounts, bytes, hashes, unsaved, stakes⟩ := l
+  let ⟨slots, accounts, bytes, hashes, unsaved, stakes, kept⟩ := l
   let at_ := Sbpf.accountAt slots accounts a.key
   -- (what is held of each account lies side by side: an account held has all of it)
   if h : at_ < accounts.size ∧ at_ < hashes.size ∧ at_ < unsaved.size then
     let before := (accounts[at_]'h.left).data.size.toUInt64
     ⟨slots, accounts.set at_ a h.left, bytes + a.data.size.toUInt64 - before, hashes.set at_ hash h.right.left,
-      (if changed then unsaved.set at_ 1 h.right.right else unsaved), stakes⟩
+      (if changed then unsaved.set at_ 1 h.right.right else unsaved), stakes, kept⟩
   else
     -- (the table is kept at most half full)
     let room := if accounts.size >= slots.size / 2 then relinked slots accounts else slots
     ⟨Sbpf.accountLink room accounts a.key accounts.size, accounts.push a, bytes + a.data.size.toUInt64, hashes.push hash,
-      unsaved.push (if changed then 1 else 0), stakes⟩
+      unsaved.push (if changed then 1 else 0), stakes, kept⟩
 
 def Held.noteHash (l : Held) (key c : ByteArray) : Held :=
-  let ⟨slots, accounts, bytes, hashes, unsaved, stakes⟩ := l
+  let ⟨slots, accounts, bytes, hashes, unsaved, stakes, kept⟩ := l
   let at_ := Sbpf.accountAt slots accounts key
-  ⟨slots, accounts, bytes, (if h : at_ < hashes.size then hashes.set at_ c h else hashes), unsaved, stakes⟩
+  ⟨slots, accounts, bytes, (if h : at_ < hashes.size then hashes.set at_ c h else hashes), unsaved, stakes, kept⟩
 
 def Held.staked (l : Held) (key : ByteArray) : Held :=
-  let ⟨slots, accounts, bytes, hashes, unsaved, stakes⟩ := l
-  ⟨slots, accounts, bytes, hashes, unsaved, stakes ++ key⟩
+  let ⟨slots, accounts, bytes, hashes, unsaved, stakes, kept⟩ := l
+  ⟨slots, accounts, bytes, hashes, unsaved, stakes ++ key, kept⟩
 
 /-- The store a snapshot left, and what has changed since. Changes stay in memory until `save` writes
 them to a log: an account rewritten by every block is then written once. What a block changes is held
@@ -206,7 +209,7 @@ def heldSlots : Nat := 2097152
 def World.logged (w : World) : UInt64 := if h : 0 < w.overlays.size then w.overlays[0].flushed else 0
 
 /-- With this much held, it is time to `save`. -/
-def World.full (w : World) : Bool := w.held.accounts.size >= 400000 || w.held.bytes > 4000000000
+def World.full (w : World) : Bool := w.held.accounts.size >= w.held.kept + 400000 || w.held.bytes > 5000000000
 
 /-- Holds an account as the block being executed leaves it; `changed` says it differs from what the logs and the snapshot have. -/
 def World.keep (w : World) (a : Sbpf.Account) (changed : Bool) : World :=
@@ -281,7 +284,11 @@ def World.save (w : World) (slot : UInt64) : IO World := do
             overlay ← overlay.flush pending
             pending := ByteArray.emptyWithCapacity 4300000
     overlay ← overlay.flush pending
-    return ⟨w.shards, w.overlays.set 0 overlay (by omega), Held.empty heldSlots, w.below, w.top, w.stakeKeys⟩
+    -- (what was held stays held, now as the log has it, while there is room)
+    let next := if held.accounts.size < 1000000 && held.bytes < 2000000000 then
+        { held with unsaved := Array.replicate held.unsaved.size 0, stakes := ByteArray.empty, kept := held.accounts.size }
+      else Held.empty heldSlots
+    return ⟨w.shards, w.overlays.set 0 overlay (by omega), next, w.below, w.top, w.stakeKeys⟩
 
 /-- The system calls a program file names that the machine does not provide (for diagnosis). -/
 def missingCalls (elf : ByteArray) (found0 : String) : String := Id.run do
@@ -1243,7 +1250,15 @@ def latticeMoved (world0 : World) (pool : Array Parallel.Worker) (sum0 : Array U
     nows := nows.push now
     if now.lamports != 0 && !early then
       inputs := inputs.push (LtHash.accountInput now.lamports now.data now.executable now.owner now.key)
+  -- (and what accounts added before, where that is not on record: worked out with the rest)
+  let afters := inputs.size
+  for hk : k in [0:min touched.size touchedHashes.size] do
+    have : k < min touched.size touchedHashes.size := hk.upper
+    let was := touched[k]'(by omega)
+    if (touchedHashes[k]'(by omega)).size != 2048 && was.lamports != 0 then
+      inputs := inputs.push (LtHash.accountInput was.lamports was.data was.executable was.owner was.key)
   let outs ← Parallel.hashAll pool inputs
+  let mut beforeAt : UInt64 := afters.toUInt64
   let mut hashed : UInt64 := 0
   let mut sumFile := LtHash.toFile sum0
   -- (each account touched has its hash beside it, and each that holds lamports its root)
@@ -1252,8 +1267,10 @@ def latticeMoved (world0 : World) (pool : Array Parallel.Worker) (sum0 : Array U
     let was := touched[k]'(by omega)
     let now := nows[k]'(by omega)
     let noted := touchedHashes[k]'(by omega)
-    let before := if noted.size == 2048 then noted
-      else LtHash.contribution was.lamports was.data was.executable was.owner was.key
+    let mut before := noted
+    if noted.size != 2048 && was.lamports != 0 then
+      before := outs.extract (2048 * beforeAt).toNat (2048 * beforeAt + 2048).toNat
+      beforeAt := beforeAt + 1
     let mut after := ByteArray.empty
     let e := if h : k < earlyAt.size then earlyAt[k] else Sbpf.notFound
     if now.lamports != 0 then
