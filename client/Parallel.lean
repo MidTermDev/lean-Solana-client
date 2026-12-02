@@ -580,7 +580,11 @@ def plan (uses : Array (Array (ByteArray × Bool))) : Array (Array Nat) × Array
           writer := writer.set at_ (i.toUInt64 + 1) h.2.1
           readers := readers.set at_ (Array.emptyWithCapacity 0) h.2.2.1
         else
-          readers := readers.set at_ ((readers[at_]'h.2.2.1).push i) h.2.2.1
+          -- (taken out before it grows, or the push would copy it: it is in `readers` too)
+          let list := readers[at_]'h.2.2.1
+          readers := readers.set at_ (Array.emptyWithCapacity 0) h.2.2.1
+          if h2 : at_ < readers.size then
+            readers := readers.set at_ (list.push i) h2
     out := out.push deps
     places := places.push mine
   return (out, places, firsts)
@@ -597,7 +601,10 @@ def order (deps : Array (Array Nat)) : Array Nat × Array (Array Nat) × Array N
       free := free.push i
     for d in deps[i] do
       if hd : d < unlocks.size then
-        unlocks := unlocks.set d (unlocks[d].push i) hd
+        let list := unlocks[d]
+        unlocks := unlocks.set d (Array.emptyWithCapacity 0) hd
+        if hd2 : d < unlocks.size then
+          unlocks := unlocks.set d (list.push i) hd2
   return (waits, unlocks, free)
 
 /-- `xs` without its element at `k`. -/

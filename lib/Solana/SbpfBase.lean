@@ -489,7 +489,7 @@ def Program.translated (p : Program) : Program :=
     { p with uses := settled }
   else
     let base := Fast.codeReserve (Jit.sizeOf p.count)
-    let (head, _, _) := Jit.entry p.count p.roRegion
+    let head := Jit.withSpares (Jit.entry p.count p.roRegion).1
     if base == 0 || head.size > Jit.tableAt || Fast.codeWrite base head == 0 then { p with uses := settled }
     else { p with native := base + Jit.entryAt.toUInt64, starts := Jit.starts p.code p.syscalls p.calls p.count p.version.toUInt64 }
 

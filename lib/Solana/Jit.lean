@@ -43,6 +43,7 @@ translated code works on that same array, extended (`cpu` below):
     72-455  the saved registers of each call in progress, six words each
     456     the most calls in progress at once; 457 the highest address stored at in the stack
             outside the current frame (which part of the stack the run may have written)
+    458-490 three spare stretches of the input, eleven words each (see `moveTo`)
 
 and on the program's memory (stack, heap, input: one byte array) and its
 file (the read-only region).
@@ -112,9 +113,15 @@ def cFrames : Nat := 72
 def cDeepest : Nat := 456
 /-- The highest machine address the code stored at in the stack outside the current frame (0: none). -/
 def cStackTop : Nat := 457
-/-- `cFrames + 6 * Sbpf.maxDepth`, and the two above (written out: an array of this size is then seen to
-have it). -/
-def cpuWords : Nat := 458
+/-- Three spare stretches of the input (region 4), eleven words each: where it begins, its machine address
+(filled in by the code on entry), its place in the memory array, and how many offsets can be read, then
+written, at each width (see `moveTo`). -/
+def cWin : Nat := 458
+/-- `cFrames + 6 * Sbpf.maxDepth`, the two above and the spares (written out: an array of this size is then
+seen to have it). -/
+def cpuWords : Nat := 491
+
+@[inline] def winAt (j : Nat) : Nat := cWin + 11 * j
 
 /-- Where the six words saved for call `n` in progress begin. (`n` is below `Sbpf.maxDepth`: the remainder
 only makes that visible.) -/
@@ -254,13 +261,13 @@ def classOf (word : UInt64) (pc count : Nat) (syscall call : UInt64) (ver : UInt
   else if v2 && d == 10 && opc != 0x07 && (cls == 4 || cls == 7 || cls == 6) then 2
   else if v2 && opc == 0xf7 then 0
   else if v2 && cls == 6 then
-    -- v2's products and unsigned quotients (signed quotients are the interpreter's)
+    -- v2's products and quotients
     let kind := opc &&& 0xe0
     if named && s == 10 then 2
     else if kind == 0x80 then 0
     else if kind == 0x20 || kind == 0xa0 then (if opc &&& 0x10 != 0 then 0 else 2)
-    else if kind == 0x40 || kind == 0x60 then (if !named && imm32 == 0 then 2 else 0)
-    else 2
+    else if !named && imm32 == 0 then 2
+    else 0
   else if cls == 7 || cls == 4 then
     if op == 0xd0 then (if cls == 4 && (imm32 == 16 || imm32 == 32 || imm32 == 64) && !(v2 && opc == 0xd4) then 0 else 2)
     else if op > 0xd0 then 2
@@ -381,6 +388,15 @@ def pushFrame (b : ByteArray) (next : UInt64) (own : Bool) : ByteArray := Id.run
 
 -- ------------------------------------------------------------ the translation
 
+/-- Where the code that looks through the spare stretches is, for each width and for reading or writing
+(written with the way in, `entry`). -/
+def sparesAt (log : UInt64) (write : Bool) : Nat := (2048 + 192 * (2 * log + (if write then 1 else 0))).toNat
+
+/-- A call, emitted at the end of `b` (to be written `at_` bytes into the stretch), to `target` there. -/
+def callAbs (b : ByteArray) (at_ target : Nat) : ByteArray :=
+  let b := Fast.push32 (b.push 0xE8) 0
+  patch b (b.size - 4) (target.toUInt64 - (at_.toUInt64 + b.size.toUInt64))
+
 -- ------------------------------------------------------------ the translation, a run at a time
 
 /-! A program's machine code is made a piece at a time, as the program runs (a lazy translation, as in
@@ -421,7 +437,7 @@ def coldOf (count : Nat) : Nat := ((startOf count).toUInt64 + 32 * count.toUInt6
 /-- In a stub: where the jump waiting is, and the stub that waited before it (four bytes each). -/
 def stubNote : Nat := 10
 /-- The addresses set aside for a program of `count` instructions (runs that would not fit are not made). -/
-def sizeOf (count : Nat) : Nat := ((coldOf count).toUInt64 + 24 * count.toUInt64 + 32768).toNat
+def sizeOf (count : Nat) : Nat := ((coldOf count).toUInt64 + 72 * count.toUInt64 + 32768).toNat
 
 /-- A jump, emitted at the end of `b` (which is to be written `at_` bytes into the stretch), to the place
 `target` bytes into the stretch. -/
@@ -449,6 +465,10 @@ def entry (count : Nat) (roRegion : UInt64) : ByteArray × Nat × Nat := Id.run 
     b := rm b 1 0x8B rax rbp (slot (cOffset + r))
     b := rr b 1 0x01 (if r.toUInt64 == roRegion then rdx else rsi) rax
     b := rm b 1 0x89 rax rbp (slot (cBase + r))
+  for j in [0:3] do
+    b := rm b 1 0x8B rax rbp (slot (winAt j + 2))
+    b := rr b 1 0x01 rsi rax
+    b := rm b 1 0x89 rax rbp (slot (winAt j + 1))
   b := rm b 1 0x8B r14 rbp (slot 10)
   b := loadConstant b rax Sbpf.stackStart
   b := rr b 1 0x29 rax r14
@@ -480,6 +500,33 @@ def entry (count : Nat) (roRegion : UInt64) : ByteArray × Nat × Nat := Id.run 
   b := ((b.push 0x5D).push 0x5B).push 0xC3
   return (b, dispatch, leave)
 
+/-- The way in (`entry`) followed by the code that looks through the spare stretches (`sparesAt`). An
+access to the input outside the stretch in use comes there (with rax its offset past that stretch's
+start, rdx = 4): on finding it in a spare, rax its machine address, rdx 4 and the carry clear;
+otherwise the carry set. -/
+def withSpares (head : ByteArray) : ByteArray := Id.run do
+  let mut b := head
+  for hk : k in [0:8] do
+    let log := (k / 2).toUInt64
+    let write := k % 2 == 1
+    b := Fast.pushZeros b (sparesAt log write - b.size)
+    b := rm b 1 0x03 rax rbp (slot (cLow + 4))
+    let mut hits : Array Nat := Array.emptyWithCapacity 3
+    for j in [0:3] do
+      b := rr b 1 0x89 rax rdx
+      b := rm b 1 0x2B rdx rbp (slot (winAt j))
+      b := rm b 1 0x3B rdx rbp (slot (winAt j + 3 + (if write then 4 else 0) + log.toNat))
+      b := jumpIf b 2
+      hits := hits.push (b.size - 4)
+    b := (b.push 0xF9).push 0xC3                                  -- stc; ret
+    for hj : j in [0:hits.size] do
+      b := aim b hits[j] b.size
+      b := rm b 1 0x03 rdx rbp (slot (winAt j + 1))
+      b := rr b 1 0x89 rdx rax
+      b := loadConstant b rdx 4
+      b := (b.push 0xF8).push 0xC3                                -- clc; ret
+  return b
+
 /-- The machine code for the run that begins at instruction `pc0` of a program of `count` instructions,
 to be written `at_` bytes into its stretch, and its code that rarely runs, to be written at `coldAt`; the
 way in has its dispatch and way out at `dispatch` and `leave` (see `entry`). Also, for each stub that
@@ -495,6 +542,9 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
   let mut exits : Array UInt64 := Array.emptyWithCapacity 64
   -- ways out for an instruction that cannot be carried out here (see `fault`)
   let mut faults : Array UInt64 := Array.emptyWithCapacity 64
+  -- input accesses outside the stretch in use, to try the spares: (site, where to come back, width,
+  -- writing, instruction, uncounted)
+  let mut retries : Array UInt64 := Array.emptyWithCapacity 64
   let mut uncounted : UInt64 := 0   -- instructions of the current block counted and not yet translated
   let mut open_ := false
   let mut pc := pc0
@@ -548,7 +598,9 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
         let disp := if framed then off else 0
         if !framed then
           b := address b base off log (memKind != 1)
-          faults := fault (fault faults (b.size - faultA) pc uncounted) (b.size - faultB) pc uncounted
+          faults := fault faults (b.size - faultA) pc uncounted
+          retries := (((((retries.push (b.size - faultB).toUInt64).push b.size.toUInt64).push log).push
+            (if memKind != 1 then 1 else 0)).push pc.toUInt64).push uncounted
           if memKind != 1 then
             -- a store into the stack (region 2, in rdx) outside the frame: the highest address is noted
             b := ri b 0 7 rdx 2
@@ -593,18 +645,38 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
             b := rr b 1 0xF7 (if kind == 0x20 then 4 else 5) rdx
           b := rr b 1 0x89 rdx dh
         else
-          -- (the constant is unsigned here: zero-extended)
+          -- quotients and remainders: unsigned (the constant zero-extended) or signed (the most negative
+          -- number divided by −1 does not fit: the interpreter's)
+          let signed := kind == 0xc0 || kind == 0xe0
           if named then
             b := rr b w 0x85 sh sh
             b := jumpIf b 4
             faults := fault faults (b.size - 4) pc uncounted
           else
-            b := loadConstant b rdx imm32
+            b := loadConstant b rdx (if signed then imm else imm32)
             b := rm b 1 0x89 rdx rbp (slot cTemp)
+          if signed && (named || (if w == 1 then imm else imm32) == (if w == 1 then 0xFFFFFFFFFFFFFFFF else 0xFFFFFFFF)) then
+            let mut skip := 0
+            if named then
+              b := ri b w 7 sh (if w == 1 then 0xFFFFFFFFFFFFFFFF else 0xFFFFFFFF)
+              b := jumpIf b 5
+              skip := b.size - 4
+            if w == 1 then
+              b := loadConstant b rax 0x8000000000000000
+              b := rr b 1 0x39 rax dh
+            else
+              b := ri b 0 7 dh 0x80000000
+            b := jumpIf b 4
+            faults := fault faults (b.size - 4) pc uncounted
+            if named then
+              b := aim b skip b.size
           b := rr b w 0x89 dh rax
-          b := rr b 0 0x31 rdx rdx
-          b := if named then rr b w 0xF7 6 sh else rm b w 0xF7 6 rbp (slot cTemp)
-          b := rr b w 0x89 (if kind == 0x40 then rax else rdx) dh
+          if signed then
+            b := if w == 1 then (b.push 0x48).push 0x99 else b.push 0x99   -- cqo / cdq
+          else
+            b := rr b 0 0x31 rdx rdx
+          b := if named then rr b w 0xF7 (if signed then 7 else 6) sh else rm b w 0xF7 (if signed then 7 else 6) rbp (slot cTemp)
+          b := rr b w 0x89 (if kind == 0x40 || kind == 0xc0 then rax else rdx) dh
       else if cls == 7 || cls == 4 then
         let w : UInt64 := if cls == 7 then 1 else 0
         let dh := hostOf d
@@ -793,6 +865,27 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
       cold := Fast.push32 (rm cold 1 0xC7 0 rbp (slot cPc)) at_pc
       cold := jumpAbs cold coldAt leave
     b := aimAbs b at_ site place
+  -- An input access outside the stretch in use tries the spares, and comes back with the address, or leaves.
+  for hi : i in [0:retries.size / 6] do
+    have : i < retries.size / 6 := hi.upper
+    let site := (retries[6 * i]'(by omega)).toNat
+    let back := (retries[6 * i + 1]'(by omega)).toNat
+    let log := retries[6 * i + 2]'(by omega)
+    let write := retries[6 * i + 3]'(by omega) == 1
+    let at_pc := retries[6 * i + 4]'(by omega)
+    let unrun := retries[6 * i + 5]'(by omega)
+    b := aimAbs b at_ site (coldAt.toUInt64 + cold.size.toUInt64).toNat
+    cold := (ri cold 0 7 rdx 4)
+    cold := jumpIf cold 5
+    let other := cold.size - 4
+    cold := callAbs cold coldAt (sparesAt log write)
+    cold := jumpIf cold 2
+    let missed := cold.size - 4
+    cold := jumpAbs cold coldAt (at_.toUInt64 + back.toUInt64).toNat
+    cold := aim (aim cold other cold.size) missed cold.size
+    cold := ri cold 1 5 r15 unrun
+    cold := Fast.push32 (rm cold 1 0xC7 0 rbp (slot cPc)) at_pc
+    cold := jumpAbs cold coldAt leave
   return (b, cold, waiting)
 
 /-- How many bytes of translated runs the stretch at `base` (of a program of `count` instructions) holds. -/
@@ -837,10 +930,35 @@ def prepare (cpu0 : Vector UInt64 cpuWords) (budget : UInt64) (heap inputLen : N
 
 /-- Says which stretch of the input (region 4) the translated code may use without asking: `size`
 bytes from offset `low`, to read, or to read and write. Anything else there goes to the interpreter,
-which knows where each account's data ends, and then moves the stretch. -/
-def window (cpu : Vector UInt64 cpuWords) (heap : Nat) (stretch : Nat × Nat × Bool) : Vector UInt64 cpuWords :=
+which knows where each account's data ends, and then moves the stretch. The spares are emptied: they may
+no longer be right (a program called may have changed the accounts). -/
+def window (cpu0 : Vector UInt64 cpuWords) (heap : Nat) (stretch : Nat × Nat × Bool) : Vector UInt64 cpuWords := Id.run do
   let (low, size, writable) := stretch
-  reaches ((cpu.set (cLow + 4) low.toUInt64 (by decide)).set (cOffset + 4) ((Sbpf.stackBytes + heap).toUInt64 + low.toUInt64) (by decide))
-    4 size writable (by decide)
+  let mut cpu := reaches ((cpu0.set (cLow + 4) low.toUInt64 (by decide)).set (cOffset + 4)
+    ((Sbpf.stackBytes + heap).toUInt64 + low.toUInt64) (by decide)) 4 size writable (by decide)
+  for hj : j in [0:3] do
+    for hk : k in [3:11] do
+      have : j < 3 := hj.upper
+      have : k < 11 := hk.upper
+      cpu := cpu.set (winAt j + k) 0 (by unfold winAt cWin cpuWords; omega)
+  return cpu
+
+/-- `window`, keeping the stretch in use and the spare before as the first two spares (the last is
+dropped): a program going back and forth between a few accounts finds them there. -/
+def moveTo (cpu0 : Vector UInt64 cpuWords) (heap : Nat) (stretch : Nat × Nat × Bool) : Vector UInt64 cpuWords := Id.run do
+  let mut cpu := cpu0
+  for hk : k in [0:11] do
+    have : k < 11 := hk.upper
+    cpu := cpu.set (winAt 2 + k) (cpu[winAt 1 + k]'(by unfold winAt cWin cpuWords; omega)) (by unfold winAt cWin cpuWords; omega)
+    cpu := cpu.set (winAt 1 + k) (cpu[winAt 0 + k]'(by unfold winAt cWin cpuWords; omega)) (by unfold winAt cWin cpuWords; omega)
+  cpu := cpu.set (winAt 0) (cpu[cLow + 4]'(by decide)) (by decide)
+  cpu := cpu.set (winAt 0 + 2) (cpu[cOffset + 4]'(by decide)) (by decide)
+  for hw : w in [0:4] do
+    have : w < 4 := hw.upper
+    cpu := cpu.set (winAt 0 + 3 + w) (cpu[cRead + 5 * w + 4]'(by unfold cRead cpuWords; omega)) (by unfold winAt cWin cpuWords; omega)
+    cpu := cpu.set (winAt 0 + 7 + w) (cpu[cWrite + 5 * w + 4]'(by unfold cWrite cpuWords; omega)) (by unfold winAt cWin cpuWords; omega)
+  let (low, size, writable) := stretch
+  return reaches ((cpu.set (cLow + 4) low.toUInt64 (by decide)).set (cOffset + 4)
+    ((Sbpf.stackBytes + heap).toUInt64 + low.toUInt64) (by decide)) 4 size writable (by decide)
 
 end Jit

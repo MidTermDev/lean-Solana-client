@@ -441,7 +441,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
           units := budget
           break
         if inInput && native != 0 then
-          regs := Jit.window regs heapSize (input.stretch (addr &&& 0xFFFFFFFF).toNat)
+          regs := Jit.moveTo regs heapSize (input.stretch (addr &&& 0xFFFFFFFF).toNat)
         if cls == 4 then
           regs := regs.set dst (loadAt p mem idx size)
         else
@@ -1175,7 +1175,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
           units := budget
           break
         if inInput && native != 0 then
-          regs := Jit.window regs heapSize (input.stretch (addr &&& 0xFFFFFFFF).toNat)
+          regs := Jit.moveTo regs heapSize (input.stretch (addr &&& 0xFFFFFFFF).toNat)
         if cls == 1 then
           regs := regs.set dst (loadAt p mem idx size)
         else
