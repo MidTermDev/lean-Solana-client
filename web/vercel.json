@@ -1,6 +1,14 @@
 {
   "rewrites": [
     {
+      "source": "/stake",
+      "destination": "https://amm.leanclient.app/stake.html"
+    },
+    {
+      "source": "/s/:path*",
+      "destination": "https://amm.leanclient.app/s/:path*"
+    },
+    {
       "source": "/api/summary.json",
       "destination": "/api/proxy?p=summary.json"
     },
