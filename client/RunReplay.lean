@@ -1153,17 +1153,19 @@ def Aside.empty : Aside := ⟨Array.emptyWithCapacity 64, Array.emptyWithCapacit
 
 /-- `a` with the answer to its next batch. -/
 def Aside.took (a : Aside) (data : ByteArray) : Aside := Id.run do
-  let idx := if h : a.next < a.sentIdx.size then a.sentIdx[a.next] else Array.emptyWithCapacity 0
-  let acc := if h : a.next < a.sentAcc.size then a.sentAcc[a.next] else Array.emptyWithCapacity 0
-  let mut doneIdx := a.doneIdx
-  let mut doneAcc := a.doneAcc
-  let mut doneHash := a.doneHash
+  -- (taken apart, so that what is added to does not copy: each array is in `a` alone)
+  let ⟨sentIdx, sentAcc, next, doneIdx0, doneAcc0, doneHash0⟩ := a
+  let idx := if h : next < sentIdx.size then sentIdx[next] else Array.emptyWithCapacity 0
+  let acc := if h : next < sentAcc.size then sentAcc[next] else Array.emptyWithCapacity 0
+  let mut doneIdx := doneIdx0
+  let mut doneAcc := doneAcc0
+  let mut doneHash := doneHash0
   for hk : k in [0:min idx.size acc.size] do
     have : k < min idx.size acc.size := hk.upper
     doneIdx := doneIdx.push (idx[k]'(by omega))
     doneAcc := doneAcc.push (acc[k]'(by omega))
     doneHash := doneHash.push (data.extract (2048 * k) (2048 * k + 2048))
-  return { a with next := (a.next.toUInt64 + 1).toNat, doneIdx := doneIdx, doneAcc := doneAcc, doneHash := doneHash }
+  return ⟨sentIdx, sentAcc, (next.toUInt64 + 1).toNat, doneIdx, doneAcc, doneHash⟩
 
 /-- Sends these accounts (with their places) to be hashed, if there is room. -/
 def Aside.send (a : Aside) (pool : Array Parallel.Worker) (idx : Array Nat) (accounts : Array Sbpf.Account) : IO Aside := do
@@ -1174,7 +1176,8 @@ def Aside.send (a : Aside) (pool : Array Parallel.Worker) (idx : Array Nat) (acc
   if h : 0 < pool.size then
     if message.size.toUInt64 + 64 < Parallel.messageMost then
       if ← pool[pool.size - 1].ask.push 0 message then
-        return { a with sentIdx := a.sentIdx.push idx, sentAcc := a.sentAcc.push accounts }
+        let ⟨sentIdx, sentAcc, next, doneIdx, doneAcc, doneHash⟩ := a
+        return ⟨sentIdx.push idx, sentAcc.push accounts, next, doneIdx, doneAcc, doneHash⟩
   return a
 
 /-- Takes an answer if one has come. -/
