@@ -733,17 +733,17 @@ def Bank.process (bank : Bank) (tx : Tx.Transaction) (verify : Bool) : Receipt :
         let data := Sbpf.storeAt account.data (account.data.size - 2) 2 i.toUInt64
         st := { st with accounts := st.accounts.set sysvarAt { account with data := data } }
       if program == ed25519Program then
-        st := { st with trace := st.trace.push ⟨1, program, metas, ix.data⟩ }
+        st := { st with trace := st.trace.push ⟨1, program, metas, ix.data, 0⟩ }
         let result := verifyEd25519 datas i
         if result != 0 then
           error := s!"InstructionError({i}, Custom({result - 1}))"
       else if program == secp256k1Program then
-        st := { st with trace := st.trace.push ⟨1, program, metas, ix.data⟩ }
+        st := { st with trace := st.trace.push ⟨1, program, metas, ix.data, 0⟩ }
         let result := verifySecp256k1 datas i
         if result != 0 then
           error := s!"InstructionError({i}, Custom({result - 1}))"
       else if program == secp256r1Program then
-        st := { st with trace := st.trace.push ⟨1, program, metas, ix.data⟩ }
+        st := { st with trace := st.trace.push ⟨1, program, metas, ix.data, 0⟩ }
         let result := verifySecp256r1 datas i
         if result != 0 then
           error := s!"InstructionError({i}, Custom({result - 1}))"

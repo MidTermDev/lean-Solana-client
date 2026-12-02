@@ -10,6 +10,7 @@ An optional tile that answers HTTP on a socket the supervisor opened:
     GET /summary.json   totals and breakdowns
     GET /nodes.json     the same plus every node
     GET /metrics        Prometheus text format
+    GET /programs.json  where the executor's time goes, by program (`STATE/replay/programs.json`)
     GET /               a short index
 
 One connection at a time, one request per connection. It reads the shared
@@ -21,7 +22,8 @@ def httpIndex : String :=
   "lean-solana-client\n\n" ++
   "  /summary.json   totals and the client/version breakdown\n" ++
   "  /nodes.json     the same, plus every node seen in gossip\n" ++
-  "  /metrics        Prometheus metrics\n"
+  "  /metrics        Prometheus metrics\n" ++
+  "  /programs.json  where the executor (leansol replay --live) spends its time, by program\n"
 
 def httpTile (sh : Shared) (cfg : Config) : IO Unit := do
   -- (one request at a time; the largest answer is the list of every node)
@@ -44,6 +46,10 @@ def httpTile (sh : Shared) (cfg : Config) : IO Unit := do
       resp := Http.response "200 OK" "application/json" 10 (← Export.json sh cfg true).toUTF8
     else if Http.isPath path "/metrics" then
       resp := Http.response "200 OK" "text/plain; version=0.0.4; charset=utf-8" 2 (← Export.prometheus sh cfg).toUTF8
+    else if Http.isPath path "/programs.json" && cfg.stateDir != "" then
+      let b ← Sys.readFile s!"{cfg.stateDir}/replay/programs.json" 0x100000
+      if b.size != 0 then
+        resp := Http.response "200 OK" "application/json" 60 b
     else if Http.isPath path "/" then
       resp := Http.response "200 OK" text 60 httpIndex.toUTF8
     else if path.size == 0 then

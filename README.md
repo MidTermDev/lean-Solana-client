@@ -200,6 +200,7 @@ $ curl -s localhost:9184/nodes.json | jq .nodeCount
 | `/metrics` | Prometheus text format: counters, the chain tip, `leansol_nodes_by_client{client=…}`, `leansol_nodes_by_version{version=…}`, `leansol_records_total{type=…}` |
 | `/summary.json` | totals and the client/version breakdown: a kilobyte or so, cheap to poll |
 | `/nodes.json` | the same plus every node: the document `--json` prints, generated on request |
+| `/programs.json` | with `--state`, where `leansol replay --live` on the same state spends its workers' time, by program (rewritten each minute): calls, compute units, time split into hot (machine code already translated) and cold (runs translated as they first ran) |
 
 It listens on `127.0.0.1` unless you say otherwise (`--metrics 0.0.0.0:9184`). There is no authentication or TLS, so put it behind something if you expose it. A scrape config is one line: `- targets: ['localhost:9184']`.
 

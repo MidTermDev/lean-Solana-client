@@ -901,6 +901,8 @@ structure Frame where
   program : ByteArray
   metas : Array Meta
   data : ByteArray
+  /-- the units it took, the programs it called included (set as it returns) -/
+  units : UInt64
   deriving Inhabited
 
 /-- The programs that exist, and the world they run in. -/
@@ -941,6 +943,11 @@ structure State where
   trace : Array Frame
   deriving Inhabited
 
+/-- `st` with frame `i` given the units taken since `before`. -/
+def State.spent (st : State) (i : Nat) (before : UInt64) : State :=
+  let ⟨accounts, units, logs, returnData, status, r0, detail, trace⟩ := st
+  ⟨accounts, units, logs, returnData, status, r0, detail,
+    if h : i < trace.size then trace.set i { trace[i] with units := units - before } h else trace⟩
 
 @[inline] def zeros (b : ByteArray) (n : Nat) : ByteArray := Fast.pushZeros b n
 

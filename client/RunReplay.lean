@@ -2306,7 +2306,7 @@ def main : IO Unit := do
     -- (every answer ring wakes the one waiter the executor sleeps on)
     let waiter ← Ipc.Waiter.create
     -- (and one more, which hashes accounts as each block goes: see `step`)
-    for _ in [0:workerCount + 1] do
+    for wi in [0:workerCount + 1] do
       let ask ← Ipc.Ring.createLazy 4 (Parallel.messageMost + 4096) (← Ipc.Waiter.create)
       let hear ← Ipc.Ring.createLazy 4 (Parallel.messageMost + 4096) waiter
       let pid ← Sys.fork
@@ -2316,7 +2316,7 @@ def main : IO Unit := do
           Sys.close fd
         for fd in hearChecker do
           Sys.close fd
-        Parallel.worker ask hear
+        Parallel.worker ask hear s!"{stateDir}/replay/programs-{wi}.bin"
         Sys.exit 0
       if Sys.isErr pid then
         fail "cannot start a process to run transactions"
@@ -2450,6 +2450,8 @@ def main : IO Unit := do
         announce sock votes stateDir manifest e.epoch
         announced := announced.push e.epoch
   let mut announcedAt ← Sys.nowMs
+  let usageSince ← Sys.nowMs
+  let mut usageWritten := usageSince
   let (nodeIp, nodePort) := RunBlock.parseAddr node
   -- the cluster's newest slot, as the node last said; when each slot's block was last asked for
   let mut tip : UInt64 := 0
@@ -2640,6 +2642,13 @@ def main : IO Unit := do
       for e in announced do
         if e >= epochOf final.manifest final.slot then
           tell sock votes (signersEvent e)
+    -- (where the workers' time went, by program, each minute: the node serves it at /programs.json)
+    if workerCount != 0 && (← Sys.nowMs) - usageWritten >= 60000 then
+      usageWritten ← Sys.nowMs
+      let mut files : Array String := Array.emptyWithCapacity workerCount
+      for wi in [0:workerCount] do
+        files := files.push s!"{stateDir}/replay/programs-{wi}.bin"
+      let _ ← Sys.writeFileAtomic s!"{stateDir}/replay/programs.json" (← Parallel.usageJson files usageSince usageWritten 300).toUTF8
     -- ---- the next final block
     let mut chosen := Sbpf.notFound
     if live then

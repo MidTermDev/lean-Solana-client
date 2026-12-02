@@ -440,8 +440,182 @@ def noteHolders (holders0 : Array UInt64) (mine : Array Nat) (owns : Array Bool)
 /-- How many bytes of translated machine code a worker keeps. -/
 def codeBudget : Nat := 268435456
 
-/-- A worker: takes a block's settings and transactions to run, until the executor ends. -/
-def worker (ask hear : Ipc.Ring) : IO Unit := do
+-- ------------------------------------------------------------------------- where the time goes
+
+/-- Where each worker's time went, by program: its calls (calls between programs included), its own units
+(less those of the programs it called), and nanoseconds: each transaction's time split among its programs by
+their own units, `cold` where the program's machine code grew in it (runs translated as they first ran),
+`hot` where all it ran had been translated before. `fill` is the size of its machine code then, `about`
+its instruction count, sBPF version and whether it has machine code at all (count << 16 | version << 8 | 1). -/
+structure Usage where
+  keys : Array ByteArray
+  slots : Array Nat
+  calls : Array UInt64
+  units : Array UInt64
+  hot : Array UInt64
+  cold : Array UInt64
+  fill : Array UInt64
+  about : Array UInt64
+  txs : UInt64
+  ns : UInt64
+
+def Usage.empty : Usage :=
+  ⟨Array.emptyWithCapacity 1024, Array.replicate 16384 0, Array.emptyWithCapacity 1024, Array.emptyWithCapacity 1024,
+    Array.emptyWithCapacity 1024, Array.emptyWithCapacity 1024, Array.emptyWithCapacity 1024, Array.emptyWithCapacity 1024, 0, 0⟩
+
+/-- The place of `key` among `slots` (an open-addressed table of indexes into `keys`, one more), and its
+index (`keys.size` if it is not there). -/
+def usageAt (slots : Array Nat) (keys : Array ByteArray) (key : ByteArray) : Nat × Nat := Id.run do
+  let mask := slots.size - 1
+  let mut i := (Wire.u64 key 0 * (0x9E3779B97F4A7C15 : UInt64) >>> 20).toNat &&& mask
+  for _ in [0:slots.size] do
+    let e := if h : i < slots.size then slots[i] else 0
+    if e == 0 then
+      return (i, keys.size)
+    if h : e - 1 < keys.size then
+      if keys[e - 1] == key then
+        return (i, e - 1)
+    i := (i + 1) &&& mask
+  return (i, keys.size)
+
+@[inline] def valueAt (a : Array UInt64) (i : Nat) : UInt64 := if h : i < a.size then a[i] else 0
+
+@[inline] def addAt (a : Array UInt64) (i : Nat) (v : UInt64) : Array UInt64 :=
+  if h : i < a.size then a.set i (a[i] + v) h else a
+
+/-- Adds a transaction that ran `frames` in `ns` nanoseconds on machine `m` (as it left it). -/
+def Usage.add (u : Usage) (frames : Array Sbpf.Frame) (m : Sbpf.Machine) (ns : UInt64) : Usage := Id.run do
+  let ⟨keys0, slots0, calls0, units0, hot0, cold0, fill0, about0, txs, total0⟩ := u
+  let mut keys := keys0
+  let mut slots := slots0
+  let mut calls := calls0
+  let mut units := units0
+  let mut hot := hot0
+  let mut cold := cold0
+  let mut fill := fill0
+  let mut about := about0
+  let mut total : UInt64 := 0
+  for f in frames do
+    if f.depth == 1 then
+      total := total + f.units
+  for hi : i in [0:frames.size] do
+    let f := frames[i]
+    -- (its own units: less those of the frames one deeper that follow it, up to the next that is not deeper)
+    let mut own := f.units
+    let mut inside := true
+    for hj : j in [i + 1:frames.size] do
+      let g := frames[j]
+      if inside && g.depth <= f.depth then
+        inside := false
+      if inside && g.depth == f.depth + 1 then
+        own := own - min own g.units
+    let (place, found) := usageAt slots keys f.program
+    let mut k := found
+    if k == keys.size && keys.size < 12000 then
+      slots := if h : place < slots.size then slots.set place (keys.size + 1) h else slots
+      keys := keys.push f.program
+      calls := calls.push 0
+      units := units.push 0
+      hot := hot.push 0
+      cold := cold.push 0
+      fill := fill.push 0
+      about := about.push 0
+    let share := if total != 0 then ns * own / total else ns / frames.size.toUInt64
+    let at_ := m.find f.program
+    let mut now : UInt64 := 0
+    let mut info : UInt64 := 0
+    if h : at_ < m.programs.size then
+      let p := m.programs[at_]
+      let base := p.native - Jit.entryAt.toUInt64
+      -- (the bytes of its runs, and of their ways out, translated so far)
+      now := if p.native != 0 then Fast.codeRead base - (Jit.startOf p.count).toUInt64 + Fast.codeRead (base + 8) - (Jit.coldOf p.count).toUInt64 else 0
+      info := (p.count.toUInt64 <<< 16) ||| (p.version.toUInt64 <<< 8) ||| (if p.native != 0 then 1 else 0)
+    let grew := if h : k < fill.size then fill[k] != now else false
+    calls := addAt calls k 1
+    units := addAt units k own
+    if grew then
+      cold := addAt cold k share
+    else
+      hot := addAt hot k share
+    fill := if h : k < fill.size then fill.set k now h else fill
+    about := if h : k < about.size then about.set k info h else about
+  return ⟨keys, slots, calls, units, hot, cold, fill, about, txs + 1, total0 + ns⟩
+
+/-- `u` as bytes: the transactions and nanoseconds, then for each program its address and six numbers. -/
+def Usage.bytes (u : Usage) : ByteArray := Id.run do
+  let mut b := Wire.putU64 (Wire.putU64 (ByteArray.emptyWithCapacity (16 + 80 * u.keys.size)) u.txs) u.ns
+  for hk : k in [0:u.keys.size] do
+    b := b ++ u.keys[k]
+    for a in #[u.calls, u.units, u.hot, u.cold, u.fill, u.about] do
+      b := Wire.putU64 b (valueAt a k)
+  return b
+
+/-- `u` with another worker's (`Usage.bytes`) added. -/
+def Usage.merge (u : Usage) (b : ByteArray) : Usage := Id.run do
+  let ⟨keys0, slots0, calls0, units0, hot0, cold0, fill0, about0, txs, ns⟩ := u
+  let mut keys := keys0
+  let mut slots := slots0
+  let mut calls := calls0
+  let mut units := units0
+  let mut hot := hot0
+  let mut cold := cold0
+  let mut fill := fill0
+  let mut about := about0
+  for r in [0:(b.size - min b.size 16) / 80] do
+    let o := 16 + 80 * r
+    let key := b.extract o (o + 32)
+    let (place, found) := usageAt slots keys key
+    if found == keys.size && keys.size < 12000 then
+      slots := if h : place < slots.size then slots.set place (keys.size + 1) h else slots
+      keys := keys.push key
+      calls := calls.push 0
+      units := units.push 0
+      hot := hot.push 0
+      cold := cold.push 0
+      fill := fill.push 0
+      about := about.push 0
+    calls := addAt calls found (Wire.u64 b (o + 32))
+    units := addAt units found (Wire.u64 b (o + 40))
+    hot := addAt hot found (Wire.u64 b (o + 48))
+    cold := addAt cold found (Wire.u64 b (o + 56))
+    fill := if h : found < fill.size then fill.set found (max fill[found] (Wire.u64 b (o + 64))) h else fill
+    about := if h : found < about.size then about.set found (max about[found] (Wire.u64 b (o + 72))) h else about
+  return ⟨keys, slots, calls, units, hot, cold, fill, about, txs + Wire.u64 b 0, ns + Wire.u64 b 8⟩
+
+/-- The workers' files added up, as JSON: the `most` programs that took the most time, most first. -/
+def usageJson (files : Array String) (since now : UInt64) (most : Nat) : IO String := do
+  let mut u := Usage.empty
+  for f in files do
+    u := u.merge (← Sys.readFile f 0x4000000)
+  let mut taken : Array Bool := Array.replicate u.keys.size false
+  let mut out := "{\"about\": \"Where the executor's workers spent their time running transactions, by program, since `since` " ++
+    "(Unix seconds). A transaction's time is split among the programs it ran by their own compute units (less those of the " ++
+    "programs they called). cold: time in transactions in which the program's x86-64 code grew (its runs are translated " ++
+    "as they first run); hot: all it ran had been translated before. compiled false: it is interpreted.\",\n" ++
+    s!" \"since\": {since / 1000}, \"updated\": {now / 1000}, \"transactions\": {u.txs}, \"us\": {u.ns / 1000},\n \"programs\": ["
+  for n in [0:min most u.keys.size] do
+    let mut best := u.keys.size
+    let mut bestNs : UInt64 := 0
+    for hk : k in [0:u.keys.size] do
+      let t := valueAt u.hot k + valueAt u.cold k
+      if !(if h : k < taken.size then taken[k] else true) && (best == u.keys.size || t > bestNs) then
+        best := k
+        bestNs := t
+    if h : best < u.keys.size then
+      taken := if h2 : best < taken.size then taken.set best true h2 else taken
+      let units := valueAt u.units best
+      let about := valueAt u.about best
+      out := out ++ s!"{if n == 0 then "" else ","}\n  \{\"program\": \"{Base58.encode u.keys[best]}\", \"us\": {bestNs / 1000}, " ++
+        s!"\"hot_us\": {valueAt u.hot best / 1000}, \"cold_us\": {valueAt u.cold best / 1000}, \"calls\": {valueAt u.calls best}, \"cu\": {units}, " ++
+        s!"\"ns_per_cu\": {if units == 0 then 0 else bestNs / units}, \"compiled\": {about &&& 1 == 1}, \"sbpf\": {(about >>> 8) &&& 0xFF}, " ++
+        s!"\"instructions\": {about >>> 16}, \"machine_code_bytes\": {valueAt u.fill best}}"
+  return out ++ "\n ]}\n"
+
+/-- A worker: takes a block's settings and transactions to run, until the executor ends. Every 30 s it writes
+where its time went (`Usage`) to `usageFile`. -/
+def worker (ask hear : Ipc.Ring) (usageFile : String) : IO Unit := do
+  let mut usage := Usage.empty
+  let mut written ← Sys.nowUs
   let mut machine := Sbpf.Machine.create ⟨0, 0, 0, 0, 0⟩ 200000
   let mut heldKeys : Array ByteArray := Array.emptyWithCapacity 64
   let mut held : Array Sbpf.Account := Array.emptyWithCapacity 64
@@ -511,11 +685,17 @@ def worker (ask hear : Ipc.Ring) : IO Unit := do
           -- (an account it was to hold is not here: the executor is told, and nothing is run)
           send hear (ByteArray.empty.push 2)
         else
+          let started ← Sys.nowUs
           let tx := (Tx.parseAt raw 0).1
           let bank : Bank.Bank := (⟨machine, accounts, blockhash, 5000⟩ : Bank.Bank).withPrograms again true
           let receipt := bank.process tx false
           machine := { receipt.bank.machine with clock := machine.clock }
           send hear (answer receipt accounts)
+          let done ← Sys.nowUs
+          usage := usage.add receipt.frames machine (1000 * (done - started))
+          if done - written >= 30000000 then
+            written := done
+            let _ ← Sys.writeFileAtomic usageFile usage.bytes
           -- (each of its accounts is held for the block as it leaves it)
           for hk : k in [0:accounts.size] do
             let a := accounts[k]

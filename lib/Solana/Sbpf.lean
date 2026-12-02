@@ -253,7 +253,8 @@ partial def execute (m : Machine) (st0 : State) (programId : ByteArray) (metas :
     return refused st0 "MaxInstructionTraceLengthExceeded"
   if depth > maxInstructionDepth + (if Features.has m.features Features.cpiNesting8 then 4 else 0) then
     return st0.stop callDepthExceeded "programs called one another more levels deep than allowed"
-  let st0 := { st0 with trace := st0.trace.push ⟨depth, programId, metas, data⟩ }
+  let frame := st0.trace.size
+  let st0 := { st0 with trace := st0.trace.push ⟨depth, programId, metas, data, 0⟩ }
   if programId == systemProgram || programId == computeBudgetProgram || programId == loaderId || programId == loaderV1
       || programId == loaderV2 || programId == voteProgram || programId == zkProofProgram
       || (programId == Features.zkTokenProgram && Features.has m.features Features.zkToken) then
@@ -267,11 +268,11 @@ partial def execute (m : Machine) (st0 : State) (programId : ByteArray) (metas :
       else if programId == Features.zkTokenProgram then st0
       else refused (st0.charge (if programId == loaderV2 then 570 else 1140)) "UnsupportedProgramId"
     if after.units > m.budget then
-      return { after with units := m.budget, status := meterExceeded }
-    return after
+      return { after with units := m.budget, status := meterExceeded }.spent frame st0.units
+    return after.spent frame st0.units
   let which := m.find programId
   if h : which < m.programs.size then
-    return runProgram m st0 (m.programs[which]'h) programId metas data depth
+    return (runProgram m st0 (m.programs[which]'h) programId metas data depth).spent frame st0.units
   else
     return st0.stop unknownProgram (Base58.encode programId)
 
