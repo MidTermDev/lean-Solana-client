@@ -1130,6 +1130,142 @@ def changesProgram (a : Sbpf.Account) : Bool :=
 /-- How many bytes of programs' translated machine code are kept. -/
 def codeBudget : Nat := 268435456
 
+/-- Accounts hashed aside while a block runs, on the last worker (`step`): the batches sent and not yet
+answered (from `next` on: each account's place in the block's `touched`, and the account as hashed), and
+those answered (the place, the account, its hash). -/
+structure Aside where
+  sentIdx : Array (Array Nat)
+  sentAcc : Array (Array Sbpf.Account)
+  next : Nat
+  doneIdx : Array Nat
+  doneAcc : Array Sbpf.Account
+  doneHash : Array ByteArray
+
+def Aside.empty : Aside := ⟨Array.emptyWithCapacity 64, Array.emptyWithCapacity 64, 0, Array.emptyWithCapacity 2048,
+  Array.emptyWithCapacity 2048, Array.emptyWithCapacity 2048⟩
+
+/-- `a` with the answer to its next batch. -/
+def Aside.took (a : Aside) (data : ByteArray) : Aside := Id.run do
+  let idx := if h : a.next < a.sentIdx.size then a.sentIdx[a.next] else Array.emptyWithCapacity 0
+  let acc := if h : a.next < a.sentAcc.size then a.sentAcc[a.next] else Array.emptyWithCapacity 0
+  let mut doneIdx := a.doneIdx
+  let mut doneAcc := a.doneAcc
+  let mut doneHash := a.doneHash
+  for hk : k in [0:min idx.size acc.size] do
+    have : k < min idx.size acc.size := hk.upper
+    doneIdx := doneIdx.push (idx[k]'(by omega))
+    doneAcc := doneAcc.push (acc[k]'(by omega))
+    doneHash := doneHash.push (data.extract (2048 * k) (2048 * k + 2048))
+  return { a with next := (a.next.toUInt64 + 1).toNat, doneIdx := doneIdx, doneAcc := doneAcc, doneHash := doneHash }
+
+/-- Sends these accounts (with their places) to be hashed, if there is room. -/
+def Aside.send (a : Aside) (pool : Array Parallel.Worker) (idx : Array Nat) (accounts : Array Sbpf.Account) : IO Aside := do
+  let mut inputs : Array ByteArray := Array.emptyWithCapacity accounts.size
+  for x in accounts do
+    inputs := inputs.push (LtHash.accountInput x.lamports x.data x.executable x.owner x.key)
+  let message := Parallel.hashMessage inputs 0 inputs.size
+  if h : 0 < pool.size then
+    if message.size.toUInt64 + 64 < Parallel.messageMost then
+      if ← pool[pool.size - 1].ask.push 0 message then
+        return { a with sentIdx := a.sentIdx.push idx, sentAcc := a.sentAcc.push accounts }
+  return a
+
+/-- Takes an answer if one has come. -/
+def Aside.poll (a : Aside) (pool : Array Parallel.Worker) : IO Aside := do
+  if h : a.next < a.sentIdx.size ∧ 0 < pool.size then
+    match ← pool[pool.size - 1].hear.pop with
+    | none => return a
+    | some m => return a.took m.data
+  return a
+
+/-- Waits for every answer. -/
+def Aside.drain (a0 : Aside) (pool : Array Parallel.Worker) : IO Aside := do
+  let mut a := a0
+  if h : 0 < pool.size then
+    let hear := pool[pool.size - 1].hear
+    while a.next < a.sentIdx.size do
+      let mut got ← Parallel.spinPop hear 20000
+      while got.isNone do
+        got ← hear.recv 1000
+      a := a.took (match got with | some x => x.data | none => ByteArray.empty)
+  return a
+
+/-- For each place `plan` gives, one more than the last transaction that may write it (0: none). -/
+def lastWriters (uses : Array (Array (ByteArray × Bool))) (places : Array (Array Nat)) (size : Nat) : Array UInt64 := Id.run do
+  let mut last : Array UInt64 := Array.replicate size 0
+  for hi : i in [0:uses.size] do
+    let mine := if h : i < places.size then places[i] else Array.emptyWithCapacity 0
+    for hj : j in [0:uses[i].size] do
+      if uses[i][j].2 then
+        let p := if h : j < mine.size then mine[j] else last.size
+        if h : p < last.size then
+          last := last.set p (i.toUInt64 + 1) h
+  return last
+
+/-- Whether transaction `t` is the last of its block that may write `key`. -/
+def writesLast (last : Array UInt64) (uses : Array (Array (ByteArray × Bool))) (places : Array (Array Nat)) (t : Nat) (key : ByteArray) : Bool := Id.run do
+  let mine := if h : t < places.size then places[t] else Array.emptyWithCapacity 0
+  let use := if h : t < uses.size then uses[t] else Array.emptyWithCapacity 0
+  for hj : j in [0:use.size] do
+    if use[j].1 == key then
+      let p := if h : j < mine.size then mine[j] else last.size
+      if h : p < last.size then
+        if last[p] == t.toUInt64 + 1 then
+          return true
+  return false
+
+/-- The lattice hash moved by what a block changed (`touched`, each as it was, with what it added to the
+hash before if that is on record): each account's present state hashed (by the workers of `pool`), unless it
+is still exactly as it was hashed while the block went (`aside`); each account's new hash noted in the world. -/
+def latticeMoved (world0 : World) (pool : Array Parallel.Worker) (sum0 : Array UInt64) (touched : Array Sbpf.Account)
+    (touchedHashes : Array ByteArray) (aside : Aside) : IO (World × Array UInt64) := do
+  let doneIdx := aside.doneIdx
+  let doneAcc := aside.doneAcc
+  let doneHash := aside.doneHash
+  let mut world := world0
+  let mut earlyAt : Array Nat := Array.replicate touched.size Sbpf.notFound
+  for hk : k in [0:doneIdx.size] do
+    let i := doneIdx[k]
+    if h : i < earlyAt.size then
+      earlyAt := earlyAt.set i k h
+  -- (the accounts as they are now are hashed together: sixteen chunks at a time, whoever's they are)
+  let mut nows : Array Sbpf.Account := Array.emptyWithCapacity touched.size
+  let mut inputs : Array ByteArray := Array.emptyWithCapacity touched.size
+  for hk : k in [0:touched.size] do
+    let was := touched[k]
+    let now ← world.get was.key
+    let e := if h : k < earlyAt.size then earlyAt[k] else Sbpf.notFound
+    let early := if h : e < doneAcc.size then (doneAcc[e]).key == now.key && same doneAcc[e] now
+      && (if h2 : e < doneHash.size then doneHash[e].size == 2048 else false) else false
+    if !early && e != Sbpf.notFound then
+      if h : k < earlyAt.size then
+        earlyAt := earlyAt.set k Sbpf.notFound h
+    nows := nows.push now
+    if now.lamports != 0 && !early then
+      inputs := inputs.push (LtHash.accountInput now.lamports now.data now.executable now.owner now.key)
+  let outs ← Parallel.hashAll pool inputs
+  let mut hashed : UInt64 := 0
+  let mut sumFile := LtHash.toFile sum0
+  -- (each account touched has its hash beside it, and each that holds lamports its root)
+  for hk : k in [0:min touched.size (min nows.size touchedHashes.size)] do
+    have : k < min touched.size (min nows.size touchedHashes.size) := hk.upper
+    let was := touched[k]'(by omega)
+    let now := nows[k]'(by omega)
+    let noted := touchedHashes[k]'(by omega)
+    let before := if noted.size == 2048 then noted
+      else LtHash.contribution was.lamports was.data was.executable was.owner was.key
+    let mut after := ByteArray.empty
+    let e := if h : k < earlyAt.size then earlyAt[k] else Sbpf.notFound
+    if now.lamports != 0 then
+      if h : e < doneHash.size then
+        after := doneHash[e]
+      else
+        after := outs.extract (2048 * hashed).toNat (2048 * hashed + 2048).toNat
+        hashed := hashed + 1
+    sumFile := LtHash.addToFile (LtHash.addToFile sumFile before true Fast.quick) after false Fast.quick
+    world := world.noteHash now.key after
+  return (world, LtHash.ofFile sumFile)
+
 -- (the official compiler needs more than its default time for a function this long)
 set_option maxHeartbeats 400000 in
 /-- Executes block `w` on its parent's chain `c`, over the final world, which it only reads. The chain it
@@ -1263,6 +1399,13 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   let (deps, places, firsts) := Parallel.plan planUses
   let writesTable := Parallel.tableWriters planUses places (lookupCounts block.transactions) firsts.size
   let (waits, unlocks, free) := Parallel.order deps
+  -- (with workers, the last of them runs no transactions: it hashes, as the block goes, each account that
+  -- no later transaction may change (`lastWriter`, one more than the last that may write at each place);
+  -- what it sent back is used at the end if the account is then still as it was hashed)
+  let txWorkers := if parallel && pool.size >= 2 then pool.size - 1 else pool.size
+  let hashing := parallel && pool.size >= 2
+  let lastWriter := if hashing then lastWriters planUses places firsts.size else Array.emptyWithCapacity 0
+  let mut aside := Aside.empty
   -- (how many each waits for still, those free to go (in order), those whose answer came, and those too large
   -- to send; which workers hold each account as the last sent that may change it leaves it (a bit each), where
   -- each went (`Parallel.idle`, ...), and for each worker those that may follow what it has in hand)
@@ -1346,7 +1489,7 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
           break
         -- to each worker: one that may follow what it has in hand (`Parallel.follows`), while it has fewer than
         -- `Parallel.depth`; or, when it has none, the earliest free to go
-        for wi in [0:pool.size] do
+        for wi in [0:txWorkers] do
           let mut more := true
           while more do
             more := false
@@ -1425,6 +1568,9 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
                 arrived := arrived.push v
                 pool := if hp : wi < pool.size then pool.set wi { x with queue := Parallel.removeAt x.queue 0 } hp else pool
                 heard := true
+        -- (the hashes of a batch that came back)
+        if hashing then
+          aside ← aside.poll pool
         -- (an answer is looked for a while before sleeping: waking takes longer than a transaction often does)
         if !heard && tooLarge.size == 0 then
           for _ in [0:20000] do
@@ -1472,6 +1618,8 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     if answered.size != 0 && Wire.u8 answered 0 == 2 then
       -- (what the workers still have in hand is waited for, so that the next block starts with nothing left)
       let mut drained : Array Parallel.Worker := Array.emptyWithCapacity pool.size
+      if hashing then
+        aside ← aside.drain pool
       for x in pool do
         for _ in x.queue do
           let mut got : Option Ipc.Msg := none
@@ -1536,6 +1684,8 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
         changes := changes.push (accounts[named + k]'(by omega), now)
     let mut again := false
     let mut forget := false
+    let mut batchIdx : Array Nat := Array.emptyWithCapacity 8
+    let mut batchAcc : Array Sbpf.Account := Array.emptyWithCapacity 8
     for change in changes do
       let was := change.1
       let now := change.2
@@ -1545,6 +1695,9 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
           touched := touched.push was
           touchedHashes := touchedHashes.push (world.hashOf was.key)
         world := world.keep now true
+        if hashing && now.lamports != 0 && writesLast lastWriter planUses places t now.key then
+          batchIdx := batchIdx.push (Sbpf.accountAt touchedSlots touched now.key)
+          batchAcc := batchAcc.push now
         if now.owner == Bank.stakeProgram then
           world := world.staked now.key
         if parallel && (changesProgram was || changesProgram now) then
@@ -1552,6 +1705,8 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
             again := true
           else
             forget := true
+    if hashing && batchIdx.size != 0 then
+      aside ← aside.send pool batchIdx batchAcc
     -- (a program of the upgradeable loader changed: it is registered again from what the transaction left, as
     -- `Bank.process` does, and every worker is sent it again before it next runs it. One of the older loaders'
     -- changed: every worker forgets every program before its next transaction, and is sent them again. What a
@@ -1648,6 +1803,9 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
           if left == 0 && (if ho : v < onWorker.size then onWorker[v] else 0) == Parallel.idle then
             ready := Parallel.insertSorted ready v
       chained := Parallel.offer chained freed deps onWorker writesTable
+  -- (the hashes still to come back)
+  if hashing then
+    aside ← aside.drain pool
   -- ---- the block's end
   -- (a leader's block: its blockhash is that of the entries sent, and it is made now, within the bounds)
   let nowUs ← Sys.nowUs
@@ -1673,6 +1831,7 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     return ⟨c, s!"its footer rewards slot {certs.rewardSlot}, which is not eight slots back", 0, 0, Array.emptyWithCapacity 0, noStream, pool⟩
   -- (the vote accounts it credits, and for each the account and its state as the footer leaves it)
   let mut voteKeys : Array ByteArray := Array.emptyWithCapacity 1024
+  let mut voteSlots : Array UInt64 := Array.replicate 4096 0
   let mut votes : Array (Sbpf.Account × Alpenglow.VoteState) := Array.emptyWithCapacity 1024
   let mut leaderReward : UInt64 := 0
   let mut leaderCredited := "nobody"
@@ -1701,12 +1860,13 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
       for hr : rank in [0:ranked.size] do
         if Alpenglow.namedByAny (if pass == 0 then certs.rewardBits else certs.finalBits) rank then
           let v := ranked[rank]'hr.upper
-          let mut at_ := keyIndex voteKeys v.vote
+          let mut at_ := Sbpf.keyAt voteSlots voteKeys v.vote
           if at_ == Sbpf.notFound then
             let account ← world.get v.vote
             let parsed := Alpenglow.VoteState.parse account.data
             if account.owner == Bank.voteProgram && parsed.ok then
               at_ := votes.size
+              voteSlots := Sbpf.keyLink voteSlots voteKeys v.vote votes.size
               voteKeys := voteKeys.push v.vote
               votes := votes.push (account, parsed)
           if hv : at_ < votes.size then
@@ -1724,7 +1884,7 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   -- the leader is credited the other half of every reward
   if certs.rewardSlot != 0 && leaderReward != 0 then
     let leaderVote := LeaderSchedule.leaderAt leaderVotes slot
-    let mut at_ := keyIndex voteKeys leaderVote
+    let mut at_ := Sbpf.keyAt voteSlots voteKeys leaderVote
     if at_ == Sbpf.notFound && leaderVote.size == 32 then
       let account ← world.get leaderVote
       let parsed := Alpenglow.VoteState.parse account.data
@@ -1800,33 +1960,9 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     processed := processed.push cached
   let usFooter := (← Sys.nowUs) - mark
   mark ← Sys.nowUs
-  -- ---- the lattice hash moves by exactly what changed
-  -- (the accounts as they are now are hashed together: sixteen chunks at a time, whoever's they are)
-  let mut nows : Array Sbpf.Account := Array.emptyWithCapacity touched.size
-  let mut inputs : Array ByteArray := Array.emptyWithCapacity touched.size
-  for was in touched do
-    let now ← world.get was.key
-    nows := nows.push now
-    if now.lamports != 0 then
-      inputs := inputs.push (LtHash.accountInput now.lamports now.data now.executable now.owner now.key)
-  let outs ← Parallel.hashAll (if parallel then pool else Array.emptyWithCapacity 0) inputs
-  let mut hashed : UInt64 := 0
-  let mut sumFile := LtHash.toFile c.sum
-  -- (each account touched has its hash beside it, and each that holds lamports its root)
-  for hk : k in [0:min touched.size (min nows.size touchedHashes.size)] do
-    have : k < min touched.size (min nows.size touchedHashes.size) := hk.upper
-    let was := touched[k]'(by omega)
-    let now := nows[k]'(by omega)
-    let noted := touchedHashes[k]'(by omega)
-    let before := if noted.size == 2048 then noted
-      else LtHash.contribution was.lamports was.data was.executable was.owner was.key
-    let mut after := ByteArray.empty
-    if now.lamports != 0 then
-      after := outs.extract (2048 * hashed).toNat (2048 * hashed + 2048).toNat
-      hashed := hashed + 1
-    sumFile := LtHash.addToFile (LtHash.addToFile sumFile before true Fast.quick) after false Fast.quick
-    world := world.noteHash now.key after
-  let sum := LtHash.ofFile sumFile
+  -- ---- the lattice hash moves by exactly what changed (`latticeMoved`)
+  let (moved, sum) ← latticeMoved world (if parallel then pool else Array.emptyWithCapacity 0) c.sum touched touchedHashes aside
+  world := moved
   if o.lines then
     for was in touched do
       let now ← world.get was.key
@@ -2141,7 +2277,8 @@ def main : IO Unit := do
   if workerCount != 0 then
     -- (every answer ring wakes the one waiter the executor sleeps on)
     let waiter ← Ipc.Waiter.create
-    for _ in [0:workerCount] do
+    -- (and one more, which hashes accounts as each block goes: see `step`)
+    for _ in [0:workerCount + 1] do
       let ask ← Ipc.Ring.createLazy 4 (Parallel.messageMost + 4096) (← Ipc.Waiter.create)
       let hear ← Ipc.Ring.createLazy 4 (Parallel.messageMost + 4096) waiter
       let pid ← Sys.fork
