@@ -217,15 +217,22 @@ def Worker.request (w : Worker) (m : Sbpf.Machine) (tx blockhash : ByteArray) (a
   let w2 := if register.size != 0 then w.withPrograms programs else w
   return ({ w2 with held := held, forget := false }, txMessage w.forget tx blockhash out how register)
 
+/-- Where the account at `key` is among `accounts`: at `hint` if it is there, as it nearly always is (an
+account stays where it was unless one before it closed), else wherever it is. -/
+def findNear (accounts : Array Sbpf.Account) (key : ByteArray) (hint : Nat) : Nat :=
+  if h : hint < accounts.size then (if accounts[hint].key == key then hint else Bank.find accounts key)
+  else Bank.find accounts key
+
 /-- A worker's answer: whether the transaction was charged, why it failed, its fee, units, limit and loaded
 bytes, and the accounts it changed. -/
 def answer (r : Bank.Receipt) (before : Array Sbpf.Account) : ByteArray := Id.run do
   let mut b := Wire.putU64 (Wire.putU64 (Wire.putU64 (Wire.putU64 (putBytes (ByteArray.empty.push (if r.charged then 1 else 0)) r.error.toUTF8)
     r.fee) r.units) r.limit) r.loaded
   let mut changed : Array Sbpf.Account := Array.emptyWithCapacity 8
-  for a in before do
+  for hk : k in [0:before.size] do
+    let a := before[k]
     -- (an account no longer among them was closed: it is absent now)
-    let found := Bank.find r.bank.accounts a.key
+    let found := findNear r.bank.accounts a.key k
     let now := if h : found < r.bank.accounts.size then r.bank.accounts[found] else absent a.key
     if !(same a now) then
       changed := changed.push now
@@ -510,8 +517,9 @@ def worker (ask hear : Ipc.Ring) : IO Unit := do
           machine := { receipt.bank.machine with clock := machine.clock }
           send hear (answer receipt accounts)
           -- (each of its accounts is held for the block as it leaves it)
-          for a in accounts do
-            let found := Bank.find receipt.bank.accounts a.key
+          for hk : k in [0:accounts.size] do
+            let a := accounts[k]
+            let found := findNear receipt.bank.accounts a.key k
             let now := if h : found < receipt.bank.accounts.size then receipt.bank.accounts[found] else absent a.key
             let (s2, h2) := cachePut slots holding now
             slots := s2
@@ -550,23 +558,28 @@ def plan (uses : Array (Array (ByteArray × Bool))) : Array (Array Nat) × Array
   let mut firsts : Array ByteArray := Array.replicate cap.toNat ByteArray.empty
   let mut out : Array (Array Nat) := Array.emptyWithCapacity uses.size
   let mut places : Array (Array Nat) := Array.emptyWithCapacity uses.size
+  -- (for each transaction, the last that found it among what it waits for, one more: each is entered once)
+  let mut stamp : Array UInt64 := Array.replicate uses.size 0
   for h : i in [0:uses.size] do
     let mut deps : Array Nat := Array.emptyWithCapacity 4
+    let mark := i.toUInt64 + 1
     -- (what it waits for is read before it is entered: an account named twice must not make it wait for itself)
     for use in uses[i] do
       let at_ := slotOf keys (Wire.u64 use.1 0 ||| 1)
       if h : at_ < writer.size ∧ at_ < readers.size then
         let w := writer[at_]'h.1
-        let mut from_ : Array Nat := if use.2 then readers[at_]'h.2 else Array.emptyWithCapacity 0
+        if use.2 then
+          for d in readers[at_]'h.2 do
+            if hs : d < stamp.size then
+              if stamp[d] != mark then
+                stamp := stamp.set d mark hs
+                deps := deps.push d
         if w != 0 then
-          from_ := from_.push (w - 1).toNat
-        for d in from_ do
-          let mut known := false
-          for e in deps do
-            if e == d then
-              known := true
-          if !known then
-            deps := deps.push d
+          let d := (w - 1).toNat
+          if hs : d < stamp.size then
+            if stamp[d] != mark then
+              stamp := stamp.set d mark hs
+              deps := deps.push d
     let mut mine : Array Nat := Array.emptyWithCapacity uses[i].size
     for use in uses[i] do
       let k := Wire.u64 use.1 0 ||| 1
