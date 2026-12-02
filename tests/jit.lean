@@ -257,6 +257,52 @@ def randomProgramV2 (seed : UInt64) (n : Nat) : ByteArray := Id.run do
   b := ins b 0xb7 0 0 0 0
   return ins b 0x95 0 0 0 0
 
+/-- Programs that copy, fill and compare memory by system call, at addresses and lengths that are often
+fine and sometimes not (past a region's end, overlapping, nowhere, nothing at all): the calls are marked as
+such by hand, as a program's file would name them. -/
+def memLengths : Array UInt64 := #[0, 1, 3, 8, 16, 33, 250, 300, 999, 1200, 2048, 2600, 5000, 64, 7, 100]
+
+def memRoom (s len size : UInt64) : UInt64 := if len < size then (s >>> 8) % (size - len) else 0
+
+def memPointer (s len : UInt64) : UInt64 :=
+  let k := s % 16
+  if k < 4 then dataAddress + memRoom s len 2048
+  else if k < 8 then heapAddress + memRoom s len 32768
+  else if k < 11 then Sbpf.stackStart + (4096 : UInt64) - len - (8 : UInt64) * ((s >>> 8) % 100)
+  else if k < 13 then codeAddress + memRoom s len 400
+  else if k == 13 then dataAddress + (2040 : UInt64) + (s >>> 8) % 20
+  else if k == 14 then (s >>> 3)
+  else Sbpf.inputStart + (s >>> 8) % 120
+
+def randomMemProgram (seed : UInt64) (n : Nat) : ByteArray × Array UInt64 := Id.run do
+  let mut s := step (seed + 99)
+  let mut b := ByteArray.emptyWithCapacity 4096
+  let mut marks : Array UInt64 := Array.emptyWithCapacity 64
+  b := wideConstant b 9 dataAddress
+  for _ in [0:n] do
+    s := step s
+    let r := s >>> 11
+    s := step s
+    let len := if (s >>> 40) % 6 == 0 then memLengths[(s % 16).toNat]! else (s >>> 20) % 300
+    b := wideConstant b 3 len
+    for g in [1:5] do
+      if g != 3 then
+        s := step s
+        b := wideConstant b g.toUInt64 (memPointer s (if g == 4 then 4 else len))
+    if r % 5 == 0 then
+      -- (now and then a copy within one place, which may overlap)
+      b := ins b 0xbf 2 1 0 0
+      b := ins b 0x07 2 0 0 ((r >>> 4) % 40)
+    marks := marks.push ((b.size / 8).toUInt64 + 1)
+    b := ins b 0x85 0 0 0 0
+    marks := marks.push ((4 : UInt64) + (r >>> 8) % 4)
+    b := ins b 0x79 5 9 ((8 : UInt64) * ((r >>> 12) % 200)) 0
+    b := ins b 0x7b 9 0 ((1600 : UInt64) + (8 : UInt64) * ((r >>> 20) % 50)) 0
+  for g in [0:6] do
+    b := ins b 0x7b 9 g.toUInt64 (1900 + 8 * g.toUInt64) 0
+  b := ins b 0xb7 0 0 0 0
+  return (ins b 0x95 0 0 0 0, marks)
+
 def key (name : String) : ByteArray := Sha256.hash name.toUTF8
 
 def le64 (v : UInt64) : ByteArray := Wire.putU64 (ByteArray.emptyWithCapacity 8) v
@@ -330,6 +376,33 @@ def main : IO Unit := do
     digest2 := mix (mix digest2 outcome.toUTF8) (le64 st.units ++ le64 (mix 0 st.accounts[0]!.data))
   IO.println s!"1500 v2 programs: {succeeded2} finished; all outcomes, units and data together: {digest2}"
   IO.println s!"v2: machine code and interpreter differ on {differ2}; translated where it should be: {translated2}"
+  -- and the system calls on memory
+  let mut digest3 : UInt64 := 0xcbf29ce484222325
+  let mut succeeded3 := 0
+  let mut differ3 := 0
+  for k in [0:1500] do
+    let (code, marks) := randomMemProgram k.toUInt64 (3 + k % 12)
+    let parsed := Sbpf.parse (wrap code)
+    let mut syscalls := parsed.syscalls
+    for hm : m in [0:marks.size / 2] do
+      have : m < marks.size / 2 := hm.upper
+      let pc := (marks[2 * m]'(by omega)).toNat - 1
+      if h : pc < syscalls.size then
+        syscalls := syscalls.set pc (marks[2 * m + 1]'(by omega)) h
+    let program := ({ parsed with syscalls := syscalls } : Sbpf.Program).translated
+    let budget : UInt64 := if k % 4 != 3 then 4000 else 60 + (k.toUInt64 % 200)
+    let m := (Sbpf.Machine.create clock budget).add programId program
+    let st := Sbpf.process m accounts programId metas ByteArray.empty
+    let reference := if Fast.compiled then Sbpf.process { m with interpret := true } accounts programId metas ByteArray.empty else st
+    let outcome := Sbpf.outcome st
+    if outcome != Sbpf.outcome reference || st.units != reference.units || st.accounts[0]!.data != reference.accounts[0]!.data then
+      differ3 := differ3 + 1
+      IO.println s!"memory call program {k}: machine code says {outcome} after {st.units} units, the interpreter {Sbpf.outcome reference} after {reference.units}"
+    if st.status == Sbpf.finished then
+      succeeded3 := succeeded3 + 1
+    digest3 := mix (mix digest3 outcome.toUTF8) (le64 st.units ++ le64 (mix 0 st.accounts[0]!.data))
+  IO.println s!"1500 programs calling on memory: {succeeded3} finished; all outcomes, units and data together: {digest3}"
+  IO.println s!"memory calls: machine code and interpreter differ on {differ3}"
 
   -- The translation itself is plain Lean, so both compilers must write the same bytes.
   let (head, dispatch, leave) := Jit.entry 2 1

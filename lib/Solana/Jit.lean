@@ -139,7 +139,9 @@ theorem frame_lt (n : UInt64) : 16 ≤ frame n ∧ frame n + 5 < cpuWords := by
 -- ------------------------------------------------------------ x86-64, as much of it as is needed
 
 def rax : UInt64 := 0
+def rcx : UInt64 := 1
 def rdx : UInt64 := 2
+def rbx : UInt64 := 3
 def rbp : UInt64 := 5
 def rsi : UInt64 := 6
 def rdi : UInt64 := 7
@@ -279,7 +281,8 @@ def classOf (word : UInt64) (pc count : Nat) (syscall call : UInt64) (ver : UInt
     if opc == 0x05 || opc == 0x95 then 1
     else if opc == 0x8d then (if (if v3 then d else if v2 then s else imm32 &&& 15) > 9 then 2 else 1)
     else if opc == 0x85 then
-      if syscall != 0 || (v3 && s != 1) then 2
+      if syscall >= 4 && syscall <= 7 then 0
+      else if syscall != 0 || (v3 && s != 1) then 2
       else if callTarget word pc call v3 >= count.toUInt64 then 2
       else 1
     else if op == 0 || op == 0x80 || op == 0x90 || op > 0xd0 then 2
@@ -499,6 +502,174 @@ def entry (count : Nat) (roRegion : UInt64) : ByteArray × Nat × Nat := Id.run 
     b := (b.push 0x41).push (0x5F - r).toUInt8
   b := ((b.push 0x5D).push 0x5B).push 0xC3
   return (b, dispatch, leave)
+
+/-- Leaves in rax the machine address of `len` bytes (rcx, or `fixed` if not 0) at the sBPF address in rax,
+having checked that they can all be read (or written) in one region (or the stretch of the input in use),
+with rdx the region and `spare` used: the jumps taken when they cannot are returned (to be pointed at a way out). -/
+def range (b0 : ByteArray) (spare : UInt64) (fixed : UInt64) (write : Bool) : ByteArray × Array Nat := Id.run do
+  let mut b := b0
+  let mut fails : Array Nat := Array.emptyWithCapacity 4
+  b := rr b 1 0x89 rax rdx                                      -- mov rdx, rax
+  b := (rr b 1 0xC1 5 rdx).push 32                              -- shr rdx, 32: the region
+  b := (rr b 1 0x83 7 rdx).push 4
+  b := jumpIf b 7
+  fails := fails.push (b.size - 4)
+  b := rr b 0 0x89 rax rax                                      -- the offset in the region
+  b := rx b 1 0x2B rax rbp rdx 3 (slot cLow)
+  b := rx b 1 0x8B spare rbp rdx 3 (slot (if write then cWrite else cRead))   -- how many bytes there are
+  b := rr b 1 0x39 spare rax
+  b := jumpIf b 3
+  fails := fails.push (b.size - 4)
+  b := rr b 1 0x29 rax spare                                    -- how many from the offset on
+  if fixed != 0 then
+    b := ri b 1 7 spare fixed
+    b := jumpIf b 2
+  else
+    b := rr b 1 0x39 spare rcx
+    b := jumpIf b 7
+  fails := fails.push (b.size - 4)
+  b := rx b 1 0x03 rax rbp rdx 3 (slot cBase)
+  return (b, fails)
+
+/-- The units a copy, fill or comparison of rcx bytes costs (at least 10, a unit per 250 bytes), added to
+r15 if the budget allows: the jump taken if it does not is returned. -/
+def memCharge (b0 : ByteArray) : ByteArray × Nat := Id.run do
+  let mut b := rr b0 1 0x89 rcx rax
+  b := loadConstant b rdx 2199023256                            -- (x * this) >> 39 is x / 250, for x < 2^32
+  b := rr b 1 0x1AF rax rdx
+  b := (rr b 1 0xC1 5 rax).push 39
+  b := ri b 1 7 rax 10
+  b := jumpIf b 3
+  let enough := b.size - 4
+  b := loadConstant b rax 10
+  b := aim b enough b.size
+  b := rx b 1 0x8D rdx r15 rax 0 0                              -- lea rdx, [r15 + rax]
+  b := rm b 1 0x3B rdx rbp (slot cBudget)
+  b := jumpIf b 7
+  let over := b.size - 4
+  b := rr b 1 0x89 rdx r15
+  return (b, over)
+
+/-- Notes the highest byte written in the stack, if the region written (kept in `cpu[cTemp]`) is it: the
+byte before rdi. -/
+def stackWritten (b0 : ByteArray) (last : UInt64) : ByteArray := Id.run do
+  let mut b := rm b0 1 0x8B rdx rbp (slot cTemp)
+  b := ri b 0 7 rdx 2
+  b := jumpIf b 5
+  let other := b.size - 4
+  b := rm b 1 0x8D rax last (0 - 1)
+  b := rm b 1 0x3B rax rbp (slot cStackTop)
+  b := jumpIf b 6
+  let lower := b.size - 4
+  b := rm b 1 0x89 rax rbp (slot cStackTop)
+  return aim (aim b other b.size) lower b.size
+
+/-- The system calls that copy (4, 5), fill (6) and compare (7) memory, as `Sbpf` carries them out, when
+everything is ordinary: some bytes, all of them where the program may read (and write), copies that do
+not overlap, and the budget not about to run out. Otherwise the jumps returned (taken with r0-r3 as they
+were) leave for the interpreter. -/
+def memCall (b0 : ByteArray) (id : UInt64) : ByteArray × Array Nat := Id.run do
+  let mut b := (((b0.push 0x53).push 0x57).push 0x56).push 0x51    -- push rbx, rdi, rsi, rcx
+  let mut fails : Array Nat := Array.emptyWithCapacity 16
+  let mut pushed : Array Nat := Array.emptyWithCapacity 8
+  b := rr b 1 0x85 rcx rcx
+  b := jumpIf b 4
+  fails := fails.push (b.size - 4)
+  b := Fast.push32 (rr b 1 0x81 7 rcx) 0x10000000
+  b := jumpIf b 7
+  fails := fails.push (b.size - 4)
+  if id == 7 then
+    -- where the result goes (four bytes at r4), then the two ranges compared
+    b := rr b 1 0x89 (hostOf 4) rax
+    let (b1, f1) := range b rdi 4 true
+    b := b1
+    for x in f1 do
+      fails := fails.push x
+    b := rr b 1 0x89 rax rbx
+    b := rm b 1 0x89 rdx rbp (slot cTemp)
+    b := rr b 1 0x89 rsi rax
+    let (b2, f2) := range b rdi 0 false
+    b := b2.push 0x50                                           -- push rax: the second range
+    for x in f2 do
+      fails := fails.push x
+    b := rm b 1 0x8B rax 4 24                                   -- the first range's address, as it was (r1)
+    let (b3, f3) := range b rdi 0 false
+    b := b3
+    for x in f3 do
+      pushed := pushed.push x
+    b := rr b 1 0x89 rax rsi
+    b := b.push 0x5F                                            -- pop rdi
+    let (b4, over) := memCharge b
+    b := b4
+    fails := fails.push over
+    b := (b.push 0xF3).push 0xA6                                -- repe cmpsb
+    b := jumpIf b 4
+    let equal := b.size - 4
+    b := rm b 0 0x1B6 rax rsi (0 - 1)
+    b := rm b 0 0x1B6 rdx rdi (0 - 1)
+    b := rr b 0 0x29 rdx rax
+    b := jump b
+    let done := b.size - 4
+    b := aim b equal b.size
+    b := rr b 0 0x31 rax rax
+    b := aim b done b.size
+    b := rm b 0 0x89 rax rbx 0
+    b := rr b 1 0x89 rbx rdi
+    b := Fast.push32 (rr b 1 0x81 0 rdi) 4
+    b := stackWritten b rdi
+  else
+    -- where the bytes go (r1), and for a copy where they come from (r2)
+    b := rr b 1 0x89 rdi rax
+    let (b1, f1) := range b rdi 0 true
+    b := b1
+    for x in f1 do
+      fails := fails.push x
+    b := rm b 1 0x89 rdx rbp (slot cTemp)
+    b := rr b 1 0x89 rax rbx
+    if id != 6 then
+      b := rr b 1 0x89 rsi rax
+      let (b2, f2) := range b rdi 0 false
+      b := b2
+      for x in f2 do
+        fails := fails.push x
+      b := rr b 1 0x89 rax rsi
+      b := rr b 1 0x89 rbx rdi
+      b := rx b 1 0x8D rax rsi rcx 0 0                          -- the ranges may not overlap
+      b := rr b 1 0x39 rax rdi
+      b := jumpIf b 3
+      let apart := b.size - 4
+      b := rx b 1 0x8D rax rdi rcx 0 0
+      b := rr b 1 0x39 rax rsi
+      b := jumpIf b 2
+      fails := fails.push (b.size - 4)
+      b := aim b apart b.size
+    else
+      b := rr b 1 0x89 rbx rdi
+    let (b2, over) := memCharge b
+    b := b2
+    fails := fails.push over
+    if id == 6 then
+      b := rm b 1 0x8B rax 4 8                                  -- the byte to fill with (r2, as it was)
+      b := (b.push 0xF3).push 0xAA                              -- rep stosb
+    else
+      b := (b.push 0xF3).push 0xA4                              -- rep movsb
+    b := stackWritten b rdi
+  b := (((b.push 0x59).push 0x5E).push 0x5F).push 0x5B          -- pop rcx, rsi, rdi, rbx
+  b := rr b 0 0x31 rbx rbx                                      -- r0 = 0
+  b := jump b
+  let finished := b.size - 4
+  -- (the ways out: r0-r3 as they were)
+  for site in pushed do
+    b := aim b site b.size
+  if pushed.size != 0 then
+    b := b.push 0x58                                            -- pop rax
+  for site in fails do
+    b := aim b site b.size
+  b := (((b.push 0x59).push 0x5E).push 0x5F).push 0x5B
+  b := jump b
+  let out := b.size - 4
+  b := aim b finished b.size
+  return (b, #[out])
 
 /-- The way in (`entry`) followed by the code that looks through the spare stretches (`sparesAt`). An
 access to the input outside the stretch in use comes there (with rax its offset past that stretch's
@@ -763,6 +934,11 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
             b := Fast.push32 (rr b 1 0x81 5 r14) Sbpf.frameBytes.toUInt64
           b := rx b 1 0x8B rax rbp rdx 0 (slot cFrames + 40)
           b := jumpAbs b at_ dispatch
+        else if opc == 0x85 && (syscalls[pc]'hp.2.2.1) >= 4 && (syscalls[pc]'hp.2.2.1) <= 7 then
+          let (b1, outs) := memCall b (syscalls[pc]'hp.2.2.1)
+          b := b1
+          for site in outs do
+            faults := fault faults site pc uncounted
         else if opc == 0x85 || opc == 0x8d then
           if opc == 0x8d then
             -- through a register: the instruction it points at, which must exist
