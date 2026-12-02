@@ -58,7 +58,9 @@ file (the read-only region).
 r10 is the frame pointer, which programs cannot write: it always points one
 frame (4096 bytes) above the bottom of the current function's frame. A load
 or store at `r10 − 8` therefore needs no check and is one `mov` relative to
-r14. Every other access is checked against the tables in `cpu`.
+r14. Every other access is checked against the tables in `cpu`. (In sBPF v2 a
+function moves r10 itself, by `add r10, imm`: there r10 lives in `cpu` alone,
+every access through it is checked, and r14 is not used.)
 
 ## Counting
 
@@ -234,8 +236,11 @@ def callTarget (word : UInt64) (pc : Nat) (call : UInt64) (v3 : Bool) : UInt64 :
 
 /-- How the instruction `word` at `pc` is handled: 0 = translated, 1 = translated, and the last of its
 block (a jump, a call, a return), 2 = left to the interpreter. `syscall` and `call` are the program's
-notes about a call instruction at `pc`. -/
-def classOf (word : UInt64) (pc count : Nat) (syscall call : UInt64) (v3 : Bool) : UInt64 :=
+notes about a call instruction at `pc`; `ver` is the program's sBPF version. In v2 r10 lives in `cpu`
+alone, so of what writes a register only `add r10, imm` may name it. -/
+def classOf (word : UInt64) (pc count : Nat) (syscall call : UInt64) (ver : UInt64) : UInt64 :=
+  let v3 := ver >= 3
+  let v2 := ver == 2
   let opc := word &&& 0xFF
   let cls := opc &&& 7
   let op := opc &&& 0xF0
@@ -243,16 +248,29 @@ def classOf (word : UInt64) (pc count : Nat) (syscall call : UInt64) (v3 : Bool)
   let s := (word >>> 12) &&& 15
   let named := word &&& 8 != 0
   let imm32 := word >>> 32
-  if cls == 7 || cls == 4 then
-    if op == 0xd0 then (if cls == 4 && (imm32 == 16 || imm32 == 32 || imm32 == 64) then 0 else 2)
+  if v2 && (cls == 4 || cls == 7) && (op == 0x20 || op == 0x30 || op == 0x80 || op == 0x90) then
+    -- v2's loads (32-bit class, from a register's address) and stores (64-bit class)
+    if cls == 4 then (if named && d != 10 then 0 else 2) else if named && s == 10 then 2 else 0
+  else if v2 && d == 10 && opc != 0x07 && (cls == 4 || cls == 7 || cls == 6) then 2
+  else if v2 && opc == 0xf7 then 0
+  else if v2 && cls == 6 then
+    -- v2's products and unsigned quotients (signed quotients are the interpreter's)
+    let kind := opc &&& 0xe0
+    if named && s == 10 then 2
+    else if kind == 0x80 then 0
+    else if kind == 0x20 || kind == 0xa0 then (if opc &&& 0x10 != 0 then 0 else 2)
+    else if kind == 0x40 || kind == 0x60 then (if !named && imm32 == 0 then 2 else 0)
+    else 2
+  else if cls == 7 || cls == 4 then
+    if op == 0xd0 then (if cls == 4 && (imm32 == 16 || imm32 == 32 || imm32 == 64) && !(v2 && opc == 0xd4) then 0 else 2)
     else if op > 0xd0 then 2
     else if op == 0x30 || op == 0x90 then (if named then (if s == 10 then 2 else 0) else if imm32 == 0 then 2 else 0)
     else 0
   else if cls == 1 || cls == 2 || cls == 3 then
-    if word &&& 0xe0 != 0x60 then 2 else if cls == 3 && s == 10 then 2 else 0
+    if v2 || word &&& 0xe0 != 0x60 then 2 else if cls == 3 && s == 10 then 2 else 0
   else if cls == 5 then
     if opc == 0x05 || opc == 0x95 then 1
-    else if opc == 0x8d then (if (if v3 then d else imm32 &&& 15) > 9 then 2 else 1)
+    else if opc == 0x8d then (if (if v3 then d else if v2 then s else imm32 &&& 15) > 9 then 2 else 1)
     else if opc == 0x85 then
       if syscall != 0 || (v3 && s != 1) then 2
       else if callTarget word pc call v3 >= count.toUInt64 then 2
@@ -260,7 +278,7 @@ def classOf (word : UInt64) (pc count : Nat) (syscall call : UInt64) (v3 : Bool)
     else if op == 0 || op == 0x80 || op == 0x90 || op > 0xd0 then 2
     else if d == 10 then 2
     else 1
-  else if opc == 0x18 then (if pc + 1 < count then 0 else 2)
+  else if opc == 0x18 then (if !v2 && pc + 1 < count then 0 else 2)
   else 2
 
 /-- Where a jump instruction at `pc` goes when it is taken. -/
@@ -269,7 +287,7 @@ def classOf (word : UInt64) (pc count : Nat) (syscall call : UInt64) (v3 : Bool)
 
 /-- Where jumps and calls go: for each instruction, 1 if one of the program's jumps or calls names it.
 A run stops before such an instruction (unless it begins there), so that what follows is translated once. -/
-def starts (code syscalls calls : Array UInt64) (count : Nat) (v3 : Bool) : ByteArray := Id.run do
+def starts (code syscalls calls : Array UInt64) (count : Nat) (ver : UInt64) : ByteArray := Id.run do
   let count := min count (min code.size (min syscalls.size calls.size))
   let mut flags : Vector UInt8 (count + 1) := Vector.replicate (count + 1) 0
   for hp : pc in [0:count] do
@@ -277,7 +295,7 @@ def starts (code syscalls calls : Array UInt64) (count : Nat) (v3 : Bool) : Byte
     let word := code[pc]'(by omega)
     let opc := word &&& 0xFF
     if opc &&& 7 == 5 && opc != 0x95 && opc != 0x8d then
-      let target := if opc == 0x85 then (if syscalls[pc]'(by omega) != 0 then count.toUInt64 else callTarget word pc (calls[pc]'(by omega)) v3)
+      let target := if opc == 0x85 then (if syscalls[pc]'(by omega) != 0 then count.toUInt64 else callTarget word pc (calls[pc]'(by omega)) (ver >= 3))
         else jumpTarget word pc
       if ht : target.toNat < count then
         flags := flags.set target.toNat 1
@@ -286,7 +304,7 @@ def starts (code syscalls calls : Array UInt64) (count : Nat) (v3 : Bool) : Byte
 /-- How many instructions a block that begins at `pc` runs: those translated, up to and including the
 first that ends a block (a two-slot constant counts once), at most `most`, and not past a place another
 path jumps to (`starts`). -/
-def runLength (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc most : Nat) (v3 : Bool) : Nat := Id.run do
+def runLength (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc most : Nat) (ver : UInt64) : Nat := Id.run do
   let mut n := 0
   let mut q := pc
   while n < most do
@@ -295,7 +313,7 @@ def runLength (code syscalls calls : Array UInt64) (starts : ByteArray) (count p
         break
     if hq : q < count ∧ q < code.size ∧ q < syscalls.size ∧ q < calls.size then
       let word := code[q]'hq.2.1
-      let k := classOf word q count (syscalls[q]'hq.2.2.1) (calls[q]'hq.2.2.2) v3
+      let k := classOf word q count (syscalls[q]'hq.2.2.1) (calls[q]'hq.2.2.2) ver
       if k >= 2 then
         break
       n := n + 1
@@ -334,8 +352,9 @@ def fault (faults : Array UInt64) (site pc : Nat) (uncounted : UInt64) : Array U
   ((faults.push site.toUInt64).push pc.toUInt64).push uncounted
 
 /-- With the number of calls in progress in rax (and room for one more): saves r6-r9, the frame pointer
-and the instruction to return to, and moves up one frame. -/
-def pushFrame (b : ByteArray) (next : UInt64) : ByteArray := Id.run do
+and the instruction to return to, and moves up one frame (unless the program moves its stack pointer
+itself, `own`). -/
+def pushFrame (b : ByteArray) (next : UInt64) (own : Bool) : ByteArray := Id.run do
   let mut b := b
   b := (rr b 1 0xFF 0 rax)                                       -- inc rax
   b := rm b 1 0x89 rax rbp (slot cCalls)
@@ -353,6 +372,8 @@ def pushFrame (b : ByteArray) (next : UInt64) : ByteArray := Id.run do
   b := rm b 1 0x8B rax rbp (slot 10)
   b := rx b 1 0x89 rax rbp rdx 0 (at_ + 32)
   b := Fast.push32 (rx b 1 0xC7 0 rbp rdx 0 (at_ + 40)) next
+  if own then
+    return b
   b := Fast.push32 (rr b 1 0x81 0 rax) Sbpf.frameBytes.toUInt64  -- add rax, 4096
   b := rm b 1 0x89 rax rbp (slot 10)
   b := Fast.push32 (rr b 1 0x81 0 r14) Sbpf.frameBytes.toUInt64
@@ -464,9 +485,11 @@ to be written `at_` bytes into its stretch, and its code that rarely runs, to be
 way in has its dispatch and way out at `dispatch` and `leave` (see `entry`). Also, for each stub that
 waits, the instruction it waits for and where the stub is. Runs already made, and stubs already waiting,
 are looked up in the stretch at `base` (if it is not 0). -/
-def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 : Nat) (v3 : Bool) (textAddr base : UInt64)
+def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 : Nat) (ver : UInt64) (textAddr base : UInt64)
     (at_ coldAt dispatch leave : Nat) : ByteArray × ByteArray × Array UInt64 := Id.run do
   let count := min count (min code.size (min syscalls.size calls.size))
+  let v3 := ver >= 3
+  let v2 := ver == 2
   let mut b := ByteArray.emptyWithCapacity 4096
   -- jumps that leave the run, to fill in at the end: (site, target instruction)
   let mut exits : Array UInt64 := Array.emptyWithCapacity 64
@@ -485,7 +508,7 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
     if hp : pc < count ∧ pc < code.size ∧ pc < syscalls.size ∧ pc < calls.size then
       let word := code[pc]'hp.2.1
       let call := calls[pc]'hp.2.2.2
-      let k := classOf word pc count (syscalls[pc]'hp.2.2.1) call v3
+      let k := classOf word pc count (syscalls[pc]'hp.2.2.1) call ver
       if k >= 2 then
         -- the interpreter's: say which instruction and leave
         b := Fast.push32 (rm b 1 0xC7 0 rbp (slot cPc)) pc.toUInt64
@@ -493,7 +516,7 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
         ended := true
         break
       if !open_ then
-        uncounted := (runLength code syscalls calls starts count pc (traceMost - n) v3).toUInt64
+        uncounted := (runLength code syscalls calls starts count pc (traceMost - n) ver).toUInt64
         open_ := true
         b := ri b 1 0 r15 uncounted
         b := rm b 1 0x3B r15 rbp (slot cBudget)
@@ -509,18 +532,99 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
       let off := Sbpf.sext16 (word >>> 16)
       let imm32 := word >>> 32
       let imm := Sbpf.sext32 imm32
-      if cls == 7 || cls == 4 then
+      -- (a memory access: 1 load, 2 store a constant, 3 store a register; v2 has its own encodings)
+      let v2mem := v2 && (cls == 4 || cls == 7) && (op == 0x20 || op == 0x30 || op == 0x80 || op == 0x90)
+      let memKind : UInt64 := if v2mem then (if cls == 4 then 1 else if named then 3 else 2)
+        else if !v2 && (cls == 1 || cls == 2 || cls == 3) then cls else 0
+      if memKind != 0 then
+        let width := word &&& 0x18
+        let size : UInt64 := if v2mem then (if op == 0x20 then 1 else if op == 0x30 then 2 else if op == 0x80 then 4 else 8)
+          else if width == 0x00 then 4 else if width == 0x08 then 2 else if width == 0x10 then 1 else 8
+        let log : UInt64 := if size == 1 then 0 else if size == 2 then 1 else if size == 4 then 2 else 3
+        let base := if memKind == 1 then s else d
+        -- inside the current frame: no check needed (in v2 the program moves r10 itself: always checked)
+        let framed := !v2 && base == 10 && off + 4096 <= 4096 - size
+        let at_ := if framed then r14 else rax
+        let disp := if framed then off else 0
+        if !framed then
+          b := address b base off log (memKind != 1)
+          faults := fault (fault faults (b.size - faultA) pc uncounted) (b.size - faultB) pc uncounted
+          if memKind != 1 then
+            -- a store into the stack (region 2, in rdx) outside the frame: the highest address is noted
+            b := ri b 0 7 rdx 2
+            b := jumpIf b 5
+            let other := b.size - 4
+            b := rm b 1 0x3B rax rbp (slot cStackTop)
+            b := jumpIf b 6
+            let lower := b.size - 4
+            b := rm b 1 0x89 rax rbp (slot cStackTop)
+            b := aim (aim b other b.size) lower b.size
+        if memKind == 1 then
+          let dh := hostOf d
+          b := if size == 8 then rm b 1 0x8B dh at_ disp else if size == 4 then rm b 0 0x8B dh at_ disp
+            else if size == 2 then rm b 0 0x1B7 dh at_ disp else rm b 0 0x1B6 dh at_ disp
+        else if memKind == 3 then
+          let sh := hostOf s
+          b := if size == 8 then rm b 1 0x89 sh at_ disp else if size == 4 then rm b 0 0x89 sh at_ disp
+            else if size == 2 then rm b 2 0x89 sh at_ disp else rm b 3 0x88 sh at_ disp
+        else
+          b := if size == 8 then Fast.push32 (rm b 1 0xC7 0 at_ disp) imm
+            else if size == 4 then Fast.push32 (rm b 0 0xC7 0 at_ disp) imm
+            else if size == 2 then Fast.push16 (rm b 2 0xC7 0 at_ disp) imm
+            else (rm b 3 0xC6 0 at_ disp).push imm.toUInt8
+      else if v2 && opc == 0xf7 then
+        -- v2: the upper half of a register from the constant
+        b := loadConstant b rax (imm32 <<< 32)
+        b := rr b 1 0x09 rax (hostOf d)                           -- or r, rax
+      else if v2 && cls == 6 then
+        -- v2: products, the high half of the 128-bit product, unsigned quotients and remainders
+        let kind := opc &&& 0xe0
+        let w : UInt64 := if opc &&& 0x10 != 0 then 1 else 0
+        let dh := hostOf d
+        let sh := hostOf s
+        if kind == 0x80 then
+          b := if named then rr b w 0x1AF dh sh else Fast.push32 (rr b w 0x69 dh dh) imm
+        else if kind == 0x20 || kind == 0xa0 then
+          b := rr b 1 0x89 dh rax                                 -- mov rax, r
+          if named then
+            b := rr b 1 0xF7 (if kind == 0x20 then 4 else 5) sh   -- mul / imul: rdx the high half
+          else
+            b := loadConstant b rdx (if kind == 0x20 then imm32 else imm)
+            b := rr b 1 0xF7 (if kind == 0x20 then 4 else 5) rdx
+          b := rr b 1 0x89 rdx dh
+        else
+          -- (the constant is unsigned here: zero-extended)
+          if named then
+            b := rr b w 0x85 sh sh
+            b := jumpIf b 4
+            faults := fault faults (b.size - 4) pc uncounted
+          else
+            b := loadConstant b rdx imm32
+            b := rm b 1 0x89 rdx rbp (slot cTemp)
+          b := rr b w 0x89 dh rax
+          b := rr b 0 0x31 rdx rdx
+          b := if named then rr b w 0xF7 6 sh else rm b w 0xF7 6 rbp (slot cTemp)
+          b := rr b w 0x89 (if kind == 0x40 then rax else rdx) dh
+      else if cls == 7 || cls == 4 then
         let w : UInt64 := if cls == 7 then 1 else 0
         let dh := hostOf d
         -- the second operand, if it is a register: r10 is fetched into rax
         if named && s == 10 then
           b := rm b 1 0x8B rax rbp (slot 10)
         let sh := if s == 10 then rax else hostOf s
-        if op == 0x00 || op == 0x10 || op == 0x40 || op == 0x50 || op == 0xa0 then
+        if v2 && d == 10 then
+          -- v2: a function moves its stack pointer (`classOf` lets through only `add r10, imm`)
+          b := Fast.push32 (rm b 1 0x81 0 rbp (slot 10)) imm
+        else if v2 && op == 0x10 && !named then
+          -- v2: subtracting from a constant is constant minus register
+          b := loadConstant b rax (if w == 1 then imm else imm32)
+          b := rr b w 0x29 dh rax
+          b := rr b w 0x89 rax dh
+        else if op == 0x00 || op == 0x10 || op == 0x40 || op == 0x50 || op == 0xa0 then
           let ext : UInt64 := if op == 0x00 then 0 else if op == 0x10 then 5 else if op == 0x40 then 1 else if op == 0x50 then 4 else 6
           b := if named then rr b w (ext * 8 + 1) sh dh else ri b w ext dh imm
-          if w == 0 && (op == 0x00 || op == 0x10) then
-            b := rr b 1 0x63 dh dh                                -- the 32-bit sum, sign-extended
+          if w == 0 && !v2 && (op == 0x00 || op == 0x10) then
+            b := rr b 1 0x63 dh dh                                -- the 32-bit sum, sign-extended (before v2)
         else if op == 0x20 then
           b := if named then rr b w 0x1AF dh sh else Fast.push32 (rr b w 0x69 dh dh) imm
           if w == 0 then
@@ -550,7 +654,8 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
           b := rr b w 0xF7 3 dh
         else if op == 0xb0 then
           if named then
-            b := if s == 10 then rr b w 0x89 rax dh else rr b w 0x89 sh dh
+            -- (from v2 a 32-bit move between registers sign-extends)
+            b := if v2 && w == 0 then rr b 1 0x63 dh sh else rr b w 0x89 sh dh
           else
             b := loadConstant b dh (if w == 1 then imm else imm32)
         else
@@ -563,41 +668,6 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
             b := if named then ((lead b 0 0 0 dh).push 0x0F).push (0xC8 ||| (dh &&& 7)).toUInt8 else rr b 0 0x89 dh dh
           else if named then
             b := ((lead b 1 0 0 dh).push 0x0F).push (0xC8 ||| (dh &&& 7)).toUInt8
-      else if cls == 1 || cls == 2 || cls == 3 then
-        let width := word &&& 0x18
-        let size : UInt64 := if width == 0x00 then 4 else if width == 0x08 then 2 else if width == 0x10 then 1 else 8
-        let log : UInt64 := if size == 1 then 0 else if size == 2 then 1 else if size == 4 then 2 else 3
-        let base := if cls == 1 then s else d
-        -- inside the current frame: no check needed
-        let framed := base == 10 && off + 4096 <= 4096 - size
-        let at_ := if framed then r14 else rax
-        let disp := if framed then off else 0
-        if !framed then
-          b := address b base off log (cls != 1)
-          faults := fault (fault faults (b.size - faultA) pc uncounted) (b.size - faultB) pc uncounted
-          if cls != 1 then
-            -- a store into the stack (region 2, in rdx) outside the frame: the highest address is noted
-            b := ri b 0 7 rdx 2
-            b := jumpIf b 5
-            let other := b.size - 4
-            b := rm b 1 0x3B rax rbp (slot cStackTop)
-            b := jumpIf b 6
-            let lower := b.size - 4
-            b := rm b 1 0x89 rax rbp (slot cStackTop)
-            b := aim (aim b other b.size) lower b.size
-        if cls == 1 then
-          let dh := hostOf d
-          b := if size == 8 then rm b 1 0x8B dh at_ disp else if size == 4 then rm b 0 0x8B dh at_ disp
-            else if size == 2 then rm b 0 0x1B7 dh at_ disp else rm b 0 0x1B6 dh at_ disp
-        else if cls == 3 then
-          let sh := hostOf s
-          b := if size == 8 then rm b 1 0x89 sh at_ disp else if size == 4 then rm b 0 0x89 sh at_ disp
-            else if size == 2 then rm b 2 0x89 sh at_ disp else rm b 3 0x88 sh at_ disp
-        else
-          b := if size == 8 then Fast.push32 (rm b 1 0xC7 0 at_ disp) imm
-            else if size == 4 then Fast.push32 (rm b 0 0xC7 0 at_ disp) imm
-            else if size == 2 then Fast.push16 (rm b 2 0xC7 0 at_ disp) imm
-            else (rm b 3 0xC6 0 at_ disp).push imm.toUInt8
       else if cls == 5 then
         if opc == 0x05 then
           let target := jumpTarget word pc
@@ -617,13 +687,14 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
             b := rx b 1 0x8B (hostOf (6 + i.toUInt64)) rbp rdx 0 (slot cFrames + 8 * i.toUInt64)
           b := rx b 1 0x8B rax rbp rdx 0 (slot cFrames + 32)
           b := rm b 1 0x89 rax rbp (slot 10)
-          b := Fast.push32 (rr b 1 0x81 5 r14) Sbpf.frameBytes.toUInt64
+          if !v2 then
+            b := Fast.push32 (rr b 1 0x81 5 r14) Sbpf.frameBytes.toUInt64
           b := rx b 1 0x8B rax rbp rdx 0 (slot cFrames + 40)
           b := jumpAbs b at_ dispatch
         else if opc == 0x85 || opc == 0x8d then
           if opc == 0x8d then
             -- through a register: the instruction it points at, which must exist
-            b := rr b 1 0x89 (hostOf (if v3 then d else imm32 &&& 15)) rax
+            b := rr b 1 0x89 (hostOf (if v3 then d else if v2 then s else imm32 &&& 15)) rax
             b := loadConstant b rdx textAddr
             b := rr b 1 0x29 rdx rax
             b := (rr b 1 0xC1 5 rax).push 3
@@ -635,7 +706,7 @@ def trace (code syscalls calls : Array UInt64) (starts : ByteArray) (count pc0 :
           b := (rr b 1 0x83 7 rax).push (Sbpf.maxDepth - 1).toUInt8
           b := jumpIf b 3
           faults := fault faults (b.size - 4) pc uncounted
-          b := pushFrame b (pc + 1).toUInt64
+          b := pushFrame b (pc + 1).toUInt64 v2
           if opc == 0x8d then
             b := rm b 1 0x8B rax rbp (slot cTemp)
             b := jumpAbs b at_ dispatch

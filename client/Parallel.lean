@@ -442,7 +442,7 @@ def worker (ask hear : Ipc.Ring) : IO Unit := do
   let mut slots : Array Nat := Array.replicate 65536 0
   let mut holding : Array Sbpf.Account := Array.emptyWithCapacity 4096
   repeat
-    let quick ← spinPop ask 20000
+    let quick ← spinPop ask 2000000
     let got ← if quick.isSome then pure quick else ask.recv 1000
     match got with
     | none => pure ()

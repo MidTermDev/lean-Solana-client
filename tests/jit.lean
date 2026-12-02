@@ -149,6 +149,114 @@ def randomProgram (seed : UInt64) (n : Nat) : ByteArray := Id.run do
   b := ins b 0xb7 0 0 0 0
   return ins b 0x95 0 0 0 0
 
+/-- The same in sBPF v2's encodings (the file says v2): its loads and stores, products and quotients, a
+constant's upper half, sign-extending 32-bit moves, and functions that move the stack pointer themselves. -/
+def wrapV2 (code : ByteArray) : ByteArray := Sbpf.storeAt (wrap code) 48 4 2
+
+def wideV2 (b : ByteArray) (dst v : UInt64) : ByteArray :=
+  ins (ins b 0xb4 dst 0 0 (v &&& 0xFFFFFFFF)) 0xf7 dst 0 0 (v >>> 32)
+
+def aluV2 : Array UInt64 := #[0x00, 0x10, 0x40, 0x50, 0x60, 0x70, 0xa0, 0xb0, 0xc0, 0xd0, 0x00, 0x10, 0xb0, 0x40, 0x60, 0x70]
+def pqrV2 : Array UInt64 := #[0x80, 0x20, 0xa0, 0x40, 0x60, 0xc0, 0xe0, 0x80]
+def sizesV2 : Array UInt64 := #[0x20, 0x30, 0x80, 0x90]
+def strangeV2 : Array UInt64 := #[0xd4, 0x18, 0x61, 0x24, 0x7b, 0x26, 0x37, 0xe7]
+
+def randomProgramV2 (seed : UInt64) (n : Nat) : ByteArray := Id.run do
+  let mut s := step (seed + 7)
+  let mut b := ByteArray.emptyWithCapacity 4096
+  b := wideV2 b 9 dataAddress
+  b := wideV2 b 8 heapAddress
+  for g in [3:7] do
+    s := step s
+    b := wideV2 b g.toUInt64 (s ^^^ (s >>> 29))
+  b := ins b 0xbf 7 9 0 0
+  -- (how far r10 has been moved down, to keep it inside the stack)
+  let mut down : UInt64 := 0
+  for _ in [0:n] do
+    s := step s
+    let r := s >>> 11
+    let choice := r % 100
+    let dst := (r >>> 8) % 7
+    let src := (r >>> 12) % 11
+    let named := (r >>> 16) &&& 1
+    let imm := if (r >>> 17) &&& 1 == 0 then constants[((r >>> 18) % 16).toNat]! else (s >>> 7) &&& 0xFFFFFFFF
+    let pick := r >>> 24
+    if choice < 30 then
+      let op := aluV2[(pick % 16).toNat]!
+      if op == 0xd0 then
+        b := ins b 0xdc dst 0 0 (if pick % 9 == 0 then 7 else if (pick >>> 4) % 3 == 0 then 16 else if (pick >>> 4) % 3 == 1 then 32 else 64)
+      else
+        b := ins b (op ||| (named <<< 3) ||| (if (pick >>> 4) &&& 1 == 0 then 7 else 4)) dst src 0 imm
+    else if choice < 40 then
+      let kind := pqrV2[(pick % 8).toNat]!
+      let wide : UInt64 := if (pick >>> 3) &&& 3 != 0 then 0x10 else 0
+      b := ins b (kind ||| wide ||| (named <<< 3) ||| 6) dst (if named == 1 && src == 10 then 3 else src) 0 imm
+    else if choice < 60 then
+      let kind := pick % 3
+      let size := sizesV2[((pick >>> 2) % 4).toNat]!
+      let wherever := (pick >>> 4) % 16
+      let base : UInt64 := if wherever < 6 then 10 else if wherever < 10 then 9 else if wherever < 12 then 8
+        else if wherever < 15 || (pick >>> 20) % 6 != 0 then 7 else (pick >>> 8) % 10
+      let far := pick >>> 8
+      let off : UInt64 := if base == 10 then 0 - 8 * (1 + far % 70) else if base == 7 then far % 64 else far % 1500
+      if kind == 0 then
+        b := ins b (size ||| 0x0c) dst base off 0
+      else if kind == 1 then
+        b := ins b (size ||| 0x07) base 0 off imm
+      else
+        b := ins b (size ||| 0x0f) base (if src == 10 then 2 else src) off 0
+    else if choice < 76 then
+      let op := jumpOps[(pick % 11).toNat]!
+      let far := pick >>> 9
+      let off : UInt64 := if (pick >>> 4) % 24 == 0 then 0 - (1 + far % 6) else far % 7
+      b := ins b (op ||| (named <<< 3) ||| 5) (if (pick >>> 12) % 40 == 0 then 10 else dst) src off imm
+    else if choice < 79 then
+      b := wideV2 b dst (s ^^^ (s <<< 13))
+    else if choice < 82 then
+      b := ins b 0xb7 dst 0 0 imm
+    else if choice < 85 then
+      b := ins b 0x05 0 0 (pick % 6) 0
+    else if choice < 88 then
+      let far := pick >>> 3
+      b := ins b 0x85 0 0 0 (if pick % 5 == 0 then 0 - (1 + far % 9) else far % 12)
+    else if choice < 89 then
+      b := ins b 0x95 0 0 0 0
+    else if choice < 91 then
+      if pick % 8 != 0 then
+        let slot := (pick >>> 4) % (n.toUInt64 + 20)
+        b := wideV2 b dst (codeAddress + 8 * slot)
+      b := ins b 0x8d 0 dst 0 0
+    else if choice < 94 then
+      -- the stack pointer moves down a little, or back up
+      if down >= 512 || (pick % 3 == 0 && down != 0) then
+        b := ins b 0x07 10 0 0 down
+        down := 0
+      else
+        b := ins b 0x07 10 0 0 (0 - 64)
+        down := down + 64
+    else if choice < 95 then
+      if pick % 4 == 0 then
+        b := ins b strangeV2[((pick >>> 2) % 8).toNat]! dst src 0 imm
+      else
+        b := ins b 0xbc dst (if pick % 2 == 0 then 10 else 9) 0 0
+    else
+      let some := pick >>> 2
+      let region : UInt64 := if some % 16 == 0 then 3 else some % 3
+      let far := pick >>> 6
+      b := if region == 0 then ins (ins b 0xbf 7 10 0 0) 0x07 7 0 0 (0 - 8 * (8 + far % 400))
+        else if region == 3 then wideV2 b 7 (codeAddress + far % 600)
+        else ins (ins b 0xbf 7 (if region == 1 then 8 else 9) 0 0) 0x07 7 0 0 (far % 1200)
+  for g in [0:8] do
+    b := ins b 0x9f 9 g.toUInt64 (1600 + 8 * g.toUInt64) 0
+  for i in [0:6] do
+    b := ins b 0x9c 0 10 (0 - 8 * (1 + 9 * i.toUInt64)) 0
+    b := ins b 0x9f 9 0 (1700 + 8 * i.toUInt64) 0
+  for i in [0:4] do
+    b := ins b 0x9c 0 8 (64 * i.toUInt64) 0
+    b := ins b 0x9f 9 0 (1800 + 8 * i.toUInt64) 0
+  b := ins b 0xb7 0 0 0 0
+  return ins b 0x95 0 0 0 0
+
 def key (name : String) : ByteArray := Sha256.hash name.toUTF8
 
 def le64 (v : UInt64) : ByteArray := Wire.putU64 (ByteArray.emptyWithCapacity 8) v
@@ -200,19 +308,41 @@ def main : IO Unit := do
   IO.println s!"all outcomes, units and data together: {digest}"
   IO.println s!"machine code and interpreter differ on {differ}"
   IO.println s!"translated exactly where it should be: {translatedAsExpected}"
+  -- the same for sBPF v2
+  let mut digest2 : UInt64 := 0xcbf29ce484222325
+  let mut succeeded2 := 0
+  let mut differ2 := 0
+  let mut translated2 := true
+  for k in [0:1500] do
+    let program := Sbpf.load (wrapV2 (randomProgramV2 k.toUInt64 (20 + k % 60)))
+    if program.version != 2 || (program.native != 0) != (Fast.compiled && Fast.anyShift) then
+      translated2 := false
+    let budget : UInt64 := if k % 3 == 0 then 700 else if k % 3 == 1 then 150 else 37 + (k.toUInt64 % 50)
+    let m := (Sbpf.Machine.create clock budget).add programId program
+    let st := Sbpf.process m accounts programId metas ByteArray.empty
+    let reference := if Fast.compiled then Sbpf.process { m with interpret := true } accounts programId metas ByteArray.empty else st
+    let outcome := Sbpf.outcome st
+    if outcome != Sbpf.outcome reference || st.units != reference.units || st.accounts[0]!.data != reference.accounts[0]!.data then
+      differ2 := differ2 + 1
+      IO.println s!"v2 program {k}: machine code says {outcome} after {st.units} units, the interpreter {Sbpf.outcome reference} after {reference.units}"
+    if st.status == Sbpf.finished then
+      succeeded2 := succeeded2 + 1
+    digest2 := mix (mix digest2 outcome.toUTF8) (le64 st.units ++ le64 (mix 0 st.accounts[0]!.data))
+  IO.println s!"1500 v2 programs: {succeeded2} finished; all outcomes, units and data together: {digest2}"
+  IO.println s!"v2: machine code and interpreter differ on {differ2}; translated where it should be: {translated2}"
 
   -- The translation itself is plain Lean, so both compilers must write the same bytes.
   let (head, dispatch, leave) := Jit.entry 2 1
-  let (run, cold, _) := Jit.trace #[0x00000000000000b7, 0x0000000000000095] #[0, 0] #[0, 0] ByteArray.empty 2 0 false
+  let (run, cold, _) := Jit.trace #[0x00000000000000b7, 0x0000000000000095] #[0, 0] #[0, 0] ByteArray.empty 2 0 0
     (Sbpf.programStart + 64) 0 (Jit.startOf 2) (Jit.coldOf 2) dispatch leave
   IO.println s!"mov r0, 0; exit: a way in of {head.size} bytes (dispatch at {dispatch}, out at {leave}); the run from 0: {Hex.encode run}, and apart: {Hex.encode cold}"
   let image ← IO.FS.readBinFile "tests/programs/counter.so"
   let p := Sbpf.parse image
   let (_, dispatch, leave) := Jit.entry p.count p.roRegion
-  let starts := Jit.starts p.code p.syscalls p.calls p.count (p.version == 3)
+  let starts := Jit.starts p.code p.syscalls p.calls p.count p.version.toUInt64
   let mut runs := ByteArray.empty
   for pc in [0:p.count] do
-    let (run, cold, _) := Jit.trace p.code p.syscalls p.calls starts p.count pc (p.version == 3) p.textAddr 0
+    let (run, cold, _) := Jit.trace p.code p.syscalls p.calls starts p.count pc p.version.toUInt64 p.textAddr 0
       (Jit.startOf p.count) (Jit.coldOf p.count) dispatch leave
     runs := runs ++ run ++ cold
   IO.println s!"counter.so: {p.count} instructions; a run from each: {runs.size} bytes, {Hex.encode (Sha256.hash runs)}"

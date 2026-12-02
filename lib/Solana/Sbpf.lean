@@ -360,7 +360,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
     -- the code entered again.
     if hn : native != 0 ∧ pc < count then
       have hpc : pc < code.size ∧ pc < p.syscalls.size ∧ pc < p.calls.size := by omega
-      if Jit.classOf (code[pc]'hpc.1) pc count (p.syscalls[pc]'hpc.2.1) (p.calls[pc]'hpc.2.2) v3 < 2 then
+      if Jit.classOf (code[pc]'hpc.1) pc count (p.syscalls[pc]'hpc.2.1) (p.calls[pc]'hpc.2.2) p.version.toUInt64 < 2 then
         regs := ((((regs.set Jit.cPc pc.toUInt64 (by decide)).set Jit.cUnits units (by decide)).set Jit.cCalls calls (by decide))
           ).set Jit.cMissing 0 (by decide)
         let (cpu, memory) := Fast.run native regs.toArray mem p.elf
@@ -379,13 +379,16 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
         deepest := max deepest (regs[Jit.cDeepest]'(by decide))
         let top := regs[Jit.cStackTop]'(by decide)
         let stackBase := regs[Jit.cBase + 2]'(by decide)
+        -- (a program that moves its own stack pointer may have written anywhere in it)
+        if ownStack then
+          stackHigh := stackBytes
         if top != 0 then
           stackHigh := max stackHigh (if top >= stackBase && top - stackBase < stackBytes.toUInt64 then (top - stackBase).toNat + 8 else stackBytes)
           regs := regs.set Jit.cStackTop 0 (by decide)
         if regs[Jit.cMissing]'(by decide) != 0 then
           if hq : pc < count then
             have hqc : pc < code.size ∧ pc < p.syscalls.size ∧ pc < p.calls.size := by omega
-            if Jit.classOf (code[pc]'hqc.1) pc count (p.syscalls[pc]'hqc.2.1) (p.calls[pc]'hqc.2.2) v3 < 2 then
+            if Jit.classOf (code[pc]'hqc.1) pc count (p.syscalls[pc]'hqc.2.1) (p.calls[pc]'hqc.2.2) p.version.toUInt64 < 2 then
               if pc != translatedAt && p.extend pc then
                 translatedAt := pc
                 continue

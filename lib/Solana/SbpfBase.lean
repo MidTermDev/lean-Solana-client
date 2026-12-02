@@ -480,18 +480,18 @@ def settled : Nat := 0xFFFFFFFF
 
 /-- Gives a program a stretch of addresses for its machine code (`Solana.Jit`), with the way in written
 and nothing translated yet: its parts are translated as they first run. Only on a processor that has what
-the translation uses, for the versions whose instructions it knows (0 and 3), and never under the
+the translation uses, for the versions whose instructions it knows (0, 2 and 3), and never under the
 official Lean toolchain, where `Fast.codeReserve` declines. The program is otherwise unchanged, and
 means the same either way. -/
 def Program.translated (p : Program) : Program :=
-  if !Fast.compiled || !Fast.anyShift || p.error != "" || !p.tidy || (p.version != 0 && p.version != 3)
-      || p.count == 0 || p.count > 0x1000000 || !(Jit.frameSafe p.code) then
+  if !Fast.compiled || !Fast.anyShift || p.error != "" || !p.tidy || (p.version != 0 && p.version != 2 && p.version != 3)
+      || p.count == 0 || p.count > 0x1000000 || (p.version != 2 && !(Jit.frameSafe p.code)) then
     { p with uses := settled }
   else
     let base := Fast.codeReserve (Jit.sizeOf p.count)
     let (head, _, _) := Jit.entry p.count p.roRegion
     if base == 0 || head.size > Jit.tableAt || Fast.codeWrite base head == 0 then { p with uses := settled }
-    else { p with native := base + Jit.entryAt.toUInt64, starts := Jit.starts p.code p.syscalls p.calls p.count (p.version == 3) }
+    else { p with native := base + Jit.entryAt.toUInt64, starts := Jit.starts p.code p.syscalls p.calls p.count p.version.toUInt64 }
 
 /-- Translates the run of `p` that begins at instruction `pc` (`Jit.trace`), adds it to the program's
 machine code, notes in its table where it is, points every jump that waited for it there, and notes the
@@ -501,7 +501,7 @@ def Program.extend (p : Program) (pc : Nat) : Bool := Id.run do
   let (_, dispatch, leave) := Jit.entry p.count p.roRegion
   let fill := Fast.codeRead base
   let coldFill := Fast.codeRead (base + 8)
-  let (run, cold, waiting) := Jit.trace p.code p.syscalls p.calls p.starts p.count pc (p.version == 3) p.textAddr base
+  let (run, cold, waiting) := Jit.trace p.code p.syscalls p.calls p.starts p.count pc p.version.toUInt64 p.textAddr base
     fill.toNat coldFill.toNat dispatch leave
   let next := (fill + run.size.toUInt64 + 15) / 16 * 16
   let coldNext := coldFill + cold.size.toUInt64
