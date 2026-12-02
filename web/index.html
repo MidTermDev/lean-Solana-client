@@ -903,7 +903,9 @@ async function validator() {
     const left = v.slotsInEpoch - v.slotIndex;
     const toVoting = left + v.slotsInEpoch * Math.max(0, VOTING_FROM - v.epoch - 1);
     $('v-epoch').textContent = `${fmt(v.epoch)} · ${(100 * v.slotIndex / v.slotsInEpoch).toFixed(1)}% through`;
-    $('v-stake').textContent = v.activeStake > 0 ? `${sol(v.activeStake)} active` : `${sol(v.delegated)} delegated, activating`;
+    const activating = Math.max(0, (v.totalDelegated || v.delegated) - v.activeStake);
+    $('v-stake').textContent = (v.activeStake > 0 ? `${sol(v.activeStake)} active` : '') + (activating > 1e6
+      ? `${v.activeStake > 0 ? ' · ' : ''}${sol(activating)} activating at epoch ${fmt(v.epoch + 1)}, in about ${span(left * 0.212)}` : (v.activeStake > 0 ? '' : `${sol(v.delegated)} delegated`));
     $('v-balance').textContent = sol(v.voteBalance);
     $('v-commission').textContent = v.commission == null ? '—' : v.commission + '%';
     if (v.epoch < VOTING_FROM) {
