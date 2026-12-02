@@ -785,13 +785,19 @@ def Bank.process (bank : Bank) (tx : Tx.Transaction) (verify : Bool) : Receipt :
     after := after.withPrograms keys true
   -- 7. the programs that ran have run once more (`Sbpf.Program.used`: the first time, they are made ready
   -- to be translated as they run)
+  -- (the list taken out once and changed in place: each change in the machine itself would copy it)
+  let m := after.machine
+  let mut programs := m.programs
+  let mut changed := false
   for frame in st.trace do
-    let which := after.machine.find frame.program
-    let m := after.machine
-    if h : which < m.programs.size then
-      let p := m.programs[which]
+    let which := m.find frame.program
+    if h : which < programs.size then
+      let p := programs[which]
       if p.uses != Sbpf.settled then
-        after := { after with machine := { m with programs := m.programs.set which p.used } }
+        programs := programs.set which p.used h
+        changed := true
+  if changed then
+    after := { after with machine := { m with programs := programs } }
   -- for whoever is looking into a failure: how the machine stopped, in its own words
   let why := if error == "" then "" else s!"status {st.status}, r0 {st.r0}: {st.detail}"
   return ⟨error, true, fee, st.units, limit, min loaded loadedLimit, st.logs, st.returnData, after, why, st.trace⟩

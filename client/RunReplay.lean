@@ -1041,12 +1041,13 @@ def knownIn (recent blockhash : ByteArray) : Bool := Id.run do
 
 /-- A transaction's accounts as it runs: those it names, those it takes from address tables (and the tables
 first), and the code of its programs, if the machine has not registered them (`all`: in any case). Returns
-the world (having remembered what it read), the addresses, the accounts, how many tables come first, and
+the accounts read from the logs or the snapshot (for the caller to keep with the world: changing the
+world here would copy what it holds), the addresses, the accounts, how many tables come first, and
 whether the transaction names a recent blockhash (else it must be a nonce's). -/
-def gather (world0 : World) (machine : Sbpf.Machine) (latest recent : ByteArray) (tx : Tx.Transaction) (all : Bool) :
-    IO (World × Array ByteArray × Array Sbpf.Account × Nat × Bool) := do
+def gather (world : World) (machine : Sbpf.Machine) (latest recent : ByteArray) (tx : Tx.Transaction) (all : Bool) :
+    IO (Array Sbpf.Account × Array ByteArray × Array Sbpf.Account × Nat × Bool) := do
   let msg := tx.message
-  let mut world := world0
+  let mut fresh : Array Sbpf.Account := Array.emptyWithCapacity 4
   let mut keys := msg.keys
   let mut accounts : Array Sbpf.Account := Array.emptyWithCapacity (keys.size + 16)
   for pass in [0:2] do
@@ -1060,9 +1061,12 @@ def gather (world0 : World) (machine : Sbpf.Machine) (latest recent : ByteArray)
           keys := keys.push (table.data.extract at_ (at_ + 32))
   let named := accounts.size
   for key in keys do
-    let (remembering, a) ← world.fetch key
-    world := remembering
-    accounts := accounts.push a
+    match world.recent key with
+    | some a => accounts := accounts.push a
+    | none =>
+      let a ← world.stored key
+      fresh := fresh.push a
+      accounts := accounts.push a
   let fetched := accounts
   for hk : k in [named:fetched.size] do
     let a := fetched[k]'hk.upper
@@ -1070,7 +1074,7 @@ def gather (world0 : World) (machine : Sbpf.Machine) (latest recent : ByteArray)
     if a.owner == Sbpf.loaderId && Sbpf.loaderKind a == 2 && (all || !(Bank.hasProgram ⟨machine, #[], latest, 5000⟩ a.key))
         && keyIndex keys (a.data.extract 4 36) == Sbpf.notFound then
       accounts := accounts.push (← world.get (a.data.extract 4 36))
-  return (world, keys, accounts, named, knownIn recent msg.blockhash)
+  return (fresh, keys, accounts, named, knownIn recent msg.blockhash)
 
 /-- The accounts a transaction uses, and whether it may write each, as far as which transactions must wait
 for which (`Parallel.plan`): its addresses, those of its tables' that it takes and the tables themselves,
@@ -1534,8 +1538,9 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
               -- (sent ahead of what it waits for being kept)
               let early := (if hv : u < waitsFor.size then waitsFor[u] else 0) != 0
               let other := if hu : u < candidates.size then candidates[u] else Tx.failed ""
-              let (gathered2, keys2, accounts2, named2, known2) ← gather world machine latest c.recent other false
-              world := gathered2
+              let (fresh2, keys2, accounts2, named2, known2) ← gather world machine latest c.recent other false
+              for a in fresh2 do
+                world := world.keep a false
               -- (the programs whose code was read are registered here too, which versions the code workers hold)
               machine := ((⟨machine, accounts2, latest, 5000⟩ : Bank.Bank).withPrograms keys2 false).machine
               -- the code of the programs this worker lacks goes with it (kept in memory once read: the other
@@ -1617,10 +1622,11 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
     -- its accounts: those it names, those it takes from address tables, the tables, and the code of its programs
     -- (none for one a worker ran: what it changed is read against the accounts as they are now)
     let fromWorker := answered.size != 0
-    let (gathered, keys, accounts, named, known) ← if fromWorker then
-        pure (world, msg.keys, (Array.emptyWithCapacity 0 : Array Sbpf.Account), 0, knownIn c.recent msg.blockhash)
+    let (fresh, keys, accounts, named, known) ← if fromWorker then
+        pure ((Array.emptyWithCapacity 0 : Array Sbpf.Account), msg.keys, (Array.emptyWithCapacity 0 : Array Sbpf.Account), 0, knownIn c.recent msg.blockhash)
       else gather world machine latest c.recent tx false
-    world := gathered
+    for a in fresh do
+      world := world.keep a false
     if o.lines then
       IO.println s!"begin {t}"
     if o.timing then
