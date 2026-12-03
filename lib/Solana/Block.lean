@@ -72,11 +72,13 @@ def signer (candidates : ByteArray) (hint : Nat) (signature root : ByteArray) : 
       return 32 * i
   return Wire.bad
 
-/-- The entry batches of a slot: the shreds' data joined up to each "data complete" mark. -/
-def batches (shreds : Array ByteArray) : Array ByteArray := Id.run do
+/-- The entry batches of the shreds `[start, stop)`: their data joined up to each "data complete" mark. -/
+def batchesIn (shreds : Array ByteArray) (start stop : Nat) : Array ByteArray := Id.run do
   let mut out : Array ByteArray := Array.emptyWithCapacity 64
   let mut current := ByteArray.emptyWithCapacity 65536
-  for p in shreds do
+  for hi : i in [start:min stop shreds.size] do
+    have : i < min stop shreds.size := hi.upper
+    let p := shreds[i]'(by omega)
     let h := Shred.parse p
     current := current ++ Shred.data p h
     if h.flags &&& Shred.flagDataComplete != 0 then
@@ -86,6 +88,102 @@ def batches (shreds : Array ByteArray) : Array ByteArray := Id.run do
     out := out.push current
   return out
 
+/-- The entry batches of a slot: the shreds' data joined up to each "data complete" mark. -/
+def batches (shreds : Array ByteArray) : Array ByteArray := batchesIn shreds 0 shreds.size
+
+/-- What has been checked of a block's entries, from its first data shred on: how many leading shreds
+(their batches all checked), the hash the proof of history has reached, the counts, what the markers said,
+and the first entry's hash and mixin (for the link to the parent); or why the block fails. -/
+structure Progress where
+  shreds : Nat
+  hash : ByteArray
+  entries : UInt64
+  ticks : UInt64
+  transactions : UInt64
+  signatures : UInt64
+  hashes : UInt64
+  bytes : UInt64
+  parentId : ByteArray
+  bankHash : ByteArray
+  producer : String
+  firstCount : UInt64
+  firstMixin : ByteArray
+  firstHash : ByteArray
+  error : String
+  deriving Inhabited
+
+def Progress.none : Progress :=
+  ⟨0, ByteArray.empty, 0, 0, 0, 0, 0, 0, ByteArray.empty, ByteArray.empty, "", 0, ByteArray.empty, ByteArray.empty, ""⟩
+
+/-- Checks the entries of the data shreds from `st.shreds` up to `upTo` (which must end a batch, or the
+block): each transaction's signatures, the proof of history from `st.hash` on (from the first entry's
+own hash if `st.hash` is empty), and the block's markers. `first` is the block's first shred's header. A
+block's shreds can be checked this way a stretch at a time, as they arrive. -/
+def entriesFrom (shreds : Array ByteArray) (upTo : Nat) (st0 : Progress) (first : Shred.Header) : Progress := Id.run do
+  let mut hash := st0.hash
+  let mut entries := st0.entries
+  let mut ticks := st0.ticks
+  let mut transactions := st0.transactions
+  let mut signatures := st0.signatures
+  let mut hashes := st0.hashes
+  let mut bytes := st0.bytes
+  let mut parentId := st0.parentId
+  let mut bankHash := st0.bankHash
+  let mut producer := st0.producer
+  let mut firstCount := st0.firstCount
+  let mut firstMixin := st0.firstMixin
+  let mut firstHash := st0.firstHash
+  for batch in batchesIn shreds st0.shreds upTo do
+    bytes := bytes + batch.size.toUInt64
+    if batch.size >= 13 && Wire.u64 batch 0 == 0 then
+      -- a block marker instead of entries: version, kind, length, contents
+      let length := (Wire.u16 batch 11).toNat
+      if Wire.u16 batch 8 != 1 || 13 + length > batch.size then
+        return { st0 with error := "a block marker is malformed" }
+      let kind := Wire.u8 batch 10
+      if kind == 1 && length >= 41 then
+        -- header: the parent slot and the parent block's id
+        if Wire.u64 batch 14 != first.slot - first.parentOffset then
+          return { st0 with error := "the block's header names a different parent than its shreds" }
+        parentId := batch.extract 22 54
+      else if kind == 0 && length >= 42 then
+        -- footer: bank hash, production time, the producer's name
+        bankHash := batch.extract 14 46
+        let n := (Wire.u8 batch 54).toNat
+        if 55 + n <= batch.size then
+          producer := printable (batch.extract 55 (55 + n))
+    else
+     match Entry.parseBatch batch with
+     | none => return { st0 with error := s!"the entries after entry {entries} do not parse" }
+     | some parsed =>
+       for e in parsed do
+         let mut sigs : Array ByteArray := Array.emptyWithCapacity (e.count * 2)
+         let mut o := e.start
+         for _ in [0:e.count] do
+           let (tx, next) := Tx.parseAt batch o
+           o := next
+           if !tx.verify then
+             return { st0 with error := s!"a transaction in entry {entries} has an invalid signature" }
+           for s in tx.signatures do
+             sigs := sigs.push s
+           signatures := signatures + tx.signatures.size.toUInt64
+         let mixin := Entry.signatureRoot sigs
+         if entries == 0 then
+           firstCount := e.numHashes
+           firstMixin := mixin
+           firstHash := e.hash
+         if hash.size == 32 then
+           if Entry.expectedWith hash e.numHashes mixin != e.hash then
+             return { st0 with error := s!"proof of history breaks at entry {entries}" }
+           hashes := hashes + e.numHashes
+         hash := e.hash
+         entries := entries + 1
+         transactions := transactions + e.count.toUInt64
+         if e.count == 0 then
+           ticks := ticks + 1
+  return ⟨upTo, hash, entries, ticks, transactions, signatures, hashes, bytes, parentId, bankHash, producer,
+    firstCount, firstMixin, firstHash, ""⟩
+
 /-- Checks a block. `shreds` are the data shreds of one slot, in order from
 index 0, none missing. `candidates` are the keys the leader may be (back to
 back) and `hint` the offset of the likeliest. `previous` is the blockhash
@@ -94,9 +192,10 @@ entry's hash is taken on trust and the chain is checked from there.
 `previousRoot` is the Merkle root of the parent block's last set of shreds,
 which this block's first set must name; empty if not known. With `checked`,
 every shred has already been verified against the leader's key (the first
-of `candidates`) as it arrived, and only what spans shreds is checked. -/
-def verifyWith (shreds : Array ByteArray) (candidates : ByteArray) (hint : Nat) (previous previousRoot : ByteArray)
-    (checked : Bool) : Report := Id.run do
+of `candidates`) as it arrived, and only what spans shreds is checked. `pre` is what has been checked of
+its entries already (`entriesFrom`, as its shreds arrived): they are checked from there on. -/
+def verifyFrom (shreds : Array ByteArray) (candidates : ByteArray) (hint : Nat) (previous previousRoot : ByteArray)
+    (checked : Bool) (pre : Progress) : Report := Id.run do
   if empty : shreds.size = 0 then
     return failed "no shreds"
   else
@@ -139,72 +238,21 @@ def verifyWith (shreds : Array ByteArray) (candidates : ByteArray) (hint : Nat) 
   let last := Shred.parse (shreds[shreds.size - 1]'(by omega))
   if last.flags &&& Shred.flagLastInSlot != Shred.flagLastInSlot then
     return failed "the last shred does not end the slot"
-  -- 4-6: entries, proof of history, transaction signatures
-  let mut hash := previous
-  let mut entries : UInt64 := 0
-  let mut ticks : UInt64 := 0
-  let mut transactions : UInt64 := 0
-  let mut signatures : UInt64 := 0
-  let mut hashes : UInt64 := 0
-  let mut bytes : UInt64 := 0
-  let mut parentId := ByteArray.empty
-  let mut bankHash := ByteArray.empty
-  let mut producer := ""
-  let mut firstCount : UInt64 := 0
-  let mut firstMixin := ByteArray.empty
-  let mut firstHash := ByteArray.empty
-  for batch in batches shreds do
-    bytes := bytes + batch.size.toUInt64
-    if batch.size >= 13 && Wire.u64 batch 0 == 0 then
-      -- a block marker instead of entries: version, kind, length, contents
-      let length := (Wire.u16 batch 11).toNat
-      if Wire.u16 batch 8 != 1 || 13 + length > batch.size then
-        return failed "a block marker is malformed"
-      let kind := Wire.u8 batch 10
-      if kind == 1 && length >= 41 then
-        -- header: the parent slot and the parent block's id
-        if Wire.u64 batch 14 != first.slot - first.parentOffset then
-          return failed "the block's header names a different parent than its shreds"
-        parentId := batch.extract 22 54
-      else if kind == 0 && length >= 42 then
-        -- footer: bank hash, production time, the producer's name
-        bankHash := batch.extract 14 46
-        let n := (Wire.u8 batch 54).toNat
-        if 55 + n <= batch.size then
-          producer := printable (batch.extract 55 (55 + n))
-    else
-     match Entry.parseBatch batch with
-     | none => return failed s!"the entries after entry {entries} do not parse"
-     | some parsed =>
-       for e in parsed do
-         let mut sigs : Array ByteArray := Array.emptyWithCapacity (e.count * 2)
-         let mut o := e.start
-         for _ in [0:e.count] do
-           let (tx, next) := Tx.parseAt batch o
-           o := next
-           if !tx.verify then
-             return failed s!"a transaction in entry {entries} has an invalid signature"
-           for s in tx.signatures do
-             sigs := sigs.push s
-           signatures := signatures + tx.signatures.size.toUInt64
-         let mixin := Entry.signatureRoot sigs
-         if entries == 0 then
-           firstCount := e.numHashes
-           firstMixin := mixin
-           firstHash := e.hash
-         if hash.size == 32 then
-           if Entry.expectedWith hash e.numHashes mixin != e.hash then
-             return failed s!"proof of history breaks at entry {entries}"
-           hashes := hashes + e.numHashes
-         hash := e.hash
-         entries := entries + 1
-         transactions := transactions + e.count.toUInt64
-         if e.count == 0 then
-           ticks := ticks + 1
+  -- 4-6: entries, proof of history, transaction signatures (all of them, or what `pre` has not checked yet)
+  if pre.shreds > shreds.size then
+    return failed "the entries checked so far run past the block"
+  let st := entriesFrom shreds shreds.size (if pre.shreds == 0 then { pre with hash := previous } else pre) first
+  if st.error != "" then
+    return failed st.error
   let leader := if leaderAt < candidates.size then candidates.extract leaderAt (leaderAt + 32) else ByteArray.empty
   return ⟨"", first.slot, first.slot - first.parentOffset, leader, shreds.size, sets,
-    entries.toNat, ticks.toNat, transactions.toNat, signatures.toNat, hashes, previous.size == 32, hash, bytes.toNat, parentId, bankHash, producer,
-    Shred.chainedRoot start first, firstCount, firstMixin, firstHash⟩
+    st.entries.toNat, st.ticks.toNat, st.transactions.toNat, st.signatures.toNat, st.hashes, previous.size == 32, st.hash, st.bytes.toNat,
+    st.parentId, st.bankHash, st.producer, Shred.chainedRoot start first, st.firstCount, st.firstMixin, st.firstHash⟩
+
+/-- `verifyFrom` with nothing checked yet. -/
+def verifyWith (shreds : Array ByteArray) (candidates : ByteArray) (hint : Nat) (previous previousRoot : ByteArray)
+    (checked : Bool) : Report :=
+  verifyFrom shreds candidates hint previous previousRoot checked Progress.none
 
 /-- Checks a block whose shreds have not been looked at yet. -/
 def verify (shreds : Array ByteArray) (candidates : ByteArray) (hint : Nat) (previous previousRoot : ByteArray) : Report :=

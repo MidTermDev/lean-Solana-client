@@ -51,6 +51,8 @@ structure Slot where
   began : UInt64
   /-- the bytes of shreds it holds (none once it is done) -/
   bytes : UInt64
+  /-- its entries checked so far, as its shreds came (`Block.entriesFrom`): at the last shred only the rest is -/
+  pre : Block.Progress
   deriving Inhabited
 
 -- The shared table of verified blocks: 256 entries of 256 bytes, indexed by slot.
@@ -135,7 +137,7 @@ def makeRoom (slots : Array Slot) (keep : Nat) (own need : UInt64) : Array Slot 
 and only that key's signature will do. -/
 def newSlot (schedule : ByteArray) (slot now : UInt64) : Slot :=
   let leader := LeaderSchedule.leaderAt schedule slot
-  ⟨slot, leader, Array.replicate 1024 ByteArray.empty, 0, Shred.maxData, Array.emptyWithCapacity 32, false, false, false, false, leader.size == 32, now, 0⟩
+  ⟨slot, leader, Array.replicate 1024 ByteArray.empty, 0, Shred.maxData, Array.emptyWithCapacity 32, false, false, false, false, leader.size == 32, now, 0, Block.Progress.none⟩
 
 /-- The data shreds `[32 g, 32 g + 32)` of a slot. -/
 def groupData (s : Slot) (g : Nat) : Array ByteArray := Id.run do
@@ -158,6 +160,26 @@ def put (s : Slot) (index : Nat) (p : ByteArray) (flags : UInt64) : Slot := Id.r
   while data.size < index do
     data := data.push ByteArray.empty
   return { s with data := data.push p, count := s.count + 1, last := last }
+
+/-- Checks the entries of the shreds that have come in order since those checked, up to the last of them
+that completes a batch: signatures and proof of history as the block arrives, so that at its last shred
+only what is left is. Only for shreds that each came checked against the leader's key (by turbine). -/
+def advance (s : Slot) : Slot := Id.run do
+  if s.unchecked || s.done || s.pre.error != "" then
+    return s
+  let mut upTo := s.pre.shreds
+  let mut going := true
+  for hi : i in [s.pre.shreds:s.data.size] do
+    if going then
+      let p := s.data[i]'(Membership.get_elem_helper hi rfl)
+      if p.size == 0 then
+        going := false
+      else if (Shred.parse p).flags &&& Shred.flagDataComplete != 0 then
+        upTo := i + 1
+  if upTo == s.pre.shreds then
+    return s
+  let first := if h : 0 < s.data.size then Shred.parse (s.data[0]'h) else Shred.parse ByteArray.empty
+  return { s with pre := Block.entriesFrom s.data upTo s.pre first }
 
 /-- Rebuilds, from coding shreds, whatever data shreds of group `g` are
 missing, if enough of the set is here. Returns the slot and how many shreds
@@ -219,7 +241,7 @@ def finish (m : Ipc.Metrics) (seenBase : UInt64) (spool : String) (s : Slot) (ca
   -- shreds that arrived by turbine were checked one by one against the leader's key; a slot filled in
   -- by repair is checked whole, and its leader looked for if it was not known
   let r := if s.unchecked then Block.verifyWith shreds (if s.leader.size == 32 then s.leader else candidates) 0 ByteArray.empty ByteArray.empty false
-    else Block.verifyWith shreds s.leader 0 ByteArray.empty ByteArray.empty true
+    else Block.verifyFrom shreds s.leader 0 ByteArray.empty ByteArray.empty true (if s.pre.error == "" then s.pre else Block.Progress.none)
   let t1 ← Sys.nowMs
   -- its shreds are no longer needed
   let closed := { s with done := true, data := Array.emptyWithCapacity 0, groups := Array.emptyWithCapacity 0, bytes := 0 }
@@ -523,6 +545,7 @@ def followTile (sh : Shared) (cfg : Config) (ring : Ipc.Ring) (which : Nat) : IO
             if n != 0 then
               m.add M.shredsRecovered n
               m.add M.setsRecovered 1
+            s := advance s
             s ← finish m sh.seenBase cfg.spool s (leaders ++ known)
             if h.slot > newest then
               newest := h.slot
