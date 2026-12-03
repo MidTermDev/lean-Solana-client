@@ -2174,8 +2174,12 @@ def announce (sock : UInt64) (port : UInt16) (stateDir : String) (m : Snapshot.M
   tell sock port (signersEvent epoch)
 
 /-- How the executor is going, for the node to show (see `Export.json`). -/
-def status (slot executed early certified tip savedSlot : UInt64) (stopped : Bool) : IO ByteArray := do
-  return s!"\{\"slot\": {slot}, \"executed\": {executed}, \"early\": {early}, \"certificates\": {certified}, \"behind\": {if tip > slot then tip - slot else 0}, \"savedSlot\": {savedSlot}, \"at\": {← Sys.nowMs}, \"stopped\": {stopped}}".toUTF8
+def status (slot executed early certified tip savedSlot : UInt64) (stopped : Bool) (recent : Array Bool) (recentAt : UInt64) : IO ByteArray := do
+  -- of the last 1,000 blocks made final while this node was at the tip (not catching up), how many it had executed first
+  let mut recentEarly := 0
+  for b in recent do
+    if b then recentEarly := recentEarly + 1
+  return s!"\{\"slot\": {slot}, \"executed\": {executed}, \"early\": {early}, \"recentFinal\": {min recentAt recent.size.toUInt64}, \"recentEarly\": {recentEarly}, \"certificates\": {certified}, \"behind\": {if tip > slot then tip - slot else 0}, \"savedSlot\": {savedSlot}, \"at\": {← Sys.nowMs}, \"stopped\": {stopped}}".toUTF8
 
 def main : IO Unit := do
   let args ← RunProgram.args
@@ -2466,6 +2470,9 @@ def main : IO Unit := do
   -- blocks made final; of them, those executed before they were known to be; blocks found not to be valid
   let mut n : UInt64 := 0
   let mut early : UInt64 := 0
+  -- the last 1,000 blocks made final while at the tip: whether each was executed before it was final
+  let mut finals : Array Bool := Array.replicate 1000 false
+  let mut finalsAt : UInt64 := 0
   let mut invalid : UInt64 := 0
   let mut signers : Alpenglow.Signers := Alpenglow.signers 0 (Array.emptyWithCapacity 0)
   let mut certified : UInt64 := 0
@@ -2740,6 +2747,11 @@ def main : IO Unit := do
       let w := waiting[chosen]'hc
       let at_ := chainAt tree w.slot w.id
       let mut c := final
+      if tip != 0 && tip <= w.slot + 32 then
+        let place := (finalsAt % 1000).toNat
+        if hr : place < finals.size then
+          finals := finals.set place (at_ < tree.size) hr
+        finalsAt := finalsAt + 1
       if ht : at_ < tree.size then
         c := tree[at_]
         early := early + 1
@@ -2838,7 +2850,7 @@ def main : IO Unit := do
       else if world.full then
         world ← world.save final.slot
       if live && now - reported >= 5000 then
-        let _ ← Sys.writeFileAtomic s!"{blocksDir}/replay.json" (← status final.slot n early certified tip savedSlot false)
+        let _ ← Sys.writeFileAtomic s!"{blocksDir}/replay.json" (← status final.slot n early certified tip savedSlot false finals finalsAt)
         IO.println s!"slot {final.slot}: {n} blocks executed, every bank hash matching, {early} of them before they were final, {certified} certificates checked{if invalid != 0 then s!", {invalid} blocks not valid" else ""} · {(now - reported) / (n - reportedAt)} ms a block · {if tip > final.slot then tip - final.slot else 0} slots behind"
         reported := now
         reportedAt := n

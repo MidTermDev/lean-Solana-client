@@ -944,8 +944,10 @@ async function tick() {
       $('v-run').firstChild.textContent = d.replay.stopped ? 'Stopped' : fmt(d.replay.executed);
       $('v-slot').textContent = fmt(d.replay.slot);
       $('v-behind').textContent = d.replay.behind === 0 ? 'at the tip' : `${fmt(d.replay.behind)} slots`;
-      if (d.replay.early != null && d.replay.executed > 0)
-        $('v-early').textContent = `${Math.round(100 * d.replay.early / d.replay.executed)}% of blocks executed before mainnet made them final`;
+      if (d.replay.recentFinal >= 200)
+        $('v-early').textContent = `${(100 * d.replay.recentEarly / d.replay.recentFinal).toFixed(1)}% of the last ${d.replay.recentFinal.toLocaleString('en-US')} blocks executed before mainnet made them final`;
+      else if (d.replay.early != null && d.replay.executed > 0)
+        $('v-early').textContent = `${Math.round(100 * d.replay.early / d.replay.executed)}% of blocks executed before mainnet made them final (since the executor started, catching up included)`;
     }
     if (d.vote) {
       const v = lastVote = d.vote, slots = v.agreed + v.other + v.skipped;
