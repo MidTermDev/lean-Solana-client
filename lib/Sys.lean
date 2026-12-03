@@ -71,6 +71,36 @@ def readFile (path : String) (max : Nat) : IO ByteArray := do
   close fd
   return data
 
+/-- Reads a whole file for a record that safety rests on (what was voted, what was led), failing closed: `(true,
+data)` with the file's bytes, `(true, empty)` if there is no file, and `(false, empty)` if it is there but
+cannot be read whole: not opened for any reason but its absence, a read that fails, or more than `max` bytes. -/
+def readFileStrict (path : String) (max : Nat) : IO (Bool × ByteArray) := do
+  let cpath := path.toUTF8.push 0
+  let p := Unsafe.addr cpath
+  let fd ← syscall 2 (p + 24) 0 0 0 0 0
+  if isErr fd then
+    -- (ENOENT: there is none)
+    return (errno fd == 2, ByteArray.empty)
+  let mut data := ByteArray.empty
+  let mut ok := true
+  let mut going := true
+  -- (until the end of the file: one read may return less than there is)
+  while going do
+    let buf := scratch 65536
+    let r ← syscall 0 fd (Unsafe.addr buf + 24) 65536 0 0 0
+    if isErr r then
+      ok := false
+      going := false
+    else if r == 0 then
+      going := false
+    else
+      data := data ++ (← setSize buf r)
+      if data.size > max then
+        ok := false
+        going := false
+  close fd
+  return if ok then (true, data) else (false, ByteArray.empty)
+
 /-- Replaces the file at `path` with `data`, atomically: the bytes go to a
 temporary file next to it, which is then renamed over the target. Readers
 see either the old contents or the new, never a partial write. -/

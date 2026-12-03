@@ -1,0 +1,9 @@
+one account of 1,000 bytes: 1000
+two, 1,000 and 5,000 bytes: 6000
+more than 10 MiB in one: 0
+three of 10 MiB (at most 20 MiB counted): 20971520
+one that does not decode, beside one of 1,000: 0
+accounts locked for writing: 2 of 3 keys
+one account written by transactions of 1,000,000 units: 20 fit
+each a different account: 50 fit
+transactions allocating 10 MiB each: 4 fit

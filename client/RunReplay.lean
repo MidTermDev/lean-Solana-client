@@ -1018,6 +1018,10 @@ structure Executed where
   stream : Stream
   /-- the workers that ran its transactions, as they are now (`Parallel`) -/
   workers : Array Parallel.Worker
+  /-- why the block, as received, must not be voted for, though the chain may still take it (empty if it may):
+  a transaction that cannot be committed, one processed already, or the block past its cost limits, each a
+  block Agave marks dead (`Options.cache`, not leading) -/
+  invalid : String
 
 /-- Inflation as the features turned on after slot `since` leave it (`Features.inflation`). -/
 def inflationAfter (m : Snapshot.Manifest) (slots0 : Array UInt64) (since : UInt64) : ByteArray := Id.run do
@@ -1455,8 +1459,12 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   -- what the chain has processed already, the block's costs, and its entries' bytes
   let mut kept : Array Nat := Array.emptyWithCapacity block.transactions.size
   let mut cached : Array UInt64 := Array.emptyWithCapacity (if o.cache || o.choose then block.transactions.size else 0)
-  let mut done := Set64.create (if o.choose then 524288 else 1)
-  if o.choose then
+  -- (a block received is judged as Agave replays it: each transaction committed, none processed already, the
+  -- block within its cost limits)
+  let judge := o.cache && !o.choose
+  let mut invalid := ""
+  let mut done := Set64.create (if o.choose || judge then 524288 else 1)
+  if o.choose || judge then
     for keys in c.processed do
       for k in keys do
         if done.count < 262144 then
@@ -1654,9 +1662,24 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
           while got.isNone do
             got ← x.hear.recv 1000
         drained := drained.push { x with queue := Array.emptyWithCapacity 4 }
-      return ⟨c, s!"transaction {t}: a worker did not hold an account it was to hold", 0, 0, Array.emptyWithCapacity 0, noStream, drained⟩
+      return ⟨c, s!"transaction {t}: a worker did not hold an account it was to hold", 0, 0, Array.emptyWithCapacity 0, noStream, drained, ""⟩
     -- (the machine as it is now: programs were registered while others were sent out)
     let receipt := if answered.size != 0 then Parallel.receiptOf answered { bank with machine := machine } else bank.process tx false
+    if judge && invalid == "" then
+      if !receipt.charged then
+        invalid := s!"transaction {t} cannot be committed ({receipt.error})"
+      else if done.contains key then
+        invalid := s!"transaction {t} was processed already"
+      else
+        -- (its actual cost, as Agave's replay counts it)
+        let cost := Leader.cost tx (min receipt.units receipt.limit) receipt.loaded
+        let allocated := Leader.allocatedExact tx
+        let writes := Leader.writableLocked tx keys
+        if !costs.fits cost allocated writes then
+          invalid := s!"transaction {t} takes the block past its cost limits"
+        else
+          costs := costs.add cost allocated writes
+          done := done.insert key
     -- (as a leader: only what is charged, and fits in what is left of the block's limits; its estimated cost
     -- counts until it has run, its actual cost after)
     if o.choose then
@@ -1854,9 +1877,9 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   -- them), and who made the previous block final (their roots advance)
   let certs := Alpenglow.parse block.certificates
   if certs.error != "" then
-    return ⟨c, certs.error, 0, 0, Array.emptyWithCapacity 0, noStream, pool⟩
+    return ⟨c, certs.error, 0, 0, Array.emptyWithCapacity 0, noStream, pool, ""⟩
   if certs.rewardSlot != 0 && certs.rewardSlot + 8 != slot then
-    return ⟨c, s!"its footer rewards slot {certs.rewardSlot}, which is not eight slots back", 0, 0, Array.emptyWithCapacity 0, noStream, pool⟩
+    return ⟨c, s!"its footer rewards slot {certs.rewardSlot}, which is not eight slots back", 0, 0, Array.emptyWithCapacity 0, noStream, pool, ""⟩
   -- (the vote accounts it credits, and for each the account and its state as the footer leaves it)
   let mut voteKeys : Array ByteArray := Array.emptyWithCapacity 1024
   let mut voteSlots : Array UInt64 := Array.replicate 4096 0
@@ -2021,7 +2044,9 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   machine := machine.trim codeBudget slot
   let next : Chain := ⟨slot, w.id, w.parent, block.parentId, bankHash, sum, block.blockhash, recent, supply, height, machine, manifest,
     leaderVotes, leaderCollectors, rankedOrder, rankedEpoch, owing, owingFrom, c.layers.push world.top, processed⟩
-  return ⟨next, "", signatures, bad, kept, stream, pool⟩
+  if invalid != "" then
+    IO.println s!"slot {slot}: not to be voted for: {invalid}"
+  return ⟨next, "", signatures, bad, kept, stream, pool, invalid⟩
 
 /-- Position in `tree` of the chain of block `id` of `slot`, or `Sbpf.notFound`. -/
 def chainAt (tree : Array Chain) (slot : UInt64) (id : ByteArray) : Nat := Id.run do
@@ -2502,8 +2527,13 @@ def main : IO Unit := do
   -- (the last slot led, as on disk: no slot is ever led twice, which would be two blocks for it; the window
   -- the vote service last said was ready, and when that was looked for)
   let ledFile := s!"{stateDir}/replay/led.bin"
-  let ledBytes ← Sys.readFile ledFile 8
-  let mut led : UInt64 := if ledBytes.size == 8 then Wire.u64 ledBytes 0 else 0
+  let (ledReadable, ledBytes) ← Sys.readFileStrict ledFile 8
+  -- (a record that is there but cannot be read, or is not one, is not "nothing led": then nothing is led again,
+  -- every slot counting as led already, while blocks are still followed and executed)
+  let ledKnown := ledReadable && (ledBytes.size == 0 || ledBytes.size == 8)
+  if !ledKnown then
+    IO.eprintln s!"leansol replay: {ledFile} is there but cannot be read: not leading without it"
+  let mut led : UInt64 := if !ledKnown then 0xFFFFFFFFFFFFFFFF else if ledBytes.size == 8 then Wire.u64 ledBytes 0 else 0
   let mut readySeen : UInt64 := 0
   let mut readyAt : UInt64 := 0
   -- ---- with --transactions: those received for the blocks it leads, and when each came (ms)
@@ -2872,7 +2902,7 @@ def main : IO Unit := do
       let r ← step world (if hp : p < tree.size then tree[p]'hp else final) x o false askChecker hearChecker noStream workers
       workers := r.workers
       let valid := r.error == "" && r.chain.bankHash == x.block.bankHash
-      tell sock votes (executedEvent x valid)
+      tell sock votes (executedEvent x (valid && r.invalid == ""))
       if valid then
         tree := tree.push r.chain
         leadVersion := x.version

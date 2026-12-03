@@ -516,7 +516,11 @@ def main : IO Unit := do
   -- the record of votes: put back, unless it is another identity's or damaged, when voting is not safe
   let record := if recordPath != "" then recordPath else s!"{stateDir}/vote-record{if shadow then "-shadow" else ""}.bin"
   let mut recalled := ByteArray.empty
-  match recordOf me (← Sys.readFile record 0x4000000) with
+  let (readable, recordBytes) ← Sys.readFileStrict record 0x4000000
+  if !readable then
+    -- (a record that is there but cannot be read is not an empty one: voting again on what it holds would be voting twice)
+    fail s!"{record} is there but cannot be read: not voting without it"
+  match recordOf me recordBytes with
   | none => fail s!"{record} is not a record of this identity's votes: not voting without one (move it away to start afresh)"
   | some r => recalled := r
   let cfg : Config := ⟨me, account, secret, (Bls12381.generator.scale secret).toBytes false, version, shadow, record, dirOf record⟩

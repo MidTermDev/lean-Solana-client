@@ -168,6 +168,64 @@ def writable (tx : Tx.Transaction) (keys : Array ByteArray) : Array UInt64 := Id
       out := out.push (Wire.u64 keys[k] 0)
   return out
 
+/-- The accounts `tx` locks for writing, as Agave's cost tracker charges them: `writable`, less the reserved
+accounts and (unless the upgradeable loader is among its keys) the programs it invokes, as `Bank.process`
+makes them read-only. -/
+def writableLocked (tx : Tx.Transaction) (keys : Array ByteArray) : Array UInt64 := Id.run do
+  let m := tx.message
+  let mut borrowed : UInt64 := 0
+  for l in m.lookups do
+    borrowed := borrowed + l.writable.size.toUInt64
+  let mut loaderPresent := false
+  for key in keys do
+    if key == Sbpf.loaderId then loaderPresent := true
+  let mut out : Array UInt64 := Array.emptyWithCapacity 16
+  for hk : k in [0:keys.size] do
+    let key := keys[k]
+    let mut invoked := false
+    if !loaderPresent then
+      for ix in m.instructions do
+        if ix.program == k then invoked := true
+    if ((k < m.signers - m.readonlySigned) || (k >= m.signers && k < m.keys.size - m.readonlyUnsigned)
+        || (k >= m.keys.size && (k - m.keys.size).toUInt64 < borrowed)) && !invoked && !(Bank.reserved key) then
+      out := out.push (Wire.u64 key 0)
+  return out
+
+/-- Bytes of accounts the system program's instructions in `tx` ask to create, exactly as Agave's cost model
+counts them: each such instruction's space, at most 20 MiB in all; nothing at all if one of them does not
+decode (too short for its kind, an unknown kind) or asks for more than 10 MiB. -/
+def allocatedExact (tx : Tx.Transaction) : UInt64 := Id.run do
+  let m := tx.message
+  let mut sum : UInt64 := 0
+  for ix in m.instructions do
+    let program := if h : ix.program < m.keys.size then m.keys[ix.program] else ByteArray.empty
+    if program == Sbpf.systemProgram then
+      let d := ix.data
+      let size := d.size.toUInt64
+      let tag := Wire.u32 d 0
+      let seed := Wire.u64 d 36
+      -- the bytes each kind needs (with a seed, the seed's own), and where its space is (0: it has none)
+      let (need, at_) : UInt64 × UInt64 :=
+        if size < 4 then (4, 0)
+        else if tag == 0 || tag == 13 then (52, 12)
+        else if tag == 1 || tag == 6 || tag == 7 then (36, 0)
+        else if tag == 2 || tag == 5 then (12, 0)
+        else if tag == 4 || tag == 12 then (4, 0)
+        else if tag == 8 then (12, 4)
+        else if tag == 3 then (if seed > 1232 then 0xFFFFFFFFFFFFFFFF else 92 + seed, 52 + seed)
+        else if tag == 9 then (if seed > 1232 then 0xFFFFFFFFFFFFFFFF else 84 + seed, 44 + seed)
+        else if tag == 10 then (if seed > 1232 then 0xFFFFFFFFFFFFFFFF else 76 + seed, 0)
+        else if tag == 11 then (if Wire.u64 d 12 > 1232 then 0xFFFFFFFFFFFFFFFF else 52 + Wire.u64 d 12, 0)
+        else (0xFFFFFFFFFFFFFFFF, 0)
+      if need > size then
+        return 0
+      if at_ != 0 then
+        let space := Wire.u64 d at_.toNat
+        if space > 10485760 then
+          return 0
+        sum := sum + space
+  return min sum 20971520
+
 /-- Whether `cost` more, `allocated` more and `cost` on each of `accounts` fit in the block's limits. -/
 def Costs.fits (c : Costs) (cost allocated : UInt64) (accounts : Array UInt64) : Bool := Id.run do
   if c.total + cost > blockUnits || cost > accountUnits || c.allocated + allocated > allocatedMost then
