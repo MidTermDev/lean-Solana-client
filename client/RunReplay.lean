@@ -1402,7 +1402,7 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
   let history ← world.get Sbpf.stakeHistorySysvar
   let restart ← world.get Sbpf.lastRestartSlotSysvar
   let clock : Sbpf.Clock := ⟨slot, Wire.u64 newClock.data 8, epoch, epoch + 1, Wire.u64 newClock.data 32⟩
-  let sysvars : Sbpf.Sysvars := ⟨rent.data, schedule.data, rewards.data, newHashes.data, history.data, Wire.u64 restart.data 0⟩
+  let sysvars : Sbpf.Sysvars := ⟨rent.data, schedule.data, rewards.data, newHashes.data, history.data, Wire.u64 restart.data 0, 0⟩
   -- (programs may ask for the stake active in this epoch: it was settled when the epoch began, as the next one's stakes)
   if machine.stakes.size == 0 || turning then
     let current := stakesOf manifest (epoch + 1)

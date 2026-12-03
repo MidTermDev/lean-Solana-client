@@ -382,6 +382,89 @@ def loadStrict (elf : ByteArray) : Program := Id.run do
   return ⟨elf, textOff, count, 0, roSize, ((entry - programStart) / 8).toNat, syscalls.toArray, Array.replicate count 0, "", 32768,
     3, roOff, programStart, 0, 0, false, 0, code, tidyWords code, 0, ByteArray.empty, 0⟩
 
+/-- Bytes `[off, off + size)` of the file as a table of `entry`-byte entries, if they lie inside it, start
+eight-aligned and hold whole entries (Agave's `slice_from_bytes`); size 0 otherwise. -/
+def tableAt (elf : ByteArray) (off size : UInt64) (entry : UInt64) (addr : UInt64) : Section :=
+  if off > elf.size.toUInt64 || size > elf.size.toUInt64 - off || off % 8 != 0 || size % entry != 0 then ⟨0, 0, 0⟩
+  else ⟨off.toNat, size.toNat, addr⟩
+
+/-- The section whose address is `addr` (the first, as Agave's loader looks): whether there is one, its type, offset and size. -/
+def sectionAt (elf : ByteArray) (shoff shnum : Nat) (addr : UInt64) : Bool × UInt64 × UInt64 × UInt64 := Id.run do
+  for i in [0:shnum] do
+    let h := shoff + 64 * i
+    if Wire.u64 elf (h + 16) == addr then
+      return (true, Wire.u32 elf (h + 4), Wire.u64 elf (h + 24), Wire.u64 elf (h + 32))
+  return (false, 0, 0, 0)
+
+/-- The relocations and the symbols they name, found as Agave's ELF parser finds them: through the dynamic
+table (the PT_DYNAMIC segment, else the SHT_DYNAMIC section), its DT_REL table placed by the segment holding
+its address (else by the section at that address), and its DT_SYMTAB table by the section at that address.
+Absent if there is no dynamic table or it names none; `false` first if what it names cannot be found. -/
+def dynamicTables (elf : ByteArray) (shoff shnum : Nat) : Bool × Section × Section := Id.run do
+  let lost : Bool × Section × Section := (false, ⟨0, 0, 0⟩, ⟨0, 0, 0⟩)
+  let phoff := Wire.u64 elf 32
+  let phnum := (Wire.u16 elf 56).toNat
+  let mut dyn : Section := ⟨0, 0, 0⟩
+  for i in [0:phnum] do
+    if dyn.size == 0 && phoff <= elf.size.toUInt64 then
+      let h := phoff.toNat + 56 * i
+      if Wire.u32 elf h == 2 then
+        dyn := tableAt elf (Wire.u64 elf (h + 8)) (Wire.u64 elf (h + 32)) 16 0
+  if dyn.size == 0 then
+    for i in [0:shnum] do
+      let h := shoff + 64 * i
+      if dyn.size == 0 && Wire.u32 elf (h + 4) == 6 then
+        let t := tableAt elf (Wire.u64 elf (h + 24)) (Wire.u64 elf (h + 32)) 16 0
+        if t.size == 0 && Wire.u64 elf (h + 32) != 0 then
+          return lost
+        dyn := t
+  -- the entries the loader reads (a later one of a kind replaces an earlier; reading stops at DT_NULL)
+  let mut rel : UInt64 := 0
+  let mut relSize : UInt64 := 0
+  let mut relEntry : UInt64 := 0
+  let mut symtab : UInt64 := 0
+  let mut going := true
+  for k in [0:dyn.size / 16] do
+    let tag := Wire.u64 elf (dyn.off + 16 * k)
+    let value := Wire.u64 elf (dyn.off + 16 * k + 8)
+    if going then
+      if tag == 0 then going := false
+      else if tag == 17 then rel := value
+      else if tag == 18 then relSize := value
+      else if tag == 19 then relEntry := value
+      else if tag == 6 then symtab := value
+  let mut rels : Section := ⟨0, 0, 0⟩
+  if rel != 0 then
+    if relEntry != 16 || relSize == 0 then
+      return lost
+    let mut off : UInt64 := 0
+    let mut placed := false
+    for i in [0:phnum] do
+      if !placed && phoff <= elf.size.toUInt64 then
+        let h := phoff.toNat + 56 * i
+        let pv := Wire.u64 elf (h + 16)
+        let pm := Wire.u64 elf (h + 40)
+        if pv <= rel && rel - pv < pm then
+          off := rel - pv + Wire.u64 elf (h + 8)
+          placed := true
+    if !placed then
+      let (found, _, o, _) := sectionAt elf shoff shnum rel
+      if !found then
+        return lost
+      off := o
+    rels := tableAt elf off relSize 16 0
+    if rels.size == 0 then
+      return lost
+  let mut syms : Section := ⟨0, 0, 0⟩
+  if symtab != 0 then
+    let (found, kind, o, size) := sectionAt elf shoff shnum symtab
+    if !found || (kind != 2 && kind != 11) then
+      return lost
+    syms := tableAt elf o size 24 symtab
+    if syms.size == 0 && size != 0 then
+      return lost
+  return (true, rels, syms)
+
 /-- Parses and relocates an sBPF ELF file as written by Solana toolchains. Versions 0 to 2 share
 this loader; version 3 has its own. -/
 def parse (image : ByteArray) : Program := Id.run do
@@ -429,8 +512,9 @@ def parse (image : ByteArray) : Program := Id.run do
     return Program.failed elf "entry point is outside .text"
   let mut syscalls := Vector.replicate count (0 : UInt64)
   let mut calls := Vector.replicate count (0 : UInt64)
-  let rel := findSection elf shoff shnum strOff ".rel.dyn"
-  let syms := findSection elf shoff shnum strOff ".dynsym"
+  let (tablesFound, rel, syms) := dynamicTables elf shoff shnum
+  if !tablesFound then
+    return Program.failed elf "the dynamic table names a relocation or symbol table that cannot be found"
   let names := findSection elf shoff shnum strOff ".dynstr"
   for i in [0:rel.size / 16] do
     let site64 := Wire.u64 elf (rel.off + 16 * i)
@@ -893,6 +977,9 @@ structure Sysvars where
   /-- a vector of (epoch, effective, activating, deactivating) stake -/
   stakeHistory : ByteArray
   lastRestartSlot : UInt64
+  /-- sysvars there are none of (`sysvarBit`): never on a chain, which has them all, but a program can be run
+  where some are not given (the shared conformance fixtures), and then asking for one fails -/
+  missing : UInt64
   deriving Inhabited
 
 /-- One instruction that has been processed, or is being processed: how deep
@@ -928,6 +1015,9 @@ structure Machine where
   stakes : ByteArray
   /-- the features on that are not on everywhere (`Solana.Features`: bit i for the i-th of `Features.ids`) -/
   features : UInt64
+  /-- features mainnet has on, run as if they were off (`Features.withheldCollector`): never when following a
+  chain; for running a program as the shared conformance fixtures, made without them, do -/
+  withheld : UInt64
   deriving Inhabited
 
 /-- Everything an instruction can change. `status` is `finished` (0) while
@@ -977,11 +1067,11 @@ slots per epoch after a warmup that ends at epoch 14, slot 524,256. -/
 def Sysvars.standard : Sysvars :=
   let rent := (Wire.putU64 (Wire.putU64 (ByteArray.emptyWithCapacity 17) 6960) 0x3FF0000000000000).push 50
   let schedule := Wire.putU64 (Wire.putU64 ((Wire.putU64 (Wire.putU64 (ByteArray.emptyWithCapacity 33) 432000) 432000).push 1) 14) 524256
-  ⟨rent, schedule, zeros ByteArray.empty 81, zeros ByteArray.empty 8, zeros ByteArray.empty 8, 0⟩
+  ⟨rent, schedule, zeros ByteArray.empty 81, zeros ByteArray.empty 8, zeros ByteArray.empty 8, 0, 0⟩
 
 def Machine.create (clock : Clock) (budget : UInt64) : Machine :=
   ⟨Array.emptyWithCapacity 4, Array.emptyWithCapacity 4, clock, budget, Sysvars.standard, 32768, ByteArray.empty, 5000, 0,
-    Array.replicate 64 0, false, ByteArray.empty, 0⟩
+    Array.replicate 64 0, false, ByteArray.empty, 0, 0⟩
 
 /-- The smallest balance at which an account with `size` bytes of data is
 exempt from rent: (128 + size) bytes at the rate in the Rent sysvar. -/

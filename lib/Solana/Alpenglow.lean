@@ -299,6 +299,33 @@ structure VoteState where
 
 def notVoteState : VoteState := ⟨false, ByteArray.empty, ByteArray.empty, false, 0, ByteArray.empty, Array.emptyWithCapacity 0, 0, 0, 0⟩
 
+
+/-- Authorised voters (a count, then epoch and key, 40 bytes each) as Agave holds them, in a map by epoch:
+in order of epoch, and of two for one epoch the later. (Read back from an account, they come out so.) -/
+def byEpoch (voters : ByteArray) : ByteArray := Id.run do
+  let count := min (Wire.u64 voters 0).toNat ((voters.size - min voters.size 8) / 40)
+  let mut entries : Array ByteArray := Array.emptyWithCapacity count
+  for k in [0:count] do
+    let e := voters.extract (8 + 40 * k) (48 + 40 * k)
+    let epoch := Wire.u64 e 0
+    -- (insertion: an equal epoch is replaced, a larger one moves along)
+    let mut placed := false
+    let mut next : Array ByteArray := Array.emptyWithCapacity (entries.size + 1)
+    for x in entries do
+      if !placed && Wire.u64 x 0 == epoch then
+        next := next.push e
+        placed := true
+      else if !placed && Wire.u64 x 0 > epoch then
+        next := (next.push e).push x
+        placed := true
+      else
+        next := next.push x
+    entries := if placed then next else next.push e
+  let mut out := Wire.putU64 (ByteArray.emptyWithCapacity (8 + 40 * entries.size)) entries.size.toUInt64
+  for x in entries do
+    out := out ++ x
+  return out
+
 /-- A vote account's state, read from the present layout (3) or one of the two before it (1 and 2),
 which accounts untouched since still have: a shorter head, a list of earlier voters (1,545 bytes) before
 the credits, and in layout 1 votes of 12 bytes. Those are read as the validators convert them: the
@@ -351,7 +378,7 @@ def VoteState.read (d key : ByteArray) : VoteState := Id.run do
     votes := d.extract votesAt (votesAt + 8)
     for k in [0:count.toNat] do
       votes := votes.push 0 ++ d.extract (votesAt + 8 + 12 * k) (votesAt + 20 + 12 * k)
-  return ⟨true, head, votes, hasRoot, root, d.extract votersAt votersEnd, credits, Wire.u64 d after, Wire.u64 d (after + 8), d.size⟩
+  return ⟨true, head, votes, hasRoot, root, byEpoch (d.extract votersAt votersEnd), credits, Wire.u64 d after, Wire.u64 d (after + 8), d.size⟩
 
 /-- The state of a vote account in the present layout. -/
 def VoteState.parse (d : ByteArray) : VoteState := if d.size >= 200 && Wire.u32 d 0 == 3 then VoteState.read d ByteArray.empty else notVoteState

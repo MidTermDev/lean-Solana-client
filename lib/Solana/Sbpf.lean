@@ -74,6 +74,15 @@ def sysvarBytes (m : Machine) (name : ByteArray) : ByteArray :=
   else if name == lastRestartSlotSysvar then Wire.putU64 (ByteArray.emptyWithCapacity 8) m.sysvars.lastRestartSlot
   else ByteArray.empty
 
+/-- A sysvar's place in `Sysvars.missing`: the number of its own system call, or (for the two that have none) 50 and 51. -/
+def sysvarBit (name : ByteArray) : UInt64 :=
+  if name == clockSysvar then sysClock else if name == rentSysvar then sysRent
+  else if name == epochScheduleSysvar then sysEpochSchedule else if name == epochRewardsSysvar then sysEpochRewards
+  else if name == lastRestartSlotSysvar then sysLastRestart else if name == slotHashesSysvar then 50
+  else if name == stakeHistorySysvar then 51 else 63
+
+def Machine.lacks (m : Machine) (bit : UInt64) : Bool := (m.sysvars.missing >>> bit) &&& 1 == 1
+
 /-- A sysvar as a Rust program holds it in memory, which is what the
 dedicated system calls copy out. It differs from the serialized form only by
 alignment padding. -/
@@ -950,7 +959,17 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             units := units + 100 + bytes.size.toUInt64
             let dest := writable p input a1 bytes.size.toUInt64
             stackHigh := max stackHigh (stackReach dest (bytes.size.toUInt64).toNat)
-            if Wire.ok dest then
+            -- (aligned as Rust lays the sysvar out: EpochRewards holds a 128-bit number)
+            let align : UInt64 := if id == sysEpochRewards then 16 else 8
+            if units <= budget && (p.packed || a1 >= inputStart || a1 % align != 0) then
+              -- (paid for, then refused: to a program of the first loader, whose memory is not aligned, into the
+              -- accounts' memory, or at an address not aligned for the sysvar, as Agave's `get_sysvar`)
+              status := runtimeError
+              detail := "ProgramFailedToComplete"
+            else if Wire.ok dest && m.lacks id then
+              status := runtimeError
+              detail := "UnsupportedSysvar"
+            else if Wire.ok dest then
               mem := bytes.copySlice 0 mem dest bytes.size
             else
               status := accessViolation
@@ -960,18 +979,23 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             units := units + 100 + (if length / 250 > 10 then length / 250 else 10)
             let dest := writable p input a2 length
             stackHigh := max stackHigh (stackReach dest (length).toNat)
-            match readBytes p mem input a1 32 with
-            | none => status := accessViolation
-            | some name =>
-              let whole := sysvarBytes m name
-              if !(Wire.ok dest) || a3 + length < a3 then
-                status := accessViolation
-              else if whole.size == 0 then
-                result := 2
-              else if a3 + length > whole.size.toUInt64 then
-                result := 1
-              else
-                mem := (whole.extract a3.toNat (a3 + length).toNat).copySlice 0 mem dest length.toNat
+            if units <= budget && (p.packed || a2 >= inputStart) then
+              -- (paid for, then refused, as the other sysvar calls)
+              status := runtimeError
+              detail := "ProgramFailedToComplete"
+            else
+              match readBytes p mem input a1 32 with
+              | none => status := accessViolation
+              | some name =>
+                let whole := if m.lacks (sysvarBit name) then ByteArray.empty else sysvarBytes m name
+                if !(Wire.ok dest) || a3 + length < a3 then
+                  status := accessViolation
+                else if whole.size == 0 then
+                  result := 2
+                else if a3 + length > whole.size.toUInt64 then
+                  result := 1
+                else
+                  mem := (whole.extract a3.toNat (a3 + length).toNat).copySlice 0 mem dest length.toNat
           else if id == sysEpochStake then
             -- the stake active in this epoch: the whole cluster's (a1 = 0), or what is delegated to one vote account
             if a1 == 0 then

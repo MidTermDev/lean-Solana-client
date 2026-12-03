@@ -57,10 +57,15 @@ def hashOf (data : ByteArray) : UInt64 := if data.size == 0 then 0 else XXHash.h
 
 def short (k : ByteArray) : String := String.fromUTF8! ((Base58.encode k).toUTF8.extract 0 8)
 
-/-- The sysvars as the fixture's accounts give them (those it lacks keep the machine's defaults), and the
-blockhash as its RecentBlockhashes sysvar does. -/
+/-- The sysvars as the fixture's accounts give them (those it lacks are missing, as in the harness that made
+the fixtures: a program asking for one fails), and the blockhash as its RecentBlockhashes sysvar gives it. -/
 def withSysvars (m : Sbpf.Machine) (accounts : Array Sbpf.Account) : Sbpf.Machine := Id.run do
-  let mut out := m
+  let mut missing : UInt64 := 0
+  for name in #[Sbpf.clockSysvar, Sbpf.rentSysvar, Sbpf.epochScheduleSysvar, Sbpf.epochRewardsSysvar,
+      Sbpf.lastRestartSlotSysvar, Sbpf.slotHashesSysvar, Sbpf.stakeHistorySysvar] do
+    if Bank.find accounts name == Sbpf.notFound then
+      missing := missing ||| (1 <<< Sbpf.sysvarBit name)
+  let mut out := { m with sysvars := { m.sysvars with missing := missing } }
   for a in accounts do
     if a.key == Sbpf.clockSysvar && a.data.size >= 40 then
       out := { out with clock := ⟨Wire.u64 a.data 0, Wire.u64 a.data 8, Wire.u64 a.data 16, Wire.u64 a.data 24, Wire.u64 a.data 32⟩ }
@@ -152,7 +157,8 @@ def check (file : ByteArray) (onMainnet known : Array UInt64) : Nat × String :=
   for a in accounts do
     keys := keys.push a.key
   bank := bank.withPrograms keys true
-  let machine := { withSysvars bank.machine accounts with budget := cuAvail, features := bits }
+  let withheld := if has features commissionCollector then 0 else Features.bit Features.withheldCollector
+  let machine := { withSysvars bank.machine accounts with budget := cuAvail, features := bits, withheld := withheld }
   let st0 : Sbpf.State := ⟨accounts, 0, Array.emptyWithCapacity 8, ByteArray.empty, Sbpf.finished, 0, "", Array.emptyWithCapacity 8⟩
   -- (the precompiles, as `Bank.process` runs them: on the instruction's data alone here, it being the only one)
   let precompile := if programId == Bank.ed25519Program then some (Bank.verifyEd25519 #[data] 0)

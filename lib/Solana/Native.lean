@@ -51,6 +51,18 @@ def metaAt (metas : Array Meta) (k : Nat) : Meta := if h : k < metas.size then m
 def setAccount (st : State) (mt : Meta) (a : Account) : State :=
   if h : mt.index < st.accounts.size then { st with accounts := st.accounts.set mt.index a } else st
 
+/-- Can `code` be deployed (or be what an upgrade or an extension leaves)? It must load, as Agave's stricter
+deployment loader loads it: no system call it does not know or the features do not offer, none of `sol_alloc_free_` (which programs may
+no longer be deployed with), and, once only version 3 is deployed (`Features.onlyV3Deployed`), version 3. -/
+def deployable (m : Machine) (code : ByteArray) : Bool := Id.run do
+  let p := load code
+  if p.error != "" || (Features.has m.features Features.onlyV3Deployed && p.version < 3) then
+    return false
+  for id in p.syscalls do
+    if id != 0 && (id == sysAllocFree || id == sysUnknown || id >= 0x100000000 || !(Features.offered m.features id)) then
+      return false
+  return true
+
 /-- `amount` more lamports for the account `mt` refers to, or ArithmeticOverflow if its balance would pass
 what 64 bits hold (as Agave's `checked_add_lamports`; never so on mainnet, whose supply is far smaller). -/
 def credit (st : State) (mt : Meta) (amount : UInt64) : State :=
@@ -503,11 +515,15 @@ def voteInstruction (m : Machine) (st0 : State) (metas : Array Meta) (data : Byt
     let node := keyOf st (metaAt metas 1)
     if !(signedBy st metas node) then
       return programError st 8
-    return storeVote m st (metaAt metas 0) { state with head := node.copySlice 0 state.head 4 32 }
+    let head := node.copySlice 0 state.head 4 32
+    -- (without the custom collector, the block revenue goes to whoever the node is)
+    return storeVote m st (metaAt metas 0) { state with head := if Features.has m.withheld Features.withheldCollector then node.copySlice 0 head 100 32 else head }
   if tag == 5 || tag == 18 then
     -- the commission on rewards, kept in hundredths of a percent
     let rate := if tag == 5 then Wire.u8 data 4 * 100 else Wire.u16 data 4
     return storeVote m st (metaAt metas 0) { state with head := storeAt state.head 132 2 rate }
+  if tag == 17 && Features.has m.withheld Features.withheldCollector then
+    return programError st 3
   if tag == 17 then
     -- who receives the rewards' commission (0) or the block fees (1): the vote account itself, or a plain
     -- account that needs no rent and may be written
@@ -699,7 +715,7 @@ def loaderInstruction (m : Machine) (st0 : State) (metas : Array Meta) (data : B
       (Wire.putU64 (Wire.putU64 (Wire.putU32 ByteArray.empty 0) (m.rentMinimum size)) size.toUInt64 ++ loaderId)
     if created.status != finished then
       return created
-    if (load code).error != "" then
+    if !(deployable m code) then
       return programError created 4
     let programData := accountFor created (metaAt metas 1)
     let filled := code.copySlice 0 (withHeader programData (programDataHeader slot authority)).data 45 code.size
@@ -761,7 +777,7 @@ def loaderInstruction (m : Machine) (st0 : State) (metas : Array Meta) (data : B
     let bad := authorityError st metas (optionalKey programData.data 12) 6
     if bad != 0 then
       return programError st bad
-    if (load code).error != "" then
+    if !(deployable m code) then
       return programError st 4
     if loaderMay st (metaAt metas 0) != "" || loaderMay st (metaAt metas 2) != "" then
       return st.stop accountRule ruleReadOnly
@@ -873,7 +889,7 @@ def loaderInstruction (m : Machine) (st0 : State) (metas : Array Meta) (data : B
         return paid
     let grown := accountFor paid (metaAt metas 0)
     let bigger := zeros grown.data (size - grown.data.size)
-    if (load (bigger.extract 45 size)).error != "" then
+    if !(deployable m (bigger.extract 45 size)) then
       return programError paid 4
     return setAccount paid (metaAt metas 0) { grown with data := (programDataHeader slot authority).copySlice 0 bigger 0 45 }
   -- Migrate (to a loader that is not enabled), or unknown

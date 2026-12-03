@@ -103,7 +103,7 @@ def withBlock (m : Sbpf.Machine) (b : ByteArray) : Sbpf.Machine := Id.run do
   let (stakes, _) := bytesAt b (o6 + 8)
   return { m with
     clock := clock, blockhash := blockhash, lamportsPerSignature := fee, features := features, interpret := interpret,
-    sysvars := ⟨rent, schedule, rewards, hashes, history, restart⟩, stakes := stakes }
+    sysvars := ⟨rent, schedule, rewards, hashes, history, restart, 0⟩, stakes := stakes }
 
 /-- A transaction for a worker (message 3): whether to forget its programs first, the transaction as sent,
 the blockhash it is checked against, its accounts (each whole, or by its address alone: 1, a program of the

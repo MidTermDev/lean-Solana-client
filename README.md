@@ -905,15 +905,16 @@ That test is 49 transactions across the system program, config, lookup tables (i
 
 ### Checked against the shared conformance fixtures
 
-Agave and Firedancer test their runtimes against one set of fixtures ([firedancer-io/test-vectors](https://github.com/firedancer-io/test-vectors)): an instruction, the accounts it sees and its budget, and what Agave did with them. [`conformance/Conformance.lean`](conformance/Conformance.lean) runs every instruction fixture through `Sbpf.execute`, the same code that replays mainnet, and compares the outcome, every account changed (lamports, owner, executable, data) and the compute units left. On 47,071 fixtures (test-vectors at 1c5e39d):
+Agave and Firedancer test their runtimes against one set of fixtures ([firedancer-io/test-vectors](https://github.com/firedancer-io/test-vectors)): an instruction, the accounts it sees and its budget, and what Agave did with them. [`conformance/Conformance.lean`](conformance/Conformance.lean) runs every instruction fixture through `Sbpf.execute`, the same code that replays mainnet, and compares the outcome, every account changed (lamports, owner, executable, data) and the compute units left. **All 47,071 agree** (test-vectors at 1c5e39d): the system program, compute budget, precompiles, ZK proofs, every loader, the vote program, and 3,399 sBPF programs of every version.
 
-| fixtures | agree | differ |
-|---|---|---|
-| system, compute budget, precompiles, ZK proofs, loaders v1/v2/v4, unknown programs | 32,506 | 0 |
-| sBPF programs (`vm-programs`) | 3,211 | 188 |
-| vote, loader v3 (run without two features mainnet has on, see below) | 11,092 | 74 |
+The fixtures are generated without sixteen features mainnet has turned on; fourteen cannot change what one instruction does (slot times, Alpenglow, version-1 transactions, block limits, fee and rent rates the fixture's own sysvars give), and the vote program's custom commission collector can be withheld (`Machine.withheld`) as they were made. Where a fixture leaves out a sysvar a chain always has, the program is run without it (`Sysvars.missing`).
 
-The fixtures are generated without sixteen features mainnet has turned on. Fourteen cannot change what one instruction does (slot times, Alpenglow, version-1 transactions, block limits, fee and rent rates the fixture's own sysvars give); the other two change the vote program (a custom commission collector) and loader v3 (a floor on program data size), so those fixtures are counted as testing older rules. What still differs: programs of the first loader, whose accounts' memory regions are being compared with Agave's; programs that take a different path from Agave's before nesting calls too deep; and 26 fixtures that leave out sysvars a program asks for, which a chain always has. Found and fixed through these fixtures: a balance passing 64 bits now fails as Agave's does, the rent-exempt minimum follows Agave's formula for any threshold, and `sol_alt_bn128_compression` takes its little-endian forms.
+Found and fixed through them:
+- the loader finds relocations and symbols through the dynamic table (`DT_REL`, `DT_SYMTAB`), as Agave's does, not by section name;
+- deploying, upgrading and extending a program checks what Agave's deployment loader checks: no system call it does not know or the features do not offer, no `sol_alloc_free_`, and only version 3 once that feature is on;
+- the sysvar system calls refuse the first loader's programs, an address in the accounts' memory, and an address not aligned for the sysvar;
+- a vote account's authorised voters are kept in order of epoch, as Agave holds them;
+- a balance passing 64 bits fails; the rent-exempt minimum follows Agave's formula for any threshold; `sol_alt_bn128_compression` takes its little-endian forms.
 
 ```
 make conformance VECTORS=path/to/test-vectors FEATURES=features.txt   # every feature Agave knows, one address a line
