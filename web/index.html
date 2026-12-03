@@ -914,6 +914,12 @@ async function validator() {
     } else if (lastVote && lastVote.sending && lastVote.cast > 0) {
       $('v-status').firstChild.textContent = 'Voting';
       $('v-when').textContent = `epoch ${fmt(v.epoch)}: its votes go to ${fmt(lastVote.connected)} of mainnet's ${fmt(lastVote.peers)} validators`;
+    } else if (lastVote && !lastVote.sending) {
+      // not in this epoch's set: admission is decided at the boundary before, and needs the vote account to
+      // hold at least 0.8198 SOL then (0.8 SOL is charged for each epoch a validator is in the set)
+      $('v-status').firstChild.textContent = 'Not voting';
+      $('v-when').textContent = `epoch ${fmt(v.epoch)}: not in mainnet's validator set` + (v.voteBalance < 819800000
+        ? `: the vote account holds ${sol(v.voteBalance)}, and admission needs 0.8198 SOL at an epoch's start (0.8 SOL is charged each epoch)` : '; admitted from the next epoch if it still qualifies at the boundary');
     } else {
       $('v-status').firstChild.textContent = 'Admitted';
       $('v-when').textContent = `epoch ${fmt(v.epoch)}: in the validator set; its vote service is connecting`;
