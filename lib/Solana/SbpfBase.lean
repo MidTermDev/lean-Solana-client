@@ -1018,6 +1018,8 @@ structure Machine where
   /-- features mainnet has on, run as if they were off (`Features.withheldCollector`): never when following a
   chain; for running a program as the shared conformance fixtures, made without them, do -/
   withheld : UInt64
+  /-- keep the input region a program leaves (`State.image`): for comparing a program with its source -/
+  keepImage : Bool
   deriving Inhabited
 
 /-- Everything an instruction can change. `status` is `finished` (0) while
@@ -1032,13 +1034,15 @@ structure State where
   r0 : UInt64
   detail : String
   trace : Array Frame
+  /-- with `Machine.keepImage`: the input region of the last program run, as it left it (else empty) -/
+  image : ByteArray
   deriving Inhabited
 
 /-- `st` with frame `i` given the units taken since `before`. -/
 def State.spent (st : State) (i : Nat) (before : UInt64) : State :=
-  let ⟨accounts, units, logs, returnData, status, r0, detail, trace⟩ := st
+  let ⟨accounts, units, logs, returnData, status, r0, detail, trace, image⟩ := st
   ⟨accounts, units, logs, returnData, status, r0, detail,
-    if h : i < trace.size then trace.set i { trace[i] with units := units - before } h else trace⟩
+    if h : i < trace.size then trace.set i { trace[i] with units := units - before } h else trace, image⟩
 
 @[inline] def zeros (b : ByteArray) (n : Nat) : ByteArray := Fast.pushZeros b n
 
@@ -1071,7 +1075,7 @@ def Sysvars.standard : Sysvars :=
 
 def Machine.create (clock : Clock) (budget : UInt64) : Machine :=
   ⟨Array.emptyWithCapacity 4, Array.emptyWithCapacity 4, clock, budget, Sysvars.standard, 32768, ByteArray.empty, 5000, 0,
-    Array.replicate 64 0, false, ByteArray.empty, 0, 0⟩
+    Array.replicate 64 0, false, ByteArray.empty, 0, 0, false⟩
 
 /-- The smallest balance at which an account with `size` bytes of data is
 exempt from rent: (128 + size) bytes at the rate in the Rent sysvar. -/

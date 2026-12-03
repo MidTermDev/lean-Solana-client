@@ -303,7 +303,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
   if m.heap > 262144 then
     return refused st0 "InvalidInstructionData"
   let p : Program := { loaded with heap := m.heap }
-  let ⟨accounts0, units0, logs0, returnData0, _, _, _, trace0⟩ := st0
+  let ⟨accounts0, units0, logs0, returnData0, _, _, _, trace0, _⟩ := st0
   let mut accounts := accounts0
   -- a heap beyond the first 32 KiB costs 8 units per further 32 KiB
   let mut units := Fast.hot (units0 + ((p.heap + 32767) / 32768 - 1).toUInt64 * 8)
@@ -1132,13 +1132,13 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
             | _, _ => status := accessViolation
           else if id == sysInvoke || id == sysInvokeRust then
             invoked := true
-            let (after, memAfter, inputAfter) := invoke m ⟨accounts, units, logs, returnData, finished, 0, "", trace⟩ programId metas entry
+            let (after, memAfter, inputAfter) := invoke m ⟨accounts, units, logs, returnData, finished, 0, "", trace, ByteArray.empty⟩ programId metas entry
               p mem input a1 a2 a3 a4 a5 (depth + 1) (id == sysInvokeRust)
             mem := memAfter
             input := inputAfter
             if native != 0 then
               regs := Jit.window regs heapSize (input.stretch 0)
-            let ⟨accounts1, units1, logs1, returnData1, status1, r01, detail1, trace1⟩ := after
+            let ⟨accounts1, units1, logs1, returnData1, status1, r01, detail1, trace1, _⟩ := after
             trace := trace1
             accounts := accounts1
             units := units1
@@ -1272,15 +1272,16 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
   -- the memory goes back to be used again (`Fast.release`), zeroed next time as far as this run wrote
   let dirty := if invoked || deepest >= maxDepth.toUInt64 then stackBytes
     else min stackBytes (max stackHigh ((deepest.toNat + 1) * frameBytes))
+  let image := if m.keepImage && depth == 1 then mem.extract (stackBytes + p.heap) ((stackBytes + p.heap).toUInt64 + inputSize).toNat else ByteArray.empty
   let released := Fast.release mem depth dirty
-  return ⟨accounts, units + released, logs, returnData, status, r0, detail, trace⟩
+  return ⟨accounts, units + released, logs, returnData, status, r0, detail, trace, image⟩
 
 end
 
 /-- Processes a top-level instruction. A failed instruction leaves the accounts as they were. -/
 def process (m : Machine) (accounts : Array Account) (programId : ByteArray) (metas : Array Meta)
     (data : ByteArray) : State :=
-  let st := execute m ⟨accounts, 0, Array.emptyWithCapacity 4, ByteArray.empty, finished, 0, "", Array.emptyWithCapacity 4⟩ programId metas data 1
+  let st := execute m ⟨accounts, 0, Array.emptyWithCapacity 4, ByteArray.empty, finished, 0, "", Array.emptyWithCapacity 4, ByteArray.empty⟩ programId metas data 1
   if st.status == finished then st else { st with accounts := accounts }
 
 /-- Names for the standard program errors a program returns in `r0`. -/

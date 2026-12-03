@@ -159,7 +159,7 @@ def check (file : ByteArray) (onMainnet known : Array UInt64) : Nat × String :=
   bank := bank.withPrograms keys true
   let withheld := if has features commissionCollector then 0 else Features.bit Features.withheldCollector
   let machine := { withSysvars bank.machine accounts with budget := cuAvail, features := bits, withheld := withheld }
-  let st0 : Sbpf.State := ⟨accounts, 0, Array.emptyWithCapacity 8, ByteArray.empty, Sbpf.finished, 0, "", Array.emptyWithCapacity 8⟩
+  let st0 : Sbpf.State := ⟨accounts, 0, Array.emptyWithCapacity 8, ByteArray.empty, Sbpf.finished, 0, "", Array.emptyWithCapacity 8, ByteArray.empty⟩
   -- (the precompiles, as `Bank.process` runs them: on the instruction's data alone here, it being the only one)
   let precompile := if programId == Bank.ed25519Program then some (Bank.verifyEd25519 #[data] 0)
     else if programId == Bank.secp256k1Program then some (Bank.verifySecp256k1 #[data] 0)

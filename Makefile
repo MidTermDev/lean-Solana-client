@@ -118,6 +118,11 @@ oracle:
 build/conformance: $(LEANC) $(LEAN_SRC) conformance/Conformance.lean
 	$(LEANC) -v --whole $(PROVEN) $(INCLUDE) -o $@ conformance/Conformance.lean
 
+# A program's input before and after it runs in the model: half of comparing a compiled program with its Lean
+# source (lean-amm's scripts/refine.sh runs the other half)
+build/image: $(LEANC) $(LEAN_SRC) conformance/Image.lean
+	$(LEANC) -v --whole $(PROVEN) $(INCLUDE) -o $@ conformance/Image.lean
+
 conformance: build/conformance
 	find $(VECTORS)/instr/fixtures -name '*.fix' | sort > build/conformance-list.txt
 	build/conformance build/conformance-list.txt $(FEATURES)

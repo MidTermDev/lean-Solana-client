@@ -33,4 +33,4 @@ globs = ["Proofs.+"]
 [[lean_lib]]
 name = "Conformance"
 srcDir = "conformance"
-roots = ["Conformance"]
+roots = ["Conformance", "Image"]

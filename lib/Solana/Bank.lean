@@ -717,7 +717,7 @@ def Bank.process (bank : Bank) (tx : Tx.Transaction) (verify : Bool) : Receipt :
   for ix in msg.instructions do
     datas := datas.push ix.data
   let machine := { bank.machine with budget := (if bank.machine.cap != 0 && bank.machine.cap < limit then bank.machine.cap else limit), heap := heap.toNat }
-  let mut st : Sbpf.State := ⟨accounts, 0, Array.emptyWithCapacity 8, ByteArray.empty, Sbpf.finished, 0, "", Array.emptyWithCapacity 8⟩
+  let mut st : Sbpf.State := ⟨accounts, 0, Array.emptyWithCapacity 8, ByteArray.empty, Sbpf.finished, 0, "", Array.emptyWithCapacity 8, ByteArray.empty⟩
   let mut error := loadError
   for h : i in [0:msg.instructions.size] do
     if error == "" then
