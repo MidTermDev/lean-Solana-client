@@ -1,3 +1,4 @@
+import Double
 import Crypto.Sha256
 import Crypto.Ed25519
 import Crypto.Keccak
@@ -985,9 +986,13 @@ def Machine.create (clock : Clock) (budget : UInt64) : Machine :=
 /-- The smallest balance at which an account with `size` bytes of data is
 exempt from rent: (128 + size) bytes at the rate in the Rent sysvar. -/
 def Machine.rentMinimum (m : Machine) (size : Nat) : UInt64 :=
-  -- lamports per byte, times the threshold (a double: 1.0 today, 2.0 in the older form)
-  let factor : UInt64 := if Wire.u64 m.sysvars.rent 8 == 0x4000000000000000 then 2 else 1
-  (128 + size).toUInt64 * Wire.u64 m.sysvars.rent 0 * factor
+  -- lamports per byte, times the threshold (a double: 1.0 today, 2.0 in the older form, and in general a
+  -- product of doubles cut to an integer, as Agave's `minimum_balance_unchecked`)
+  let base := (128 + size).toUInt64 * Wire.u64 m.sysvars.rent 0
+  let threshold := Wire.u64 m.sysvars.rent 8
+  if threshold == 0x3FF0000000000000 then base
+  else if threshold == 0x4000000000000000 then 2 * base
+  else Double.toU64 (Double.mul (Double.ofU64 base) threshold)
 
 /-- Registers a program under an address. -/
 def Machine.add (m : Machine) (id : ByteArray) (p : Program) : Machine := Id.run do

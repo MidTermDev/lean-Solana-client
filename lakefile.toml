@@ -6,7 +6,7 @@
 # leanc alone. This exists so every line of Lean in the repo can be checked
 # by the reference implementation.
 name = "lean-solana-client"
-defaultTargets = ["Rt", "Lib", "Client", "Proofs"]
+defaultTargets = ["Rt", "Lib", "Client", "Proofs", "Conformance"]
 
 [[lean_lib]]
 name = "Rt"
@@ -29,3 +29,8 @@ globs = ["Layout", "Directory", "Parallel", "NetTiles", "VerifyTile", "GossipTil
 name = "Proofs"
 srcDir = "proofs"
 globs = ["Proofs.+"]
+
+[[lean_lib]]
+name = "Conformance"
+srcDir = "conformance"
+roots = ["Conformance"]

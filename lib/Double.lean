@@ -36,10 +36,11 @@ def round (m0 : UInt64) (sticky : Bool) (e0 : UInt64) : UInt64 := Id.run do
 
 def ofU64 (n : UInt64) : UInt64 := round n false 1086
 
-/-- The whole part (what `as u64` gives in Rust). -/
+/-- The whole part (what `as u64` gives in Rust: 0 for a negative number or NaN, the most for anything too large). -/
 def toU64 (x : UInt64) : UInt64 :=
   let (m, e) := parts x
-  if x == 0 || e < 1023 then 0 else if e > 1086 then 0xFFFFFFFFFFFFFFFF
+  if x == 0 || e < 1023 || x >>> 63 == 1 || (e == 2047 && x &&& 0xFFFFFFFFFFFFF != 0) then 0
+  else if e > 1086 then 0xFFFFFFFFFFFFFFFF
   else if e >= 1075 then m <<< (e - 1075) else m >>> (1075 - e)
 
 def mul (x y : UInt64) : UInt64 :=

@@ -903,6 +903,22 @@ That test is 49 transactions across the system program, config, lookup tables (i
 - **The reference** for whole transactions is LiteSVM, a test harness built from Agave's own crates that reimplements a thin layer of the validator around them; programs, system calls and compute units below that layer are Agave's code itself. Where LiteSVM and a validator differ (it lets a program be called in the slot it was deployed), this follows the validator.
 - Execution is local: nothing is deployed or sent.
 
+### Checked against the shared conformance fixtures
+
+Agave and Firedancer test their runtimes against one set of fixtures ([firedancer-io/test-vectors](https://github.com/firedancer-io/test-vectors)): an instruction, the accounts it sees and its budget, and what Agave did with them. [`conformance/Conformance.lean`](conformance/Conformance.lean) runs every instruction fixture through `Sbpf.execute`, the same code that replays mainnet, and compares the outcome, every account changed (lamports, owner, executable, data) and the compute units left. On 47,071 fixtures (test-vectors at 1c5e39d):
+
+| fixtures | agree | differ |
+|---|---|---|
+| system, compute budget, precompiles, ZK proofs, loaders v1/v2/v4, unknown programs | 32,506 | 0 |
+| sBPF programs (`vm-programs`) | 3,211 | 188 |
+| vote, loader v3 (run without two features mainnet has on, see below) | 11,092 | 74 |
+
+The fixtures are generated without sixteen features mainnet has turned on. Fourteen cannot change what one instruction does (slot times, Alpenglow, version-1 transactions, block limits, fee and rent rates the fixture's own sysvars give); the other two change the vote program (a custom commission collector) and loader v3 (a floor on program data size), so those fixtures are counted as testing older rules. What still differs: programs of the first loader, whose accounts' memory regions are being compared with Agave's; programs that take a different path from Agave's before nesting calls too deep; and 26 fixtures that leave out sysvars a program asks for, which a chain always has. Found and fixed through these fixtures: a balance passing 64 bits now fails as Agave's does, the rent-exempt minimum follows Agave's formula for any threshold, and `sol_alt_bn128_compression` takes its little-endian forms.
+
+```
+make conformance VECTORS=path/to/test-vectors FEATURES=features.txt   # every feature Agave knows, one address a line
+```
+
 ### Compile your own Lean
 
 `leanc` is a general compiler for its [subset of Lean](#the-lean-you-can-write), not a one-program trick:

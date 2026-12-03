@@ -51,6 +51,13 @@ def metaAt (metas : Array Meta) (k : Nat) : Meta := if h : k < metas.size then m
 def setAccount (st : State) (mt : Meta) (a : Account) : State :=
   if h : mt.index < st.accounts.size then { st with accounts := st.accounts.set mt.index a } else st
 
+/-- `amount` more lamports for the account `mt` refers to, or ArithmeticOverflow if its balance would pass
+what 64 bits hold (as Agave's `checked_add_lamports`; never so on mainnet, whose supply is far smaller). -/
+def credit (st : State) (mt : Meta) (amount : UInt64) : State :=
+  let to := accountFor st mt
+  if to.lamports + amount < to.lamports then programError st 24
+  else setAccount st mt { to with lamports := to.lamports + amount }
+
 /-- Did the holder of `key` sign? True if any account the instruction refers to as a signer has that key. -/
 def signedBy (st : State) (metas : Array Meta) (key : ByteArray) : Bool := Id.run do
   for mt in metas do
@@ -93,9 +100,7 @@ def systemTransfer (st : State) (source dest : Meta) (amount : UInt64) : State :
   else if amount != 0 && from_.owner != systemProgram then st.stop accountRule ruleSpend
   else if !source.writable || !dest.writable then st.stop accountRule ruleReadOnlyBalance
   else
-    let taken := setAccount st source { from_ with lamports := from_.lamports - amount }
-    let to := accountFor taken dest
-    setAccount taken dest { to with lamports := to.lamports + amount }
+    credit (setAccount st source { from_ with lamports := from_.lamports - amount }) dest amount
 
 /-- An address derived from another: the hash of a base address, a seed
 string and an owner. Whoever holds the base key controls every address
@@ -280,9 +285,7 @@ def systemInstruction (m : Machine) (st : State) (metas : Array Meta) (data : By
       let dest := metaAt metas 1
       if !dest.writable then
         return st.stop accountRule ruleReadOnlyBalance
-      let taken := setAccount st target { account with lamports := account.lamports - amount, data := after }
-      let to := accountFor taken dest
-      return setAccount taken dest { to with lamports := to.lamports + amount }
+      return credit (setAccount st target { account with lamports := account.lamports - amount, data := after }) dest amount
     let mut after := account.data
     if tag == 6 then
       -- InitializeNonceAccount(authority): the account must already hold enough to be exempt from rent
@@ -362,9 +365,7 @@ def moveLamports (st : State) (source dest : Meta) (amount : UInt64) : State :=
   else if !source.writable || !dest.writable then st.stop accountRule ruleReadOnlyBalance
   else
     let from_ := accountFor st source
-    let taken := setAccount st source { from_ with lamports := from_.lamports - amount }
-    let to := accountFor taken dest
-    setAccount taken dest { to with lamports := to.lamports + amount }
+    credit (setAccount st source { from_ with lamports := from_.lamports - amount }) dest amount
 
 /-- The checks shared by everything an authority may do: there is one, it is account `who`, and it signed. -/
 def authorityError (st : State) (metas : Array Meta) (authority : ByteArray) (who : Nat) : UInt64 :=

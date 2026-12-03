@@ -841,13 +841,15 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
               status := unsupportedSyscall
               detail := s!"operation {a1} of sol_alt_bn128_group_op is not provided"
           else if id == sysBn128Convert then
-            -- points of alt_bn128 to half their size and back: a1 = which conversion, a2, a3 the input, r4 the result
-            if a1 > 3 then
+            -- points of alt_bn128 to half their size and back: a1 = which conversion (with 0x80, numbers least
+            -- significant byte first), a2, a3 the input, r4 the result
+            let op := a1 &&& 0x7F
+            if op > 3 || (a1 > 3 && a1 < 0x80) || a1 > 0x83 then
               status := unsupportedSyscall
               detail := s!"conversion {a1} of sol_alt_bn128_compression is not provided"
             else
-              units := units + 100 + (if a1 == 0 then 30 else if a1 == 1 then 398 else if a1 == 2 then 86 else 13610)
-              let outSize : UInt64 := if a1 == 0 then 32 else if a1 == 3 then 128 else 64
+              units := units + 100 + (if op == 0 then 30 else if op == 1 then 398 else if op == 2 then 86 else 13610)
+              let outSize : UInt64 := if op == 0 then 32 else if op == 3 then 128 else 64
               let dest := writable p input a4 outSize
               stackHigh := max stackHigh (stackReach dest (outSize).toNat)
               match readBytes p mem input a2 a3 with
@@ -858,7 +860,7 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
                 else if units > budget then
                   pure ()
                 else
-                  let converted := Bn254.convert a1.toNat raw
+                  let converted := if a1 >= 0x80 then Bn254.convertLittle op.toNat raw else Bn254.convert op.toNat raw
                   if converted.size == 0 then
                     result := 1
                   else

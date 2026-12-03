@@ -112,6 +112,16 @@ oracle:
 	build/oracle-next/release/oracle-next zkproof tests/zkproofs.bin | diff - tests/expected/zkproof.txt
 	@echo "Agave's runtime and the Lean virtual machine agree on every scenario"
 
+# Optional: the execution model against the fixtures Agave and Firedancer share
+# (github.com/firedancer-io/test-vectors, instr/fixtures; see conformance/Conformance.lean).
+#   make conformance VECTORS=path/to/test-vectors FEATURES=list-of-every-feature-agave-knows
+build/conformance: $(LEANC) $(LEAN_SRC) conformance/Conformance.lean
+	$(LEANC) -v --whole $(PROVEN) $(INCLUDE) -o $@ conformance/Conformance.lean
+
+conformance: build/conformance
+	find $(VECTORS)/instr/fixtures -name '*.fix' | sort > build/conformance-list.txt
+	build/conformance build/conformance-list.txt $(FEATURES)
+
 # Optional: have the official Lean toolchain type-check every Lean file here
 # and re-run the tests under it. Needs `lake` (https://lean-lang.org).
 lean-check: $(LEANC)
@@ -121,4 +131,4 @@ lean-check: $(LEANC)
 clean:
 	rm -rf build
 
-.PHONY: all run test from-c verify-seed update-seed programs oracle lean-check clean
+.PHONY: all run test from-c verify-seed update-seed programs oracle conformance lean-check clean

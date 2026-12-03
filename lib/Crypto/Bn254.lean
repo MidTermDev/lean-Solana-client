@@ -817,4 +817,19 @@ def convert (op : Nat) (input : ByteArray) : ByteArray := Id.run do
         let y := if isLarger root == (flags == 2) then root else fneg root
         return bytesOf x ++ bytesOf y
 
+/-- Each `n`-byte number of `b` with its bytes the other way round (a remainder short of `n` as it is). -/
+def reversedBy (b : ByteArray) (n : Nat) : ByteArray := Id.run do
+  let mut out := ByteArray.emptyWithCapacity b.size
+  for k in [0:b.size / n] do
+    for i in [0:n] do
+      out := out.push (Fast.byte b (n * k + n - 1 - i)).toUInt8
+  return out ++ b.extract (b.size / n * n) b.size
+
+/-- `convert` with every number least significant byte first (the conversions 0x80 to 0x83): the same
+conversion, the numbers turned round on the way in and on the way out. -/
+def convertLittle (op : Nat) (input : ByteArray) : ByteArray :=
+  let n := if op >= 2 then 64 else 32
+  let out := convert op (reversedBy input n)
+  if out.size == 0 then out else reversedBy out n
+
 end Bn254
