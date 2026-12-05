@@ -5,7 +5,12 @@ pointer an index into one of them, 0 = none. Parser and elaborator thread one `P
 
 An array inside `Prog` changes only through the helpers below: they take it out of the structure
 first, so that it is changed in place. A helper that adds a row returns the `Prog` alone; the new
-row's id is the table's size before the call. -/
+row's id is the table's size before the call.
+
+Where only one branch after the call uses that id, read it after the call (`p.exprs.size - 1`):
+official Lean moves a value that one branch alone uses into that branch, behind the call; the
+`Prog` is then still referred to at the call and the helper copies its table, on every call
+(100,000 rows: 35 s for 50 ms). The seed does not; so the compiler built by official Lean alone is slow. -/
 namespace Leanc
 
 inductive TK where
