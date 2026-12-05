@@ -45,6 +45,7 @@ block 413 M on K: nothing
 votes in 413: M 50, N 15, skip 30: votes as a fallback for 413 M
 the record of votes: 336 bytes
 the guard from it: root 408, 10 votes; may vote in 412 to skip false, final false, for K true, for L false; in 407 false
+restart from a final block of slot 300: the record's root 408
 restart, the record put back: nothing
 votes in 412 and 413 again: wants block 413 M
 time 7000: votes to skip 410; votes to skip 411

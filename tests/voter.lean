@@ -102,6 +102,8 @@ def main : IO Unit := do
   -- the guard after a restart is that record: whatever slot the first final block is, no vote recorded is contradicted
   let g := VoteGuard.Guard.ofRecord st2.record
   IO.println s!"the guard from it: root {g.root}, {g.cast.size} votes; may vote in 412 to skip {(g.admit ⟨3, 412, ByteArray.empty⟩).2}, final {(g.admit ⟨2, 412, ByteArray.empty⟩).2}, for K {(g.admit ⟨1, 412, k.id⟩).2}, for L {(g.admit ⟨1, 412, l.id⟩).2}; in 407 {(g.admit ⟨1, 407, k.id⟩).2}"
+  -- and its root never goes back, even after a restart from a final block before it
+  IO.println s!"restart from a final block of slot 300: the record's root {Wire.u64 ((start (block 300 "Z") 200 7000).recall st2.record).record 0}"
   let mut st3 ← after "restart, the record put back" ((start h 200 7000).recall st2.record)
   st3 ← after "votes in 412 and 413 again" ((st3.weigh 412 #[(k.id, 39), (l.id, 40)] 0 100).weigh 413 #[(m.id, 50), ((block 413 "N").id, 15)] 30 100)
   -- a later block of a window, found safe, waits for its parent's certificate

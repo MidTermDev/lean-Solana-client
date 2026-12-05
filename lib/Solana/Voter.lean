@@ -518,9 +518,11 @@ def start (root : Block) (slotTime now : UInt64) : State :=
 
 /-- The votes cast in the slots from the root on, to be put on disk before any of them is sent: for
 each slot its number, the votes as bits (1 for a block, 2 skip, 4 final, 16 skip as a fallback), and
-the block voted for; then a line for each block voted for as a fallback (bit 8). -/
+the block voted for; then a line for each block voted for as a fallback (bit 8). Its root never goes
+back, not even after a restart from a final block before the record's root (`since`): the votes before
+that were forgotten, so votes there are never to be sent. -/
 def State.record (st : State) : ByteArray := Id.run do
-  let mut b := Wire.putU64 (ByteArray.emptyWithCapacity (16 + 41 * st.slots.size)) st.root
+  let mut b := Wire.putU64 (ByteArray.emptyWithCapacity (16 + 41 * st.slots.size)) (if st.since > st.root then st.since else st.root)
   for s in st.slots do
     if s.any || s.over then
       b := (Wire.putU64 b s.slot).push ((if s.voted.size == 32 then 1 else 0) ||| (if s.skipped then 2 else 0) ||| (if s.over then 4 else 0) ||| (if s.skipFallback then 16 else 0))
