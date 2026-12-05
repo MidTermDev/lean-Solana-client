@@ -303,7 +303,7 @@ partial def parseMatch (s0 : Ps) (cx : Pcx) (inDo : Bool) : IO (Ps × Nat) := do
     s := s.next cx
   s ← s.expectKw cx K.with_
   let mut arms : Array Nat := Array.empty
-  while s.isSym cx K.bar do
+  while s.isSym cx K.bar do   -- C fault: no column test, so a dedented arm joins the innermost match
     let mut alts : Array Nat := Array.empty   -- each alternative an arm with only its patterns
     while s.isSym cx K.bar do
       s := s.next cx
@@ -664,7 +664,7 @@ partial def parseExpr (s0 : Ps) (cx : Pcx) (minprec : Nat) : IO (Ps × Nat) := d
       let (q, arg) ← parseExpr (s.next cx) cx 10
       s := q
       let x := s.nodes[lhs]!
-      if x.kind == NK.app then   -- C fault kept: the argument joins the application on the left
+      if x.kind == NK.app then   -- C fault: the argument joins the application on the left, `(f a) <| b` too
         s := s.set lhs { x with list := x.list.push arg }
       else
         let (q2, app) := s.push { s.node .app t with a := lhs, list := #[arg] }
@@ -1034,7 +1034,7 @@ def parseCommands (s0 : Ps) (cx : Pcx) : IO (Ps × Module) := do   -- C: parse.c
         s := s.next cx
       if nsStack.size == 0 then
         s.err t "'end' without matching namespace/section".toUTF8
-      s := { s with ns := nsStack[nsStack.size - 1]! }
+      s := { s with ns := nsStack[nsStack.size - 1]! }   -- C fault: the opens stay
       nsStack := nsStack.pop
     else if kw == K.open_ then
       s := s.next cx
@@ -1058,7 +1058,7 @@ def parseCommands (s0 : Ps) (cx : Pcx) : IO (Ps × Module) := do   -- C: parse.c
       s := q
       decls := decls.push d
     else if isSkipped kw then   -- proofs and instances: checked by the official toolchain, erased here
-      ext := 0
+      ext := 0   -- C fault: `inl` stays for the next definition, and `ext` stays across other commands
       s := skipCommand s cx
     else
       s.err t "unsupported top-level command".toUTF8
