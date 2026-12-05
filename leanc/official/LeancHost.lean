@@ -44,14 +44,17 @@ def umask : IO UInt32 := do
 def rights (m : UInt32) : IO.AccessRight :=
   { read := m &&& 4 != 0, write := m &&& 2 != 0, execution := m &&& 1 != 0 }
 
-/-- Replaces the file: remove, create, write, then the rights of `mode` less the umask. False when it cannot be created. -/
+/-- Replaces the file: remove, create, write, then the rights of `mode` less the umask. A file that
+cannot be removed is written in place and keeps its rights. False when it cannot be created. -/
 def writeFile (path : ByteArray) (data : ByteArray) (mode : UInt64) : IO Bool := do
   let p := pathOf path
   try IO.FS.removeFile p catch _ => pure ()
+  let kept ← p.pathExists
   try
     IO.FS.writeBinFile p data
-    let m := mode.toUInt32 &&& ~~~ (← umask)
-    IO.setAccessRights p { user := rights (m >>> 6), group := rights (m >>> 3), other := rights m }
+    if !kept then
+      let m := mode.toUInt32 &&& ~~~ (← umask)
+      IO.setAccessRights p { user := rights (m >>> 6), group := rights (m >>> 3), other := rights m }
     return true
   catch _ => return false
 
