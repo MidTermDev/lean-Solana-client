@@ -77,6 +77,11 @@ def signedBy (st : State) (metas : Array Meta) (key : ByteArray) : Bool := Id.ru
       return true
   return false
 
+/-- The most of an instruction's data the system, vote and loader programs read: Agave decodes it with
+`limited_deserialize` and `PACKET_DATA_SIZE`, and fails an instruction whose fields run past 1232 bytes with
+InvalidInstructionData, though a transaction of the v1 layout may carry more. -/
+def packetBytes : Nat := 1232
+
 -- ------------------------------------------------------- the system program
 
 /-- The system program's `allocate` followed by `assign`: gives an empty,
@@ -210,7 +215,7 @@ def systemInstruction (m : Machine) (st : State) (metas : Array Meta) (data : By
       return programError st 3
     let rest := 44 + (Wire.u64 data 36).toNat
     let need := if tag == 3 then 48 else if tag == 9 then 40 else 32
-    if data.size < rest + need then
+    if data.size < rest + need || rest + need > packetBytes then
       return programError st 3
     if metas.size < (if tag == 3 then 2 else 1) then
       return programError st 11
@@ -235,7 +240,8 @@ def systemInstruction (m : Machine) (st : State) (metas : Array Meta) (data : By
     return systemTransfer made (metaAt metas 0) target (Wire.u64 data rest)
   if tag == 11 then
     -- TransferWithSeed { lamports, seed, owner }: from an address derived from the base (account 1), which signs
-    if data.size < 20 || Wire.u64 data 12 > data.size.toUInt64 || data.size < 52 + (Wire.u64 data 12).toNat then
+    if data.size < 20 || Wire.u64 data 12 > data.size.toUInt64 || data.size < 52 + (Wire.u64 data 12).toNat
+        || 52 + (Wire.u64 data 12).toNat > packetBytes then
       return programError st 3
     if metas.size < 3 then
       return programError st 11
@@ -437,7 +443,7 @@ def voteInstruction (m : Machine) (st0 : State) (metas : Array Meta) (data : Byt
   let need := if tag == 0 then 101 else if tag == 3 then 12 else if tag == 4 then 4 else if tag == 5 then 5
     else if tag == 17 then 8 else if tag == 18 then 10 else if tag == 1 || tag == 7 then seedAt
     else if seeded then seedAt + 40 + seedSize.toNat + (if tag == 10 then 32 else 0) else 0
-  if need == 0 || data.size < need || (tag == 17 && Wire.u32 data 4 > 1) || (tag == 18 && Wire.u32 data 6 != 0) then
+  if need == 0 || data.size < need || need > packetBytes || (tag == 17 && Wire.u32 data 4 > 1) || (tag == 18 && Wire.u32 data 6 != 0) then
     -- (votes and what is not switched on yet: a commission on block fees, among others)
     return programError st 3
   -- the accounts each instruction needs
@@ -647,7 +653,8 @@ def loaderInstruction (m : Machine) (st0 : State) (metas : Array Meta) (data : B
     return setAccount st (metaAt metas 0) (withHeader buffer (bufferHeader (keyOf st (metaAt metas 1))))
   if tag == 1 then
     -- Write { offset, bytes }: a piece of the code, into the buffer after its header
-    if data.size < 16 || Wire.u64 data 8 > data.size.toUInt64 || data.size < 16 + (Wire.u64 data 8).toNat then
+    if data.size < 16 || Wire.u64 data 8 > data.size.toUInt64 || data.size < 16 + (Wire.u64 data 8).toNat
+        || 16 + (Wire.u64 data 8).toNat > packetBytes then
       return programError st 3
     if metas.size < 2 then
       return programError st 11
