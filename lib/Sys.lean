@@ -530,10 +530,23 @@ def unlink (path : String) : IO Unit := do
   let _ ← syscall 87 (p + 24) 0 0 0 0 0
   pure ()
 
-/-- Waits until what was written to a file is on the disk. -/
-def sync (fd : UInt64) : IO Unit := do
-  let _ ← syscall 74 fd 0 0 0 0 0
-  pure ()
+/-- Waits until what was written to a file (or a directory: the names in it) is on the disk; false if the disk
+refused. -/
+def sync (fd : UInt64) : IO Bool := do
+  return !(isErr (← syscall 74 fd 0 0 0 0 0))
+
+/-- Gives the file at `src` the name `dst` (in place of any file there), and returns only once that is on the
+disk, in directory `dir`. -/
+def rename (src dst dir : String) : IO Bool := do
+  let s := src.toUTF8.push 0
+  let d := dst.toUTF8.push 0
+  if isErr (← syscall 82 (Unsafe.addr s + 24) (Unsafe.addr d + 24) 0 0 0 0) then
+    return false
+  -- O_RDONLY | O_DIRECTORY
+  let fd ← openFile dir 0x10000
+  let ok := !(isErr fd) && (← sync fd)
+  close fd
+  return ok
 
 /-- Cuts a file to `length` bytes. -/
 def truncate (fd length : UInt64) : IO Unit := do

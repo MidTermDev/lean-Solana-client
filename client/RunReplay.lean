@@ -62,6 +62,8 @@ def usage : String :=
   "  --until SLOT   with --live: save the state and stop once this slot is reached\n" ++
   "  --resume       without --live: start from the state --live last saved instead of the snapshot's,\n" ++
   "                 leaving it as it is (not while a run with --live is going)\n" ++
+  "  --compact      first write the log of changes in STATE/live again with only the latest record of each\n" ++
+  "                 account (no executor may be using it); without --blocks, only that\n" ++
   "  --node A:P     with --live: the running node that says where the chain is and whom to ask for blocks\n" ++
   "                 (default 127.0.0.1:9184)\n" ++
   "  --fetchers N   with --live: processes fetching missing blocks (default 24)\n" ++
@@ -838,16 +840,53 @@ def checkpoint (w : World) (dir blocksDir : String) (from_ : UInt64) (c : Chain)
     fail s!"cannot save the state in {dir}"
   else
     let log := saved.overlays[0]'(by omega)
-    Sys.sync log.fd
+    let synced ← Sys.sync log.fd
     let _ ← Sys.writeFileAtomic s!"{dir}/stake-keys.bin" saved.stakeKeys
     let bank := bankMagic ++ u64 c.slot ++ u64 log.flushed ++ c.bankHash ++ c.latest ++ LtHash.bytes c.sum ++ u64 c.supply ++ u64 c.height ++ c.recent
-    if log.failed || !(← Sys.writeFileAtomic s!"{dir}/bank.bin" bank) then
+    if log.failed || !synced || !(← Sys.writeFileDurable s!"{dir}/bank.bin" dir bank) then
       fail s!"cannot save the state in {dir}"
   let mut s := from_ + 1
   while s <= c.slot do
     Sys.unlink s!"{blocksDir}/{s}.block"
     s := s + 1
   return saved
+
+/-- Completes or forgets a compaction (`compactLive`) of the log in `dir` that was stopped: once the new log
+has its name, the new `bank.bin` beside it (which gives its length) goes in place too; before, both new
+files go. -/
+def finishCompaction (dir : String) : IO Unit := do
+  let bank ← Sys.readFile s!"{dir}/bank.bin.compact" 16384
+  let fd ← Sys.openFile s!"{dir}/accounts-00.bin" 0
+  let size ← if Sys.isErr fd then pure (0 : UInt64) else Sys.fileSize fd
+  Sys.close fd
+  if bank.size >= 2152 && Wire.u64 bank 16 == size then
+    if !(← Sys.rename s!"{dir}/bank.bin.compact" s!"{dir}/bank.bin" dir) then
+      fail s!"cannot finish the compaction of {dir}"
+  Sys.unlink s!"{dir}/bank.bin.compact"
+  Sys.unlink s!"{dir}/accounts-00.bin.compact"
+
+/-- `--compact`: the log of changes `--live` keeps in `STATE/live` written again with only the latest record of
+each account, as of the state last saved. No executor may be using it. Safe to stop at any moment: the new
+log and `bank.bin` are written beside the old and made durable, then renamed into place, the log first
+(`finishCompaction`, at every start, completes or forgets the work of one that was stopped). Restore points
+(`bank-SLOT.bin`) do not survive it. -/
+def compactLive (stateDir : String) : IO Unit := do
+  let dir := s!"{stateDir}/live"
+  finishCompaction dir
+  let saved ← Sys.readFile s!"{dir}/bank.bin" 16384
+  let seed := Hex.decode (RunBlock.jsonField (← Sys.readFile s!"{stateDir}/state.json" 65536) "seed" 0)
+  if saved.size < 2152 || saved.extract 0 8 != bankMagic || seed.size != 8 then
+    fail s!"{dir} holds no saved state"
+  let length := Wire.u64 saved 16
+  let log ← Accounts.Shard.reopen dir 0 (Wire.u64 seed 0) length false
+  if log.failed then
+    fail s!"cannot read the log in {dir}"
+  let (now, records, kept) ← log.compact length s!"{dir}/accounts-00.bin.compact"
+  if now == Accounts.none_ || !(← Sys.writeFileDurable s!"{dir}/bank.bin.compact" dir (saved.extract 0 16 ++ u64 now ++ saved.extract 24 saved.size))
+      || !(← Sys.rename s!"{dir}/accounts-00.bin.compact" s!"{dir}/accounts-00.bin" dir) then
+    fail s!"cannot compact the log in {dir}"
+  finishCompaction dir
+  IO.println s!"compacted {dir}: {records} records, {kept} kept; {length} bytes, {now} now"
 
 /-- How blocks are executed and what is said of them (see `usage`). -/
 structure Options where
@@ -2238,6 +2277,7 @@ def main : IO Unit := do
   let mut identityFile := ""
   let mut shadow : UInt64 := 0
   let mut transactions := ""
+  let mut compact := false
   let mut results := false
   let mut i := 2
   while i < args.size do
@@ -2259,6 +2299,9 @@ def main : IO Unit := do
       i := i + 1
     else if a == "--resume" then
       resume := true
+      i := i + 1
+    else if a == "--compact" then
+      compact := true
       i := i + 1
     else if a == "--results" then
       results := true
@@ -2304,9 +2347,14 @@ def main : IO Unit := do
       else
         fail s!"unknown option {a}\n{usage}"
       i := i + 2
+  if compact && stateDir != "" then
+    compactLive stateDir
+    if blocksDir == "" then
+      return
   if stateDir == "" || blocksDir == "" then
     fail usage
   if live then
+    finishCompaction s!"{stateDir}/live"
     checkers := 0
   else if count == 0 then
     count := 1
