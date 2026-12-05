@@ -58,6 +58,16 @@ partial def inlineOk (p : Prog) (e : Nat) : Bool := Id.run do   -- C: elab.c 186
       return false
   return true
 
+/-- The last place of `v` in `xs` + 1, or 0. (A search that changes no state: official Lean copies the
+state's tables when a loop changes a state it does not carry, and so in every such search below.) -/
+def lastIndex (xs : Array Nat) (v : Nat) : Nat := Id.run do
+  let mut i := xs.size
+  while i > 0 do
+    if xs[i - 1]! == v then
+      return i
+    i := i - 1
+  return 0
+
 /-- A copy of row `src` with its kernel byte (C copies the whole expression). -/
 def Prog.copyRow (p0 : Prog) (src : Nat) (x : Expr) : Prog × Nat :=
   let k := p0.kernel[src]!
@@ -72,13 +82,10 @@ partial def clone (p0 : Prog) (fv : Array Var) (e : Nat) (subFrom subTo : Array 
     return (p0, 0)
   let x := p0.exprs[e]!
   if x.kind == EK.loc then
-    let mut i := subFrom.size
-    while i > 0 do
-      i := i - 1
-      if subFrom[i]! == x.var then
-        return p0.copyRow subTo[i]! p0.exprs[subTo[i]!]!
-    fatal "internal: inliner met a free variable".toUTF8
-    return (p0, 0)
+    let i := lastIndex subFrom x.var
+    if i == 0 then
+      fatal "internal: inliner met a free variable".toUTF8
+    return p0.copyRow subTo[i - 1]! p0.exprs[subTo[i - 1]!]!
   if x.kind == EK.let_ then
     let (p, a) ← clone p0 fv x.a subFrom subTo
     let v := fv[x.var]!

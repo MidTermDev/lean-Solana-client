@@ -95,10 +95,45 @@ def seq2 (p : Prog) (a b : Nat) (pos : Nat) : Prog × Nat :=   -- C: elab.c 1385
   let x := mkE p .seq xb.ty pos
   p.addExpr { x with args := appendAll la lb }
 
+/-- The longest prefix of a dotted name (its components end at `ends`) that names something, seen from
+the body in hand: the number of its components, and what it names. -/
+def longestRef (p : Prog) (name : ByteArray) (ends : Array Nat) : Nat × Ref := Id.run do   -- C: elab.c 1334-1346
+  let nc := ends.size
+  let mut k := nc
+  while k >= 1 do
+    let pre := if k < nc then name.extract 0 ends[k - 1]! else name
+    let r := resolveRef p pre p.cxDecl
+    if r.kind != R.none then
+      return (k, r)
+    k := k - 1
+  return (0, noRef)
+
 -- ---------------------------------------------------------------- patterns (C: elab.c 760-879)
 def Prog.addPat (p : Prog) (x : Pat) : Prog × Nat :=
   let id := p.pats.size
   (p.pushPat x, id)
+
+/-- The first constructor of that name: its tag + 1, or 0. -/
+def ctorIndex (cs : Array Ctor) (name : Name) : Nat := Id.run do
+  for i in [0:cs.size] do
+    if cs[i]!.name == name then
+      return i + 1
+  return 0
+
+/-- The last field of that name: its index + 1, or 0. -/
+def fieldIndex (fs : Array Field) (name : Name) : Nat := Id.run do
+  let mut r := 0
+  for i in [0:fs.size] do
+    if fs[i]!.name == name then
+      r := i + 1
+  return r
+
+/-- The first field of that name: its index + 1, or 0. -/
+def firstField (fs : Array Field) (name : Name) : Nat := Id.run do
+  for i in [0:fs.size] do
+    if fs[i]!.name == name then
+      return i + 1
+  return 0
 
 /-- The constructor of that name of a type: its tag + 1, or 0. -/
 def findCtor (p0 : Prog) (t0 : Nat) (name : Name) : IO (Prog × Nat) := do   -- C: elab.c 787-798
@@ -113,11 +148,7 @@ def findCtor (p0 : Prog) (t0 : Nat) (name : Name) : IO (Prog × Nat) := do   -- 
   if k == TK.struct_ || k == TK.ind || k == TK.enum then
     let d := p0.tys[t]!.decl
     let p ← resolveDecl p0 d
-    let cs := p.decls[d]!.ctors
-    for i in [0:cs.size] do
-      if cs[i]!.name == name then
-        return (p, i + 1)
-    return (p, 0)
+    return (p, ctorIndex p.decls[d]!.ctors name)
   return (p0, 0)
 
 /-- An identifier in pattern position as a constructor of `t` (stripped): its tag + 1, or 0. -/
@@ -303,11 +334,8 @@ partial def elabStruct (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat)
   let mut vals : Array Nat := Array.replicate c.fields.size 0
   for f in x.list do
     let fname := p.nodes[f]!.name
-    let mut idx := c.fields.size
-    for k in [0:c.fields.size] do
-      if c.fields[k]!.name == fname then
-        idx := k
-    if idx == c.fields.size then
+    let idx := fieldIndex c.fields fname - 1
+    if fieldIndex c.fields fname == 0 then
       errorAt p f ("structure ".toUTF8 ++ p.name p.decls[d]!.name ++ " has no field '".toUTF8 ++ p.name fname ++ "'".toUTF8)
     if vals[idx]! != 0 then
       errorAt p f ("field '".toUTF8 ++ p.name fname ++ "' given twice".toUTF8)
@@ -623,13 +651,13 @@ partial def applyMethod (p0 : Prog) (recv : Nat) (name : ByteArray) (args : Arra
   if k == TK.struct_ then
     p ← resolveDecl p p.tys[t]!.decl
     let fs := p.decls[p.tys[t]!.decl]!.ctors[0]!.fields
-    let nm := p.names.find name
-    for i in [0:fs.size] do
-      if fs[i]!.name == nm then
-        if args.size != 0 then
-          errorAt p pos ("field '".toUTF8 ++ name ++ "' is not a function".toUTF8)
-        let r ← proj p recv i pos
-        return r
+    -- C takes the first field of that name
+    let i := firstField fs (p.names.find name)
+    if i != 0 then
+      if args.size != 0 then
+        errorAt p pos ("field '".toUTF8 ++ name ++ "' is not a function".toUTF8)
+      let r ← proj p recv (i - 1) pos
+      return r
   if k == TK.array then
     let r ← arrayMethod p recv t name args pos
     return r
@@ -675,21 +703,17 @@ partial def elabIdentApp (p0 : Prog) (id : Nat) (args : Array Nat) (expected : N
     e := l
     used := 1
   else
-    let mut k := nc
-    while k >= 1 && e == 0 do
-      let pre := if k < nc then name.extract 0 ends[k - 1]! else name
-      let r := resolveRef p pre p.cxDecl
-      if r.kind != R.none then
-        if k == nc then
-          let x ← applyRef p r name 0 args expected pos
-          return x
-        let (q, x) ← applyRef p r pre 0 Array.empty 0 pos
-        p := q
-        e := x
-        used := k
-      k := k - 1
-    if e == 0 then
+    -- the longest prefix that names something (a search: nothing is numbered by resolving a name)
+    let (k, r) := longestRef p name ends
+    if r.kind == R.none then
       errorAt p id ("unknown identifier '".toUTF8 ++ name ++ "'".toUTF8)
+    if k == nc then
+      let x ← applyRef p r name 0 args expected pos
+      return x
+    let (q, x) ← applyRef p r (name.extract 0 ends[k - 1]!) 0 Array.empty 0 pos
+    p := q
+    e := x
+    used := k
   if used == nc then
     if args.size != 0 then
       errorAt p pos ("'".toUTF8 ++ name ++ "' is not a function".toUTF8)
