@@ -156,36 +156,39 @@ def Names.find (nm : Names) (b : ByteArray) : Nat := Id.run do
     i := (i + 1) &&& mask
   return 0
 
+/-- A name that `find` did not find: the next id. -/
+def Names.add (nm : Names) (b : ByteArray) : Names × Nat := Id.run do
+  let ⟨bytes, offs, slots⟩ := nm
+  let id := offs.size - 1
+  let mut slots := slots
+  if 2 * (id + 1) >= slots.size then
+    let n := 2 * slots.size
+    let mut s2 : Array Nat := Array.replicate n 0
+    for v in slots do
+      if v != 0 then
+        let lo := offs[v - 1]!
+        let hi := offs[v]!
+        let mut h : UInt64 := 0xcbf29ce484222325
+        for j in [lo:hi] do
+          h := (h ^^^ bytes[j]!.toUInt64) * 0x100000001b3
+        let mut i := h.toNat % n
+        for _k in [0:n] do
+          if s2[i]! == 0 then
+            break
+          i := (i + 1) &&& (n - 1)
+        s2 := s2.set! i v
+    slots := s2
+  let mut i := (Names.hash b).toNat % slots.size
+  for _k in [0:slots.size] do
+    if slots[i]! == 0 then
+      break
+    i := (i + 1) &&& (slots.size - 1)
+  let stop := bytes.size + b.size   -- read before `bytes` is handed on: a later use would make the append a copy
+  return (⟨bytes ++ b, offs.push stop, slots.set! i (id + 1)⟩, id)
+
 def Names.intern (nm : Names) (b : ByteArray) : Names × Nat :=   -- C: util.c 183-195
   let found := nm.find b
-  if found != 0 then (nm, found) else Id.run do
-    let ⟨bytes, offs, slots⟩ := nm
-    let id := offs.size - 1
-    let mut slots := slots
-    if 2 * (id + 1) >= slots.size then
-      let n := 2 * slots.size
-      let mut s2 : Array Nat := Array.replicate n 0
-      for v in slots do
-        if v != 0 then
-          let lo := offs[v - 1]!
-          let hi := offs[v]!
-          let mut h : UInt64 := 0xcbf29ce484222325
-          for j in [lo:hi] do
-            h := (h ^^^ bytes[j]!.toUInt64) * 0x100000001b3
-          let mut i := h.toNat % n
-          for _k in [0:n] do
-            if s2[i]! == 0 then
-              break
-            i := (i + 1) &&& (n - 1)
-          s2 := s2.set! i v
-      slots := s2
-    let mut i := (Names.hash b).toNat % slots.size
-    for _k in [0:slots.size] do
-      if slots[i]! == 0 then
-        break
-      i := (i + 1) &&& (slots.size - 1)
-    let stop := bytes.size + b.size   -- read before `bytes` is handed on: a later use would make the append a copy
-    return (⟨bytes ++ b, offs.push stop, slots.set! i (id + 1)⟩, id)
+  if found != 0 then (nm, found) else nm.add b
 
 /-- The text of a name; of name 0, nothing. -/
 def Names.get (nm : Names) (id : Name) : ByteArray :=
