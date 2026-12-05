@@ -37,7 +37,7 @@
   /* The front page's own pieces. The palette, the nav, the footer, buttons, headings and the slab are in /site.css. */
 
   /* ---------------------------------------------------------------- hero */
-  .hero { padding: 64px 0 40px; }
+  .hero { padding-top: 64px; padding-bottom: 40px; }
   .hero-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 48px; align-items: center; }
   .lede { max-width: 640px; }
   .cta .more { color: var(--on-2); font-size: 15px; margin-left: 4px; }
@@ -48,16 +48,16 @@
   .mark-big.assembling .cell { animation: appear .45s steps(3) both; }
   @keyframes appear { from { opacity: 0; transform: scale(.25); } }
 
-  /* the strip: numbers from the public node */
-  .live { margin-top: 56px; background: var(--paper); color: var(--ink); display: grid; grid-template-columns: 1.25fr repeat(5, minmax(0, 1fr)); }
-  .live > div { padding: 18px 20px; min-width: 0; }
-  .live > div + div { border-left: 1px solid var(--paper-3); }
-  .live .lab { display: block; font-size: 13px; color: var(--ink-3); }
-  .live .val { display: block; margin-top: 4px; font-family: var(--mono); font-size: 19px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .live .val small { display: block; font-size: 11px; color: var(--ink-3); margin-top: 2px; }
-  .live .val.words { font-size: 16px; line-height: 1.5; white-space: normal; }
-  .live .who { display: grid; align-content: center; justify-items: start; gap: 12px; }
-  .live .who b { font-family: var(--display); font-size: 17px; letter-spacing: -0.01em; }
+  /* the strip: numbers from the public node (its own class: the light beside its title also carries "live") */
+  .strip { margin-top: 56px; background: var(--paper); color: var(--ink); display: grid; grid-template-columns: 1.25fr repeat(5, minmax(0, 1fr)); }
+  .strip > div { padding: 18px 20px; min-width: 0; }
+  .strip > div + div { border-left: 1px solid var(--paper-3); }
+  .strip .lab { display: block; font-size: 13px; color: var(--ink-3); }
+  .strip .val { display: block; margin-top: 4px; font-family: var(--mono); font-size: 19px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .strip .val small { display: block; font-size: 11px; color: var(--ink-3); margin-top: 2px; }
+  .strip .val.words { font-size: 16px; line-height: 1.5; white-space: normal; }
+  .strip .who { display: grid; align-content: center; justify-items: start; gap: 12px; }
+  .strip .who b { font-family: var(--display); font-size: 17px; letter-spacing: -0.01em; }
   .state { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); }
   .state i { width: 8px; height: 8px; background: var(--ink-3); display: inline-block; }
   .state.live { color: var(--ok-ink); }
@@ -187,9 +187,9 @@
   @media (max-width: 1060px) {
     .hero-grid { grid-template-columns: 1fr; gap: 32px; }
     .mark-big { max-width: 320px; justify-self: start; order: -1; }
-    .live { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .live > div:nth-child(4) { border-left: 0; }
-    .live > div:nth-child(n + 4) { border-top: 1px solid var(--paper-3); }
+    .strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .strip > div:nth-child(4) { border-left: 0; }
+    .strip > div:nth-child(n + 4) { border-top: 1px solid var(--paper-3); }
     .g3, .val { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .val { grid-auto-flow: dense; }
     .g3 > .part:last-child { grid-column: 1 / -1; }
@@ -202,10 +202,11 @@
     .mark-big { max-width: 150px; }
     .g2, .g3, .val, .limits, .support { grid-template-columns: 1fr; }
     .span2 { grid-column: auto; }
-    .live { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .live > div { border-left: 0 !important; border-top: 1px solid var(--paper-3); }
-    .live > div:first-child { grid-column: 1 / -1; border-top: 0; }
-    .live > div:last-child { grid-column: 1 / -1; }
+    .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .strip > div { border-left: 0 !important; border-top: 1px solid var(--paper-3); }
+    .strip > div:first-child { grid-column: 1 / -1; border-top: 0; }
+    .strip > div:last-child { grid-column: 1 / -1; }
+    .strip .val { font-size: 16px; }
     .claim { grid-template-columns: 1fr; gap: 14px; padding: 26px 0 28px; }
     .claim.cols { display: none; }
     .claim .lab { position: static; width: auto; height: auto; clip-path: none; display: block; margin-bottom: 8px; color: var(--on); }
@@ -266,7 +267,7 @@
       </div>
     </div>
 
-    <div class="live px" role="group" aria-label="Numbers from the public node">
+    <div class="strip px" role="group" aria-label="Numbers from the public node">
       <div class="who"><b>Public node · <span id="h-cluster">mainnet</span></b>
         <span class="state tag" id="state" role="status" aria-live="polite"><i></i><span id="state-text">connecting</span></span></div>
       <div><span class="lab">nodes in gossip</span><span class="val" id="h-nodes">—</span></div>

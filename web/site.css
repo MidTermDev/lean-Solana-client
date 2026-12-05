@@ -132,7 +132,8 @@ footer p.fine { grid-column: 1 / -1; max-width: none; font-size: 13.5px; padding
 :root[data-theme="night"] .btn.solid { background: var(--brand); color: #fff; }
 .btn svg { width: 14px; height: 14px; shape-rendering: crispEdges; }
 
-/* the top of a page */
+/* the top of a page: on a wide screen it reaches 32px further out on each side than the sections below it */
+.wrap.hero { padding-left: clamp(0px, (1264px - 100vw) / 2, 32px); padding-right: clamp(0px, (1264px - 100vw) / 2, 32px); }
 .hello { display: inline-flex; align-items: center; gap: 10px; color: var(--on-2); }
 .hello i { width: 8px; height: 8px; background: var(--on); display: inline-block; animation: blink 1.2s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
@@ -162,7 +163,7 @@ h3 { font-family: var(--display); font-weight: 600; font-size: 21px; letter-spac
 @media (max-width: 660px) {
   :root { --gutter: 10px; }
 .paper { --b: 9px; }
-  .wrap { padding: 0 20px; }
+  .wrap, .wrap.hero { padding-left: 20px; padding-right: 20px; }
   section { padding: 72px 0 80px; }
 }
 @media (prefers-reduced-motion: reduce) {

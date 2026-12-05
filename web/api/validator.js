@@ -41,7 +41,8 @@ module.exports = async (req, res) => {
       rpc('getAccountInfo', [STAKE, { encoding: 'jsonParsed' }]),
       rpc('getAccountInfo', [LSOL_LIST, { encoding: 'base64' }]).catch(() => null),
     ]);
-    const entry = (votes.current[0] || votes.delinquent[0]) || null;
+    const current = votes.current[0] || null;
+    const entry = current || votes.delinquent[0] || null;
     const delegation = stake && stake.value && stake.value.data.parsed.info.stake;
     res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
     res.status(200).json({
@@ -53,6 +54,8 @@ module.exports = async (req, res) => {
       identity: entry ? entry.nodePubkey : null,
       commission: entry ? entry.commission : null,
       activeStake: entry ? entry.activatedStake : 0,
+      delinquent: entry ? !current : null,      // true: mainnet lists it under "delinquent"; false: under "current"
+      lastVote: entry ? entry.lastVote : null,
       voteBalance: vote && vote.value ? vote.value.lamports : 0,
       stake: STAKE,
       delegated: delegation ? Number(delegation.delegation.stake) : 0,
