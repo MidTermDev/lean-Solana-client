@@ -1,0 +1,5 @@
+sent whole: as meant
+kept by the worker: as meant
+held for the block after a forget: as meant
+the next transaction: as meant
+held for the block, newer than kept: as meant

@@ -344,6 +344,64 @@ def openRead (dir : String) (id : Nat) (seed : UInt64) : IO Shard := do
   let length ← Sys.fileSize fd
   return ⟨table, bits, 0, seed, fd, length, table == 0 || (16 : UInt64) <<< bits.toUInt64 != size⟩
 
+/-- Whether the record at `loc`, whose address begins with the eight bytes `key`, is the one the index
+points at: the latest of its address. (No address is read: no other entry points at that record.) -/
+def isLatest (s : Shard) (key loc : UInt64) : IO Bool := do
+  let mask := ((1 : UInt64) <<< s.bits.toUInt64) - 1
+  let mut i := home s.seed key s.bits
+  repeat
+    let entry := s.table + 16 * i
+    let k ← Mem.load64 entry
+    if k == 0 then
+      return false
+    if k == key && (← Mem.load64 (entry + 8)) == loc then
+      return true
+    i := (i + 1) &&& mask
+  return false
+
+/-- Writes to a new log at `to` the records of this one (its first `length` bytes, which the index covers)
+that are the latest of their addresses, in the order they lie: the same accounts in less room. An account
+that was closed keeps its record, which hides the snapshot's. Returns the new log's length once it is on
+the disk (`none_` if a read or a write failed), how many records there were, and how many are kept. -/
+def compact (s : Shard) (length : UInt64) (to : String) : IO (UInt64 × UInt64 × UInt64) := do
+  let out ← Sys.openFile to 0x241
+  let chunk : Nat := 67108864
+  let mut buf := ByteArray.empty
+  let mut at_ : UInt64 := 0
+  let mut pending := ByteArray.emptyWithCapacity (2 * chunk)
+  let mut written : UInt64 := 0
+  let mut records : UInt64 := 0
+  let mut kept : UInt64 := 0
+  let mut ok := !(Sys.isErr out)
+  let mut loc : UInt64 := 0
+  while ok && loc < length do
+    -- (the record whole in `buf`, read again from where it starts if it is not)
+    if loc + headerSize.toUInt64 > at_ + buf.size.toUInt64 then
+      buf ← Sys.readAt s.fd loc chunk
+      at_ := loc
+    let o := (loc - at_).toNat
+    let size := headerSize + (if Wire.u8 buf (o + 83) &&& 2 != 0 then 8 else 0) + (Wire.u32 buf (o + 84)).toNat
+    if loc + size.toUInt64 > at_ + buf.size.toUInt64 then
+      buf ← Sys.readAt s.fd loc (max chunk size)
+      at_ := loc
+    let o := (loc - at_).toNat
+    if o + size > buf.size || loc + size.toUInt64 > length then
+      ok := false
+    else
+      records := records + 1
+      if ← s.isLatest (keyOf buf o) loc then
+        kept := kept + 1
+        pending := buf.copySlice o pending pending.size size
+        if pending.size >= chunk then
+          ok ← Sys.writeFully out pending
+          written := written + pending.size.toUInt64
+          pending := ByteArray.emptyWithCapacity (2 * chunk)
+      loc := loc + size.toUInt64
+  ok := ok && (← Sys.writeFully out pending) && (← Sys.sync out)
+  written := written + pending.size.toUInt64
+  Sys.close out
+  return (if ok then written else none_, records, kept)
+
 end Shard
 
 end Accounts

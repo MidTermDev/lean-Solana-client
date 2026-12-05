@@ -62,12 +62,16 @@ def usage : String :=
   "  --until SLOT   with --live: save the state and stop once this slot is reached\n" ++
   "  --resume       without --live: start from the state --live last saved instead of the snapshot's,\n" ++
   "                 leaving it as it is (not while a run with --live is going)\n" ++
+  "  --compact      first write the log of changes in STATE/live again with only the latest record of each\n" ++
+  "                 account (no executor may be using it); without --blocks, only that\n" ++
   "  --node A:P     with --live: the running node that says where the chain is and whom to ask for blocks\n" ++
   "                 (default 127.0.0.1:9184)\n" ++
   "  --fetchers N   with --live: processes fetching missing blocks (default 24)\n" ++
   "  --workers N    run the transactions of each block on N processes, each as soon as those it depends on\n" ++
   "                 are kept (default 0: here, one after another)\n" ++
   "  --lines        print one line per transaction: its outcome, fee, compute units and balances\n" ++
+  "  --results      print each transaction's outcome, fee and compute units (with --workers, in the order\n" ++
+  "                 kept)\n" ++
   "  --follow       after a block whose hash differs, continue from the block's own hash\n" ++
   "  --timing       say where each block's time went\n" ++
   "  --interpret    run every program with the interpreter, none as machine code\n" ++
@@ -836,16 +840,53 @@ def checkpoint (w : World) (dir blocksDir : String) (from_ : UInt64) (c : Chain)
     fail s!"cannot save the state in {dir}"
   else
     let log := saved.overlays[0]'(by omega)
-    Sys.sync log.fd
+    let synced ← Sys.sync log.fd
     let _ ← Sys.writeFileAtomic s!"{dir}/stake-keys.bin" saved.stakeKeys
     let bank := bankMagic ++ u64 c.slot ++ u64 log.flushed ++ c.bankHash ++ c.latest ++ LtHash.bytes c.sum ++ u64 c.supply ++ u64 c.height ++ c.recent
-    if log.failed || !(← Sys.writeFileAtomic s!"{dir}/bank.bin" bank) then
+    if log.failed || !synced || !(← Sys.writeFileDurable s!"{dir}/bank.bin" dir bank) then
       fail s!"cannot save the state in {dir}"
   let mut s := from_ + 1
   while s <= c.slot do
     Sys.unlink s!"{blocksDir}/{s}.block"
     s := s + 1
   return saved
+
+/-- Completes or forgets a compaction (`compactLive`) of the log in `dir` that was stopped: once the new log
+has its name, the new `bank.bin` beside it (which gives its length) goes in place too; before, both new
+files go. -/
+def finishCompaction (dir : String) : IO Unit := do
+  let bank ← Sys.readFile s!"{dir}/bank.bin.compact" 16384
+  let fd ← Sys.openFile s!"{dir}/accounts-00.bin" 0
+  let size ← if Sys.isErr fd then pure (0 : UInt64) else Sys.fileSize fd
+  Sys.close fd
+  if bank.size >= 2152 && Wire.u64 bank 16 == size then
+    if !(← Sys.rename s!"{dir}/bank.bin.compact" s!"{dir}/bank.bin" dir) then
+      fail s!"cannot finish the compaction of {dir}"
+  Sys.unlink s!"{dir}/bank.bin.compact"
+  Sys.unlink s!"{dir}/accounts-00.bin.compact"
+
+/-- `--compact`: the log of changes `--live` keeps in `STATE/live` written again with only the latest record of
+each account, as of the state last saved. No executor may be using it. Safe to stop at any moment: the new
+log and `bank.bin` are written beside the old and made durable, then renamed into place, the log first
+(`finishCompaction`, at every start, completes or forgets the work of one that was stopped). Restore points
+(`bank-SLOT.bin`) do not survive it. -/
+def compactLive (stateDir : String) : IO Unit := do
+  let dir := s!"{stateDir}/live"
+  finishCompaction dir
+  let saved ← Sys.readFile s!"{dir}/bank.bin" 16384
+  let seed := Hex.decode (RunBlock.jsonField (← Sys.readFile s!"{stateDir}/state.json" 65536) "seed" 0)
+  if saved.size < 2152 || saved.extract 0 8 != bankMagic || seed.size != 8 then
+    fail s!"{dir} holds no saved state"
+  let length := Wire.u64 saved 16
+  let log ← Accounts.Shard.reopen dir 0 (Wire.u64 seed 0) length false
+  if log.failed then
+    fail s!"cannot read the log in {dir}"
+  let (now, records, kept) ← log.compact length s!"{dir}/accounts-00.bin.compact"
+  if now == Accounts.none_ || !(← Sys.writeFileDurable s!"{dir}/bank.bin.compact" dir (saved.extract 0 16 ++ u64 now ++ saved.extract 24 saved.size))
+      || !(← Sys.rename s!"{dir}/accounts-00.bin.compact" s!"{dir}/accounts-00.bin" dir) then
+    fail s!"cannot compact the log in {dir}"
+  finishCompaction dir
+  IO.println s!"compacted {dir}: {records} records, {kept} kept; {length} bytes, {now} now"
 
 /-- How blocks are executed and what is said of them (see `usage`). -/
 structure Options where
@@ -863,6 +904,8 @@ structure Options where
   choose : Bool
   /-- where a stop is said, with its reason (`stopAt`; "" for nowhere) -/
   stopFile : String
+  /-- print each transaction's outcome (in the order they are kept, which with workers is not the block's) -/
+  results : Bool
 
 def addressOf (book : Array (ByteArray × UInt64)) (id : ByteArray) : UInt64 := Id.run do
   for x in book do
@@ -1665,6 +1708,8 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
       return ⟨c, s!"transaction {t}: a worker did not hold an account it was to hold", 0, 0, Array.emptyWithCapacity 0, noStream, drained, ""⟩
     -- (the machine as it is now: programs were registered while others were sent out)
     let receipt := if answered.size != 0 then Parallel.receiptOf answered { bank with machine := machine } else bank.process tx false
+    if o.results then
+      IO.println s!"result {slot} {t} {receipt.charged} {receipt.fee} {receipt.units} {if receipt.error == "" then "-" else receipt.error}"
     if judge && invalid == "" then
       if !receipt.charged then
         invalid := s!"transaction {t} cannot be committed ({receipt.error})"
@@ -2232,6 +2277,8 @@ def main : IO Unit := do
   let mut identityFile := ""
   let mut shadow : UInt64 := 0
   let mut transactions := ""
+  let mut compact := false
+  let mut results := false
   let mut i := 2
   while i < args.size do
     let a := RunProgram.part args i
@@ -2252,6 +2299,12 @@ def main : IO Unit := do
       i := i + 1
     else if a == "--resume" then
       resume := true
+      i := i + 1
+    else if a == "--compact" then
+      compact := true
+      i := i + 1
+    else if a == "--results" then
+      results := true
       i := i + 1
     else if a == "--help" then
       IO.print usage
@@ -2294,9 +2347,14 @@ def main : IO Unit := do
       else
         fail s!"unknown option {a}\n{usage}"
       i := i + 2
+  if compact && stateDir != "" then
+    compactLive stateDir
+    if blocksDir == "" then
+      return
   if stateDir == "" || blocksDir == "" then
     fail usage
   if live then
+    finishCompaction s!"{stateDir}/live"
     checkers := 0
   else if count == 0 then
     count := 1
@@ -2501,7 +2559,7 @@ def main : IO Unit := do
   let mut invalid : UInt64 := 0
   let mut signers : Alpenglow.Signers := Alpenglow.signers 0 (Array.emptyWithCapacity 0)
   let mut certified : UInt64 := 0
-  let o : Options := ⟨live, lines, timing, follow, trace, traceSlot, cap, shadow != 0 || identityFile != "", false, stopFile⟩
+  let o : Options := ⟨live, lines, timing, follow, trace, traceSlot, cap, shadow != 0 || identityFile != "", false, stopFile, results⟩
   -- ---- leading: the key, the schedule (who leads each slot), the epoch's nodes in turbine order and
   -- where they take shreds; the next block to make, on which chain, after which set of shreds, and when
   let leadSeed ← if identityFile != "" then Sys.readFile identityFile 64 else pure (Sha256.hash "a shadow leader".toUTF8)

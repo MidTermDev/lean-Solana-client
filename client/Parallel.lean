@@ -210,10 +210,13 @@ def Worker.request (w : Worker) (m : Sbpf.Machine) (tx blockhash : ByteArray) (a
         for x in held do
           if x == a.key then
             has := true
-        if !has then
-          held := held.push a.key
+      -- (as held for the block first: a transaction the worker has in hand may have changed it since it was
+      -- kept; and the worker keeps a program account only when it is sent whole)
+      let by_ : UInt8 := if (if hh : k < holds.size then holds[k] else false) then 2 else if has then 1 else 0
+      if byKey && by_ == 0 then
+        held := held.push a.key
       out := out.push a
-      how := how.push (if has then 1 else if (if hh : k < holds.size then holds[k] else false) then 2 else 0)
+      how := how.push by_
   let w2 := if register.size != 0 then w.withPrograms programs else w
   return ({ w2 with held := held, forget := false }, txMessage w.forget tx blockhash out how register)
 
@@ -363,6 +366,44 @@ def cachePut (slots0 : Array Nat) (accounts0 : Array Sbpf.Account) (a : Sbpf.Acc
     slots := slots.set i (accounts.size.toUInt64 + 1).toNat h
     accounts := accounts.push a
   return (slots, accounts)
+
+/-- The accounts of a transaction for a worker (`txMessage`, from their count at `o0`), as the worker has them:
+each sent whole (a program account of the first two loaders is then kept, in `heldKeys` and `held`), or by
+its address, from those kept or from those held for the block (`slots` and `holding`, see `cachePlace`).
+Returns them, the program accounts kept then, where the message goes on, and whether one that was to be
+there is not. -/
+def accountsOf (b : ByteArray) (o0 : UInt64) (heldKeys0 : Array ByteArray) (held0 : Array Sbpf.Account) (slots : Array Nat)
+    (holding : Array Sbpf.Account) : Array Sbpf.Account × Array ByteArray × Array Sbpf.Account × UInt64 × Bool := Id.run do
+  let count := (Wire.u32 b o0.toNat).toNat
+  let mut o := o0 + 4
+  let mut heldKeys := heldKeys0
+  let mut held := held0
+  let mut accounts : Array Sbpf.Account := Array.emptyWithCapacity count
+  let mut missing := false
+  for _ in [0:count] do
+    let by_ := Wire.u8 b o.toNat
+    if by_ == 0 then
+      let (a, next) := accountAt b (o + 1)
+      o := next
+      accounts := accounts.push a
+      if a.executable && (a.owner == Bank.loaderV1 || a.owner == Bank.loaderV2) then
+        heldKeys := heldKeys.push a.key
+        held := held.push a
+    else
+      let key := b.extract (o + 1).toNat (o + 33).toNat
+      o := o + 33
+      -- (the one kept last)
+      let mut at_ := if by_ == 1 then held.size else (cachePlace slots holding key).2
+      if by_ == 1 then
+        for h : k in [0:heldKeys.size] do
+          if heldKeys[k] == key then
+            at_ := k
+      let from_ := if by_ == 1 then held else holding
+      if h : at_ < from_.size then
+        accounts := accounts.push from_[at_]
+      else
+        missing := true
+  return (accounts, heldKeys, held, o, missing)
 
 /-- The worker transaction `deps` (what it waits for) lets go to before those are kept: the one all of them
 not kept went to, none changing an address table (`writesTable`); `idle` if there is none, or none is left. -/
@@ -649,40 +690,15 @@ def worker (ask hear : Ipc.Ring) (usageFile : String) : IO Unit := do
           held := Array.emptyWithCapacity 64
         let (raw, o1) := bytesAt b 2
         let (blockhash, o2) := bytesAt b o1
-        let count := (Wire.u32 b o2.toNat).toNat
-        let mut o := o2 + 4
-        let mut accounts : Array Sbpf.Account := Array.emptyWithCapacity count
-        let mut missing := false
-        for _ in [0:count] do
-          let by_ := Wire.u8 b o.toNat
-          if by_ == 1 then
-            let key := b.extract (o + 1).toNat (o + 33).toNat
-            o := o + 33
-            for h : k in [0:heldKeys.size] do
-              if heldKeys[k] == key then
-                if hk : k < held.size then
-                  accounts := accounts.push held[k]
-          else if by_ == 2 then
-            let key := b.extract (o + 1).toNat (o + 33).toNat
-            o := o + 33
-            let (_, at_) := cachePlace slots holding key
-            if h : at_ < holding.size then
-              accounts := accounts.push holding[at_]
-            else
-              missing := true
-          else
-            let (a, next) := accountAt b (o + 1)
-            o := next
-            accounts := accounts.push a
-            if a.executable && (a.owner == Bank.loaderV1 || a.owner == Bank.loaderV2) then
-              heldKeys := heldKeys.push a.key
-              held := held.push a
+        let (accounts, keys, kept, o, missing) := accountsOf b o2 heldKeys held slots holding
+        heldKeys := keys
+        held := kept
         let registers := (Wire.u32 b o.toNat).toNat
         let mut again : Array ByteArray := Array.emptyWithCapacity registers
         for k in [0:registers] do
           again := again.push (b.extract (o + 4 + 32 * k.toUInt64).toNat (o + 36 + 32 * k.toUInt64).toNat)
         if missing then
-          -- (an account it was to hold is not here: the executor is told, and nothing is run)
+          -- (an account it was to have is not here: the executor is told, and nothing is run)
           send hear (ByteArray.empty.push 2)
         else
           let started ← Sys.nowUs
