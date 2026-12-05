@@ -4,7 +4,7 @@ A prebuilt `leanc`: the compiler in `../leanc/`, compiled once and checked in
 so that building this repository needs no C toolchain. `make` copies it to
 `build/leanc` and uses it to turn the Lean sources into executables.
 
-It is a 143 KB static x86-64 Linux binary with no dynamic dependencies.
+It is a static x86-64 Linux binary with no dynamic dependencies.
 
 ## Trusting it
 

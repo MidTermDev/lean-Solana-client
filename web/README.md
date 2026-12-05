@@ -1,9 +1,12 @@
 # web/: a public dashboard for a running node
 
-A static page plus one tiny proxy function, meant for Vercel. The page polls
-`/api/summary.json` every two seconds; the function fetches it from your
-node's HTTP endpoint and lets Vercel's CDN cache it, so any number of
-viewers costs the node one request every couple of seconds.
+The site's pages, plus two small functions, meant for Vercel. The front page polls
+`/api/summary.json` every two seconds; the first function (`api/proxy.js`) fetches it
+from your node's HTTP endpoint and lets Vercel's CDN cache it, so any number of
+viewers costs the node one request every couple of seconds. The second
+(`api/validator.js`) asks mainnet's public RPC about one validator: this project's.
+Its addresses are written into that file and into the page, so the validator card
+shows this project's validator, not yours, until you change them.
 
     your node  --metrics 0.0.0.0:9184   <--   api/proxy.js   <--   index.html in browsers
 

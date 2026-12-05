@@ -3,6 +3,7 @@
 <h1 align="center">Lean Client</h1>
 
 <p align="center">
+  <b>The validator client and its compiler.</b><br>
   <b>An open-source Solana validator client written in Lean 4,<br>
   where every array access is proven in bounds by Lean's kernel before it ships.</b><br>
   Compiled by its own zero-dependency Lean&nbsp;→&nbsp;machine-code compiler, with processes that talk over nothing but shared memory and a raw futex.
@@ -13,7 +14,7 @@
 </p>
 
 <p align="center">
-  <b><a href="https://leanclient.app">leanclient.app</a></b>: what it is, and a reference node running it on mainnet
+  <b><a href="https://leanclient.app">leanclient.app</a></b>: the whole project, and a public node running the validator on mainnet · <b><a href="https://leanclient.app/docs">Docs</a></b>
 </p>
 
 <p align="center">
@@ -25,6 +26,22 @@
   <a href="#limits-and-roadmap">Limits</a> ·
   <a href="#funding">Funding</a>
 </p>
+
+## The Lean Client project
+
+[Lean Client](https://leanclient.app) is open-source software for Solana, built around Lean 4. It has five parts, in three repositories. Each part, one level deeper: **[leanclient.app/docs](https://leanclient.app/docs)**
+
+| Part | What it is | Code | Open it |
+|---|---|---|---|
+| **The validator** | A Solana validator client written in Lean 4. A public node runs it on mainnet | [lean-Solana-client](https://github.com/MidTermDev/lean-Solana-client) | [the public node](https://leanclient.app/#node) |
+| **The compiler** (`leanc`) | Our own compiler, from a subset of Lean 4 to a Linux program. It builds the validator | [lean-Solana-client, `leanc/`](https://github.com/MidTermDev/lean-Solana-client/tree/main/leanc) | [docs](https://leanclient.app/docs#compiler) |
+| **Lean Solana Kit** | For writing Solana programs in Lean: building blocks that come with theorems, and the `lsk` command | [lean-solana-kit](https://github.com/MidTermDev/lean-solana-kit) | [docs](https://leanclient.app/docs#kit) |
+| **Lean AMM** | A token exchange and launchpad on Solana mainnet. Its on-chain program is written in Lean | [lean-amm](https://github.com/MidTermDev/lean-amm) | [amm.leanclient.app](https://amm.leanclient.app) |
+| **Lean Verify** | Verified builds for Solana programs written in Lean | [lean-Solana-client, `verify/`](https://github.com/MidTermDev/lean-Solana-client/tree/main/verify) | [leanclient.app/verify](https://leanclient.app/verify) |
+
+**You are here:** the validator, the compiler and Lean Verify (and the site, in [`web/`](web)).
+
+The kit and Lean AMM build on [lean-svm](https://github.com/aeyakovenko/lean-svm), Anatoly Yakovenko's Lean-to-sBPF compiler. Proofs and verified builds are not an audit.
 
 Inspired by toly's remark that a Lean Solana client would be easy once you have your own dependency-free Lean compiler and a raw futex for IPC. This repository takes that literally:
 
@@ -57,11 +74,11 @@ All of it — SHA-256, SHA-512, Ed25519, the bloom filters, the wire formats, th
 
 It **executes the chain**: from a snapshot of mainnet it runs block after block and arrives at the bank hashes their leaders signed, tens of thousands in a row, through the turn of an epoch (see [Replay](#replay) and [Execute the chain](#execute-the-chain)); it **verifies real blocks** and follows the chain (see [Verify blocks](#verify-blocks)), **loads the chain's state** from a snapshot, checking every account (see [Hold the state](#hold-the-state)), **runs on-chain programs** locally with `leansol run`, and applies whole signed **transactions** with `leansol tx`: see [Run on-chain programs](#run-on-chain-programs).
 
-**What it is not, yet:** a validator that votes. It executes and verifies; its voting side (`leansol vote`, see [Speak to validators](#speak-to-validators)) runs in shadow, saying what it would vote, until its vote account has stake; it makes the blocks of its leader slots, with the transactions sent to it over QUIC (see [Leading](#leading)). See [Limits and roadmap](#limits-and-roadmap) for exactly where the line is.
+**Where it stands:** it has voted on mainnet. What the public node is doing right now is on [leanclient.app](https://leanclient.app/#node). See [Limits and roadmap](#limits-and-roadmap) for exactly where the line is.
 
 ## Install
 
-**Just run it.** Every release ships the client as a single 1.2 MB static binary (Linux, x86-64):
+**Just run it.** Every release ships the client as a single static binary (Linux, x86-64):
 
 ```sh
 curl -LO https://github.com/MidTermDev/lean-Solana-client/releases/latest/download/leansol-x86_64-linux
@@ -1264,11 +1281,8 @@ Measured on one machine (Xeon Gold 5515+), single core unless noted. They are he
 |---|---|
 | `leanc` source | about 8,000 lines of C, 1,420 of them the prover |
 | `leanc` binary | 240 KB, static, zero undefined symbols |
-| Runtime checks proven away | all of them: 1,921 array accesses (every one by Lean's kernel), 2,431 `Nat` operations, 295 matches (the client) |
-| Lean in this repo | 24,190 lines: runtime 816, libraries 17,910, client 5,460 |
-| Compiling the whole client | **about 0.1 s** |
-| `leansol` binary | **1.2 MB**, static |
-| Full build from a fresh clone | about 0.1 s |
+| Runtime checks proven away | all of them: every array access (each by a proof Lean's kernel checks), every `Nat` operation, every match |
+| `leansol` binary | about 2 MB, static (December 2026) |
 | Ed25519 verification (Lean, compiled by `leanc`) | about 2,950 signatures/s per core |
 | SHA-256 | about 1,360 MB/s by the processor's SHA instructions; 72 MB/s as Lean compiled by `leanc` |
 | Zstandard decompression (Lean, compiled by `leanc`) | about 320 MB/s of output on snapshot-like data |
@@ -1346,7 +1360,7 @@ lakefile.toml     lets the official toolchain check all of the above
 
 Being straightforward about what this is:
 
-- **A small validator.** It verifies gossip; it receives and verifies every block; it holds mainnet's state as of a snapshot, verified account by account; and from there it [executes the chain](#execute-the-chain), block by block, to the bank hashes mainnet's leaders signed, through the turn of an epoch. It [votes](#speak-to-validators) on mainnet, second votes included, and [leads](#leading) its slots with the transactions sent to it; with 2 SOL of stake it has had none to lead, so leading has only run in shadow.
+- **A small validator.** It verifies gossip; it receives and verifies every block; it holds mainnet's state as of a snapshot, verified account by account; and from there it [executes the chain](#execute-the-chain), block by block, to the bank hashes mainnet's leaders signed, through the turn of an epoch. It has [voted](#speak-to-validators) on mainnet, second votes included. [Block production](#leading) is written and tested on mainnet blocks; the public node has not yet had a leader slot.
 - **It stops when it does not know.** Mainnet uses things no test set holds: a dozen of them stopped the executor in its first 47,000 blocks, five more in the next 250,000, and there will be more (and one feature the chain may turn on, block revenue shared with stakers, is not written yet: should it come, the executor names it and stops, and says so where the node and the site show its status). It stops at the first final block whose bank hash differs, with the state as last saved, rather than carry on wrong.
 - **The executor is not part of the node yet.** The node saves verified blocks (`--spool`) and the executor is a second process reading them; transactions reach it from the node through a ring in shared memory. Its log of changes only grows.
 - **Translated programs are kept.** A program's machine code stays in memory for as long as the process runs: about 35 bytes for each sBPF instruction, more than half a gigabyte over 600 blocks. Nothing is evicted yet.
@@ -1356,7 +1370,7 @@ Being straightforward about what this is:
 - **The compiler is not self-hosted.** Its source is C. Nothing in the build uses a C toolchain, because a prebuilt compiler is checked in, but changing the compiler does.
 - **A subset of Lean.** No type classes or higher-order functions is a real restriction; the libraries here are written around it.
 - **`Nat` is 64 bits** (overflow traps rather than wraps; see above).
-- **Young code.** The compiler has been exercised by about 24,190 lines of Lean and the test suite, not by years of users. The Ed25519 implementation is variable-time, which is fine for verifying public data and not what you want around long-lived secret keys.
+- **Young code.** The compiler has been exercised by this repository's Lean and the test suite, not by years of users. The Ed25519 implementation is variable-time, which is fine for verifying public data and not what you want around long-lived secret keys.
 - **The network moves.** Wire formats follow agave's current gossip code; when the protocol changes, this needs to follow.
 
 ## How this relates to lean-svm
@@ -1373,7 +1387,7 @@ They meet at the `.so` file: lean-svm writes it, the virtual machine here runs i
 Write them with [lean-svm](https://github.com/aeyakovenko/lean-svm), and run them locally with `leansol run`, including ones that use tokens. It can build, sign and apply transactions locally, but it does not send them: deploying needs the standard Solana tools.
 
 **Is this the Lean theorem prover's language, or just "lean" as in small?**
-Both. The client is written in Lean 4, the language of the theorem prover, and the result is also small: a 1.2 MB static binary.
+Both. The client is written in Lean 4, the language of the theorem prover, and the result is also small: one static binary.
 
 **Is there really no C toolchain involved?**
 Not in building or running anything here: `make` uses the checked-in `leanc` binary, which compiles Lean straight to an ELF. The compiler's *source* is C, so changing the compiler itself needs a C compiler (`make from-c`). The remaining step is for `leanc` to be written in Lean and compile itself; its subset is not there yet.
@@ -1382,7 +1396,7 @@ Not in building or running anything here: `make` uses the checked-in `leanc` bin
 No. `make` never touches them. The official toolchain is used only as an independent checker (`make lean-check`), and is optional.
 
 **Are there proofs?**
-Not yet. The code is ordinary Lean that the official toolchain type-checks, which is what makes proofs *possible*: statements about, say, the wire parsers never reading out of bounds could be proved in the same files and would be erased by `leanc`. Today the assurance comes from differential testing, not theorems.
+Yes. Every array access in the validator's source is proven in bounds, and the voting rules carry theorems: see [What is proven about it](#what-is-proven-about-it). The rest is tested, not proven.
 
 **Is it safe to run?**
 It opens one UDP socket, makes outbound connections to public Solana nodes, and writes nothing to disk. Your address becomes visible to the gossip network, as it does for any node.
