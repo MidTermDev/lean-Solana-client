@@ -4,8 +4,8 @@ import Leanc.Ir
 is written and the compiler exits, as C's `fatal_at`.
 
 C's `P` is two values here. `Ps` is the threaded state: the node and name tables taken out of `Prog`, the
-place in the tokens, and what declarations are stamped with. `Cx` is read only: the tokens, and the two
-flags C saves and restores around a region (`pos_col`, `no_do`), which so are parameters. `Cx.lim` is
+place in the tokens, and what declarations are stamped with. `Pcx` is read only: the tokens, and the two
+flags C saves and restores around a region (`pos_col`, `no_do`), which so are parameters. `Pcx.lim` is
 C's `pos_col + 1`: a token continues an expression only at a column `>= lim`; 0 inside brackets (C: -1).
 A node is pushed once its children are known (ids are not output: plan 5, rule 6). -/
 namespace Leanc
@@ -19,20 +19,20 @@ structure Ps where
   opens : Array Name     -- the namespaces opened so far
   deriving Inhabited
 
-structure Cx where
+structure Pcx where
   toks : Array Token
   lim : Nat
   noDo : Bool            -- `do` may not start a trailing argument (for/while/unless headers)
   deriving Inhabited
 
-def Ps.peek (s : Ps) (cx : Cx) : Token := cx.toks[s.pos]!   -- C: parse.c 29
-def Ps.peek2 (s : Ps) (cx : Cx) : Token :=   -- C: parse.c 30
+def Ps.peek (s : Ps) (cx : Pcx) : Token := cx.toks[s.pos]!   -- C: parse.c 29
+def Ps.peek2 (s : Ps) (cx : Pcx) : Token :=   -- C: parse.c 30
   if (s.peek cx).kind == Tok.eof then s.peek cx else cx.toks[s.pos + 1]!
-def Ps.next (s : Ps) (cx : Cx) : Ps :=   -- C: parse.c 31-35
+def Ps.next (s : Ps) (cx : Pcx) : Ps :=   -- C: parse.c 31-35
   if (s.peek cx).kind == Tok.eof then s else { s with pos := s.pos + 1 }
 def tokIs (t : Token) (k : Tok) (id : Name) : Bool := t.kind == k && t.text == id   -- C: parse.c 36
-def Ps.isSym (s : Ps) (cx : Cx) (id : Name) : Bool := tokIs (s.peek cx) .sym id   -- C: parse.c 37
-def Ps.isKw (s : Ps) (cx : Cx) (id : Name) : Bool := tokIs (s.peek cx) .kw id   -- C: parse.c 38
+def Ps.isSym (s : Ps) (cx : Pcx) (id : Name) : Bool := tokIs (s.peek cx) .sym id   -- C: parse.c 37
+def Ps.isKw (s : Ps) (cx : Pcx) (id : Name) : Bool := tokIs (s.peek cx) .kw id   -- C: parse.c 38
 
 def Ps.node (s : Ps) (k : NK) (t : Token) : Node :=   -- C: parse.c 83-90
   { noNode with kind := k, file := s.file, line := t.line, col := t.col }
@@ -83,17 +83,17 @@ def Ps.desc (s : Ps) (t : Token) : ByteArray :=   -- C: parse.c 40-50
 def Ps.err (s : Ps) (t : Token) (msg : ByteArray) : IO Unit :=   -- C: parse.c 52-54
   fatalAt (s.names.get s.file) t.line t.col (msg ++ " (at ".toUTF8 ++ s.desc t ++ ")".toUTF8)
 
-def Ps.expectSym (s : Ps) (cx : Cx) (id : Name) : IO Ps := do   -- C: parse.c 70-73
+def Ps.expectSym (s : Ps) (cx : Pcx) (id : Name) : IO Ps := do   -- C: parse.c 70-73
   if !s.isSym cx id then
     s.err (s.peek cx) (("expected '".toUTF8 ++ s.names.get id).push 39)
   return s.next cx
 
-def Ps.expectKw (s : Ps) (cx : Cx) (id : Name) : IO Ps := do   -- C: parse.c 74-77
+def Ps.expectKw (s : Ps) (cx : Pcx) (id : Name) : IO Ps := do   -- C: parse.c 74-77
   if !s.isKw cx id then
     s.err (s.peek cx) (("expected '".toUTF8 ++ s.names.get id).push 39)
   return s.next cx
 
-def Ps.expectIdent (s : Ps) (cx : Cx) : IO (Ps × Name) := do   -- C: parse.c 78-81
+def Ps.expectIdent (s : Ps) (cx : Pcx) : IO (Ps × Name) := do   -- C: parse.c 78-81
   let t := s.peek cx
   if t.kind != Tok.ident then
     s.err t "expected identifier".toUTF8
@@ -104,7 +104,7 @@ def isGenericType (s : Ps) (name : Name) : Bool :=   -- C: parse.c 113-115
   s.text name "Array".toUTF8 || s.text name "Option".toUTF8 || s.text name "IO".toUTF8 || s.text name "List".toUTF8
 
 mutual
-partial def parseTypeAtom (s : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: parse.c 117-132
+partial def parseTypeAtom (s : Ps) (cx : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 117-132
   let t := s.peek cx
   if s.isSym cx K.lparen then
     let (s, n) ← parseType (s.next cx) { cx with lim := 0 }
@@ -115,7 +115,7 @@ partial def parseTypeAtom (s : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: pars
   let s := s.next cx
   return s.push { s.node .tyName t with name := t.text }
 
-partial def parseType (s0 : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: parse.c 134-173
+partial def parseType (s0 : Ps) (cx : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 134-173
   let (s1, n) ← parseTypeAtom s0 cx
   let x := s1.nodes[n]!
   let mut s := s1
@@ -162,7 +162,7 @@ def binPrec (o : Name) : Nat :=   -- C: parse.c 176-188
   else if o == K.shl || o == K.shr then 75
   else 0
 
-def canStartArg (cx : Cx) (t : Token) : Bool :=   -- C: parse.c 190-201
+def canStartArg (cx : Pcx) (t : Token) : Bool :=   -- C: parse.c 190-201
   if t.kind == Tok.ident || t.kind == Tok.num || t.kind == Tok.str || t.kind == Tok.chr || t.kind == Tok.interp then true
   else if t.kind == Tok.dotid then t.space
   else if t.kind == Tok.kw then t.text == K.do_ && !cx.noDo
@@ -178,7 +178,7 @@ def isClose (t : Token) : Bool :=   -- C: parse.c 316
 
 /-- Skips a proof up to the bracket that closes what it is in, or a comma, or the first token on a
 later line at a column `< lim` (0: no such limit; C: `col` = `lim - 1`, -1 for none). -/
-def skipProof (s0 : Ps) (cx : Cx) (line lim : Nat) : Ps := Id.run do   -- C: parse.c 320-328
+def skipProof (s0 : Ps) (cx : Pcx) (line lim : Nat) : Ps := Id.run do   -- C: parse.c 320-328
   let mut s := s0
   let mut depth : Nat := 0
   repeat
@@ -195,7 +195,7 @@ def skipProof (s0 : Ps) (cx : Cx) (line lim : Nat) : Ps := Id.run do   -- C: par
   return s
 
 /-- Whether the binder type ahead, up to its `)`, is a proposition. -/
-def propAhead (s : Ps) (cx : Cx) : Bool := Id.run do   -- C: parse.c 331-344
+def propAhead (s : Ps) (cx : Pcx) : Bool := Id.run do   -- C: parse.c 331-344
   let mut depth : Nat := 0
   let mut i := s.pos
   while cx.toks[i]!.kind != Tok.eof do
@@ -215,11 +215,11 @@ def propAhead (s : Ps) (cx : Cx) : Bool := Id.run do   -- C: parse.c 331-344
     i := i + 1
   return false
 
-def skipFactName (s : Ps) (cx : Cx) : Ps :=   -- C: parse.c 347-349
+def skipFactName (s : Ps) (cx : Pcx) : Ps :=   -- C: parse.c 347-349
   if (s.peek cx).kind == Tok.ident && tokIs (s.peek2 cx) .sym K.colon then (s.next cx).next cx else s
 
 /-- A literal, a name or `.name`: one token. -/
-def parseLeaf (s0 : Ps) (cx : Cx) (t : Token) : Ps × Nat :=   -- C: parse.c 354-385
+def parseLeaf (s0 : Ps) (cx : Pcx) (t : Token) : Ps × Nat :=   -- C: parse.c 354-385
   let s := s0.next cx
   if t.kind == Tok.num then s.push { s.node .num t with num := t.num }
   else if t.kind == Tok.chr then s.push { s.node .chr t with num := t.num }
@@ -228,12 +228,12 @@ def parseLeaf (s0 : Ps) (cx : Cx) (t : Token) : Ps × Nat :=   -- C: parse.c 354
   else s.push { s.node .dotid t with name := t.text }
 
 /-- `by …` as an argument: erased. -/
-def parseBy (s0 : Ps) (cx : Cx) (t : Token) : Ps × Nat :=   -- C: parse.c 387-392
+def parseBy (s0 : Ps) (cx : Pcx) (t : Token) : Ps × Nat :=   -- C: parse.c 387-392
   let x := s0.node .proof t
   let (s, n) := (s0.next cx).push x
   (skipProof s cx t.line (if cx.lim > 0 then cx.lim else t.col + 1), n)
 
-def blockEnd (s : Ps) (cx : Cx) : Bool :=   -- C: parse.c 702-712
+def blockEnd (s : Ps) (cx : Pcx) : Bool :=   -- C: parse.c 702-712
   let t := s.peek cx
   let o := t.text
   if t.kind == Tok.eof then true
@@ -274,7 +274,7 @@ partial def parseInterp (s0 : Ps) (t : Token) : IO (Ps × Nat) := do   -- C: par
       if depth != 0 then
         fatalAt (s.names.get s.file) t.line t.col "unbalanced '{' in interpolated string".toUTF8
       let (s3, toks) ← s.lexAt body (i + 1) (j - 1) t.line t.col
-      let sub : Cx := ⟨toks, 0, false⟩
+      let sub : Pcx := ⟨toks, 0, false⟩
       let back := s3.pos
       let (s4, e) ← parseExpr { s3 with pos := 0 } sub 0
       if (s4.peek sub).kind != Tok.eof then
@@ -290,7 +290,7 @@ partial def parseInterp (s0 : Ps) (t : Token) : IO (Ps × Nat) := do   -- C: par
       i := i + 1
   return s.push { s.node .interp t with list := parts }
 
-partial def parseMatch (s0 : Ps) (cx : Cx) (inDo : Bool) : IO (Ps × Nat) := do   -- C: parse.c 252-288
+partial def parseMatch (s0 : Ps) (cx : Pcx) (inDo : Bool) : IO (Ps × Nat) := do   -- C: parse.c 252-288
   let t := s0.peek cx
   let mut s ← s0.expectKw cx K.match_
   let mut scr : Array Nat := Array.empty
@@ -340,7 +340,7 @@ partial def parseMatch (s0 : Ps) (cx : Cx) (inDo : Bool) : IO (Ps × Nat) := do 
   return s.push { s.node .mtch t with list := scr, list2 := arms }
 
 /-- `let [mut] (name | pattern) [: T] (:= | ←) value`; the body is the caller's. -/
-partial def parseLetHead (s0 : Ps) (cx0 : Cx) : IO (Ps × Nat) := do   -- C: parse.c 291-312
+partial def parseLetHead (s0 : Ps) (cx0 : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 291-312
   let t := s0.peek cx0
   let cx := { cx0 with lim := t.col + 1 }
   let mut s ← s0.expectKw cx0 K.let_
@@ -369,13 +369,13 @@ partial def parseLetHead (s0 : Ps) (cx0 : Cx) : IO (Ps × Nat) := do   -- C: par
   return q.push { x with b := b }
 
 /-- `have …` and then the term it is for: no node of its own. -/
-partial def parseHave (s0 : Ps) (cx : Cx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 393-398
+partial def parseHave (s0 : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 393-398
   let s := skipProof (s0.next cx) cx t.line (t.col + 1)
   let s := if s.isSym cx K.semi then s.next cx else s
   let r ← parseExpr s cx 0
   return r
 
-partial def parseIfTerm (s0 : Ps) (cx : Cx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 399-409
+partial def parseIfTerm (s0 : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 399-409
   let s := skipFactName (s0.next cx) cx
   let (s, a) ← parseExpr s cx 0
   let s ← s.expectKw cx K.then_
@@ -384,13 +384,13 @@ partial def parseIfTerm (s0 : Ps) (cx : Cx) (t : Token) : IO (Ps × Nat) := do  
   let (s, c) ← parseExpr s cx 0
   return s.push { s.node .ite t with a := a, b := b, c := c }
 
-partial def parseLetTerm (s0 : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: parse.c 411-416
+partial def parseLetTerm (s0 : Ps) (cx : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 411-416
   let (s, n) ← parseLetHead s0 cx
   let s := if s.isSym cx K.semi then s.next cx else s
   let (s, c) ← parseExpr s cx 0
   return (s.set n { s.nodes[n]! with c := c }, n)
 
-partial def parseParen (s0 : Ps) (cx0 : Cx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 426-461
+partial def parseParen (s0 : Ps) (cx0 : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 426-461
   let cx := { cx0 with lim := 0, noDo := false }
   let s := s0.next cx
   if s.isSym cx K.rparen then
@@ -411,7 +411,7 @@ partial def parseParen (s0 : Ps) (cx0 : Cx) (t : Token) : IO (Ps × Nat) := do  
   let s ← s.expectSym cx K.rparen
   return (s, e)
 
-partial def parseTuple (s0 : Ps) (cx : Cx) (t : Token) (e : Nat) : IO (Ps × Nat) := do   -- C: parse.c 445-452
+partial def parseTuple (s0 : Ps) (cx : Pcx) (t : Token) (e : Nat) : IO (Ps × Nat) := do   -- C: parse.c 445-452
   let mut s := s0
   let mut items : Array Nat := #[e]
   while s.isSym cx K.comma do
@@ -422,7 +422,7 @@ partial def parseTuple (s0 : Ps) (cx : Cx) (t : Token) (e : Nat) : IO (Ps × Nat
   return s.push { s.node .tuple t with list := items }
 
 /-- `⟨…⟩`, `#[…]`, `#v[…]` (a Vector: an array at run time). -/
-partial def parseItems (s0 : Ps) (cx0 : Cx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 462-481
+partial def parseItems (s0 : Ps) (cx0 : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 462-481
   let cx := { cx0 with lim := 0, noDo := false }
   let anon := t.text == K.langle
   let close := if anon then K.rangle else K.rbracket
@@ -440,7 +440,7 @@ partial def parseItems (s0 : Ps) (cx0 : Cx) (t : Token) : IO (Ps × Nat) := do  
   return s.push { s.node (if anon then NK.anon else NK.arrLit) t with list := items }
 
 /-- A range `[a:b]`, `[:b]`, `[a:b:c]`. -/
-partial def parseRange (s0 : Ps) (cx0 : Cx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 482-496
+partial def parseRange (s0 : Ps) (cx0 : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 482-496
   let cx := { cx0 with lim := 0, noDo := false }
   let mut s := s0.next cx
   let mut a := 0
@@ -461,7 +461,7 @@ partial def parseRange (s0 : Ps) (cx0 : Cx) (t : Token) : IO (Ps × Nat) := do  
   return s.push { s.node .range t with a := a, b := b, c := c }
 
 /-- A structure instance `{ x := e, y }`, `{ s with … }`. -/
-partial def parseStructInst (s0 : Ps) (cx0 : Cx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 497-530
+partial def parseStructInst (s0 : Ps) (cx0 : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 497-530
   let cx := { cx0 with lim := 0, noDo := false }
   let mut s := s0.next cx
   let mut base := 0
@@ -496,11 +496,11 @@ partial def parseStructInst (s0 : Ps) (cx0 : Cx) (t : Token) : IO (Ps × Nat) :=
   return s.push { s.node .struct_ t with a := base, list := fields }
 
 /-- An operator before its operand: `!`, `¬`, `~~~`, `-`; or a nested action `← e`. -/
-partial def parsePrefix (s0 : Ps) (cx : Cx) (t : Token) (k : NK) (name : Name) (prec : Nat) : IO (Ps × Nat) := do   -- C: parse.c 531-557
+partial def parsePrefix (s0 : Ps) (cx : Pcx) (t : Token) (k : NK) (name : Name) (prec : Nat) : IO (Ps × Nat) := do   -- C: parse.c 531-557
   let (s, a) ← parseExpr (s0.next cx) cx prec
   return s.push { s.node k t with name := name, a := a }
 
-partial def parsePrimary (s : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: parse.c 351-563
+partial def parsePrimary (s : Ps) (cx : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 351-563
   let t := s.peek cx
   let o := t.text
   if t.kind == Tok.interp then
@@ -557,7 +557,7 @@ partial def parsePrimary (s : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: parse
   return (s, 0)
 
 /-- `a[i]`, then `!`, or `'h` (a proof that `i` is in range, erased). -/
-partial def parseIndex (s0 : Ps) (cx0 : Cx) (n : Nat) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 583-613
+partial def parseIndex (s0 : Ps) (cx0 : Pcx) (n : Nat) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 583-613
   let cx := { cx0 with lim := 0, noDo := false }
   let (q, b) ← parseExpr (s0.next cx) cx 0
   let mut s ← q.expectSym cx K.rbracket
@@ -578,7 +578,7 @@ partial def parseIndex (s0 : Ps) (cx0 : Cx) (n : Nat) (t : Token) : IO (Ps × Na
   return s.push { s.node .index t with a := n, b := b, flag := flag }
 
 /-- A primary and the postfix operators written against it: `.field`, `.1`, `[i]`. -/
-partial def parsePostfix (s0 : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: parse.c 566-619
+partial def parsePostfix (s0 : Ps) (cx : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 566-619
   let (s1, n0) ← parsePrimary s0 cx
   let mut s := s1
   let mut n := n0
@@ -604,7 +604,7 @@ partial def parsePostfix (s0 : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: pars
       break
   return (s, n)
 
-partial def parseApp (s0 : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: parse.c 621-640
+partial def parseApp (s0 : Ps) (cx : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 621-640
   let t := s0.peek cx
   let (s1, head) ← parsePostfix s0 cx
   let mut s := s1
@@ -626,7 +626,7 @@ partial def parseApp (s0 : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: parse.c 
   return s.push { s.node .app t with a := head, list := args }
 
 /-- `e |>.f args`: `lhs` is `e`, the current token `|>.`. -/
-partial def parsePipeField (s0 : Ps) (cx : Cx) (lhs : Nat) : IO (Ps × Nat) := do   -- C: parse.c 647-666
+partial def parsePipeField (s0 : Ps) (cx : Pcx) (lhs : Nat) : IO (Ps × Nat) := do   -- C: parse.c 647-666
   let ft := s0.peek2 cx
   let (q, nm) ← (s0.next cx).expectIdent cx
   let (q1, f) := q.push { q.node .field ft with a := lhs, name := nm }
@@ -640,7 +640,7 @@ partial def parsePipeField (s0 : Ps) (cx : Cx) (lhs : Nat) : IO (Ps × Nat) := d
     return (s, f)
   return s.push { s.node .app ft with a := f, list := args }
 
-partial def parseExpr (s0 : Ps) (cx : Cx) (minprec : Nat) : IO (Ps × Nat) := do   -- C: parse.c 642-699
+partial def parseExpr (s0 : Ps) (cx : Pcx) (minprec : Nat) : IO (Ps × Nat) := do   -- C: parse.c 642-699
   let mut s := s0
   let mut lhs := 0
   if minprec >= 1000 then
@@ -681,7 +681,7 @@ partial def parseExpr (s0 : Ps) (cx : Cx) (minprec : Nat) : IO (Ps × Nat) := do
   return (s, lhs)
 
 /-- A do block: one statement if it starts on the line of `intro`, else the statements in its column. -/
-partial def parseBlock (s0 : Ps) (cx0 : Cx) (intro : Token) : IO (Ps × Nat) := do   -- C: parse.c 714-732
+partial def parseBlock (s0 : Ps) (cx0 : Pcx) (intro : Token) : IO (Ps × Nat) := do   -- C: parse.c 714-732
   let first := s0.peek cx0
   let cx := { cx0 with noDo := false }
   let mut s := s0
@@ -702,13 +702,13 @@ partial def parseBlock (s0 : Ps) (cx0 : Cx) (intro : Token) : IO (Ps × Nat) := 
       s.err first "expected a statement".toUTF8
   return s.push { s.node .do_ first with list := stmts }
 
-partial def parseCond (s : Ps) (cx : Cx) : IO (Ps × Nat) := do   -- C: parse.c 734-740
+partial def parseCond (s : Ps) (cx : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 734-740
   let r ← parseExpr s { cx with noDo := true } 0
   return r
 
 /-- A statement `if`: `col` is the column an `else` must reach to belong to it; a chain of `else if`
 shares the column of its first `if`. -/
-partial def parseDoIf (s0 : Ps) (cx : Cx) (col : Nat) : IO (Ps × Nat) := do   -- C: parse.c 744-765
+partial def parseDoIf (s0 : Ps) (cx : Pcx) (col : Nat) : IO (Ps × Nat) := do   -- C: parse.c 744-765
   let t := s0.peek cx
   let s1 ← s0.expectKw cx K.if_
   let (s2, a) ← parseExpr (skipFactName s1 cx) cx 0
@@ -733,7 +733,7 @@ partial def parseDoIf (s0 : Ps) (cx : Cx) (col : Nat) : IO (Ps × Nat) := do   -
   return s.push { s.node .ite t with flag := 1, a := a, b := b, c := c }
 
 /-- `for`, `while`, `unless`: a header, `do`, a block. -/
-partial def parseLoop (s0 : Ps) (cx : Cx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 775-800
+partial def parseLoop (s0 : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 775-800
   let k := if t.text == K.for_ then NK.for_ else if t.text == K.while_ then NK.while_ else NK.unless_
   let mut s := s0.next cx
   let mut nm := 0
@@ -750,7 +750,7 @@ partial def parseLoop (s0 : Ps) (cx : Cx) (t : Token) : IO (Ps × Nat) := do   -
   return q2.push { q2.node k t with name := nm, a := a, b := b }
 
 /-- A statement that starts with a keyword; 0 (and nothing read) for a keyword with no statement form. -/
-partial def parseStmtKw (s : Ps) (cx : Cx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 773-821
+partial def parseStmtKw (s : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 773-821
   let o := t.text
   if o == K.let_ then
     let r ← parseLetHead s cx
@@ -784,7 +784,7 @@ partial def parseStmtKw (s : Ps) (cx : Cx) (t : Token) : IO (Ps × Nat) := do   
     return (s.next cx).push x
   return (s, 0)
 
-partial def parseStmt (s0 : Ps) (cx0 : Cx) : IO (Ps × Nat) := do   -- C: parse.c 767-837
+partial def parseStmt (s0 : Ps) (cx0 : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 767-837
   let t := s0.peek cx0
   let cx := { cx0 with lim := t.col + 1 }
   let u := s0.peek2 cx
@@ -818,14 +818,14 @@ def Ps.qualify (s : Ps) (name : Name) : Ps × Name :=   -- C: parse.c 840-844
   else s.intern ((s.names.get s.ns).push 46 ++ b)
 
 /-- To the next token at column 0. -/
-def skipCommand (s0 : Ps) (cx : Cx) : Ps := Id.run do   -- C: parse.c 846-851
+def skipCommand (s0 : Ps) (cx : Pcx) : Ps := Id.run do   -- C: parse.c 846-851
   let mut s := s0.next cx
   while (s.peek cx).kind != Tok.eof && (s.peek cx).col != 0 do
     s := s.next cx
   return s
 
 /-- Binders `(a b : T)`; a proposition's names get flag 8 and no type; `{…}` binders vanish. -/
-def parseParams (s0 : Ps) (cx : Cx) : IO (Ps × Array Nat) := do   -- C: parse.c 853-890
+def parseParams (s0 : Ps) (cx : Pcx) : IO (Ps × Array Nat) := do   -- C: parse.c 853-890
   let mut s := s0
   let mut out : Array Nat := Array.empty
   while s.isSym cx K.lparen || s.isSym cx K.lbrace do
@@ -863,7 +863,7 @@ def parseParams (s0 : Ps) (cx : Cx) : IO (Ps × Array Nat) := do   -- C: parse.c
   return (s, out)
 
 /-- `def`, `abbrev`, `opaque` at its keyword `t`, with what the attributes before it left. -/
-def parseDef (s0 : Ps) (cx : Cx) (t : Token) (ext : Name) (inl : Bool) : IO (Ps × Nat) := do   -- C: parse.c 977-1015
+def parseDef (s0 : Ps) (cx : Pcx) (t : Token) (ext : Name) (inl : Bool) : IO (Ps × Nat) := do   -- C: parse.c 977-1015
   let kw := t.text
   let (q, nm0) ← (s0.next cx).expectIdent cx
   let (q1, nm) := q.qualify nm0
@@ -907,7 +907,7 @@ def parseDef (s0 : Ps) (cx : Cx) (t : Token) (ext : Name) (inl : Bool) : IO (Ps 
       d := { d with a := x }
   return s.push d
 
-def parseStructDecl (s0 : Ps) (cx : Cx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 1016-1054
+def parseStructDecl (s0 : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 1016-1054
   let (q, nm0) ← (s0.next cx).expectIdent cx
   let (q1, nm) := q.qualify nm0
   let mut s := q1
@@ -939,7 +939,7 @@ def parseStructDecl (s0 : Ps) (cx : Cx) (t : Token) : IO (Ps × Nat) := do   -- 
     s := skipCommand s cx
   return s.push { s.stamp .structDecl t with name := nm, list := fields }
 
-def parseIndDecl (s0 : Ps) (cx : Cx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 1055-1075
+def parseIndDecl (s0 : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 1055-1075
   let (q, nm0) ← (s0.next cx).expectIdent cx
   let (q1, nm) := q.qualify nm0
   let mut s ← q1.expectKw cx K.where_
@@ -968,7 +968,7 @@ def isModifier (o : Name) : Bool :=   -- C: parse.c 938-939
   o == K.private_ || o == K.protected_ || o == K.partial_ || o == K.unsafe_ || o == K.noncomputable_
 
 /-- The commands of a module, from its tokens. -/
-def parseCommands (s0 : Ps) (cx : Cx) : IO (Ps × Module) := do   -- C: parse.c 902-1090
+def parseCommands (s0 : Ps) (cx : Pcx) : IO (Ps × Module) := do   -- C: parse.c 902-1090
   let mut s := s0
   let mut decls : Array Nat := Array.empty
   let mut imports : Array Name := Array.empty
