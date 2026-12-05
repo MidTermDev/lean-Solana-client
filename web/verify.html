@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lean Verify · verified builds for Lean programs on Solana</title>
+<title>Lean Verify · Lean Client</title>
 <meta name="description" content="Verified builds for Solana programs written in Lean: the public verifier rebuilds your program from its public source with the official Lean toolchain and matches it, byte for byte, to what runs on chain.">
 <meta property="og:title" content="Lean Verify">
 <meta property="og:description" content="Verified builds for Solana programs written in Lean.">
@@ -47,7 +47,7 @@
   /* commands, each with a copy button */
   .cmd { display: flex; align-items: stretch; min-width: 0; }
   .cmd pre { flex: 1; margin: 0; padding: 12px 14px; background: var(--paper); font-size: 13px; line-height: 1.6; color: var(--ink);
-    white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+    white-space: pre-wrap; overflow-wrap: break-word; min-width: 0; }
   .alias { margin-bottom: 20px; }
   .alias pre { background: var(--paper-2); }
   .copy { border: 0; background: var(--paper-3); color: var(--ink-2); cursor: pointer; padding: 0 14px; font-family: var(--pixel); font-size: 11px;
@@ -91,7 +91,7 @@
       <a class="link wide" href="/verify">Verify</a>
       <a class="link" href="https://amm.leanclient.app">AMM <span aria-hidden="true">↗</span></a>
     </nav>
-    <a class="btn solid gh" href="https://github.com/MidTermDev/lean-Solana-client">GitHub</a>
+    <a class="btn solid gh" href="https://github.com/MidTermDev/lean-Solana-client" title="lean-Solana-client: the validator, the compiler and Lean Verify">GitHub</a>
     <button class="theme" id="theme" type="button" aria-label="Switch between blue and night">
       <svg viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 0h3v1H2zM1 1h1v1H1zM0 2h1v3H0zM1 5h1v1H1zM2 6h3v1H2zM5 5h1v1H5zM6 4h1v1H6zM3 1h1v1H3zM2 2h1v3H2zM3 5h2v1H3z"/></svg>
       <span id="theme-name">Night</span>
@@ -131,11 +131,12 @@
     <div class="wrap">
       <div class="head">
         <div><span class="tag">01 · how</span><h2>Three steps to a verified build.</h2></div>
-        <p class="intro">From your program's repository, with Docker. There is one image today, for Lean 4.36.0 on linux/amd64. It
-          holds that release of Lean, downloaded from its GitHub release and checked against its SHA-256.<br>
+        <div><p class="intro">From your program's repository, with Docker. There is one image today, for Lean 4.36.0 on linux/amd64. It
+          holds that release of Lean, downloaded from its GitHub release and checked against its SHA-256.</p>
+          <p class="intro" style="margin-top: 12px; font-size: 15px">
           <a href="https://github.com/MidTermDev/lean-Solana-client#verify-your-lean-program">The full guide</a> ·
           <a href="https://github.com/MidTermDev/lean-Solana-client/pkgs/container/lean-verify">the image</a> ·
-          <a href="/docs#verify">Lean Verify in the docs</a></p>
+          <a href="/docs#verify">Lean Verify in the docs</a></p></div>
       </div>
       <div class="cmd alias"><pre>alias lean-verify='docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/build" ghcr.io/midtermdev/lean-verify:4.36.0'</pre><button class="copy" type="button">Copy</button></div>
       <div class="grid">
@@ -253,6 +254,7 @@ solana-verify remote submit-job …</pre></div>
 <!-- /shared footer -->
 
 <script>
+document.querySelectorAll('.nav a.link[href="/' + document.body.dataset.page + '"]').forEach((a) => a.setAttribute('aria-current', 'page'));
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

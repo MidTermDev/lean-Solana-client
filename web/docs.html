@@ -93,7 +93,7 @@
   .cmd { margin-top: 12px; display: flex; flex-direction: column; background: var(--paper-2); min-width: 0; }
   .paper .cmd { background: var(--paper); }
   .cmd code { display: block; padding: 12px; font-size: 12px; line-height: 1.65; color: var(--ink); min-width: 0; }
-  .cmd code span { display: block; padding-left: 2ch; text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cmd code span { display: block; padding-left: 2ch; text-indent: -2ch; white-space: pre-wrap; overflow-wrap: break-word; }
   .cmd code span::before { content: "$ "; color: var(--ink-3); }
   .copy { border: 0; background: transparent; color: var(--ink-3); cursor: pointer; padding: 8px 14px; font-family: var(--pixel); font-size: 11px;
     text-transform: uppercase; letter-spacing: .06em; text-align: right; border-top: 1px solid var(--paper-3); }
@@ -109,6 +109,10 @@
   ul.links b { font-weight: 600; font-size: 15px; color: var(--accent); }
   ul.links a:hover b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
   ul.links span { font-family: var(--mono); font-size: 12px; color: var(--ink-3); text-align: right; overflow-wrap: anywhere; min-width: 0; }
+  @media (max-width: 480px) {
+    ul.links a { flex-wrap: wrap; row-gap: 2px; }
+    ul.links span { flex-basis: 100%; text-align: left; overflow-wrap: normal; }
+  }
 
   .g3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
   .g3 .card p { font-size: 16px; }
@@ -164,7 +168,7 @@
       <a class="link wide" href="/verify">Verify</a>
       <a class="link" href="https://amm.leanclient.app">AMM <span aria-hidden="true">↗</span></a>
     </nav>
-    <a class="btn solid gh" href="https://github.com/MidTermDev/lean-Solana-client">GitHub</a>
+    <a class="btn solid gh" href="https://github.com/MidTermDev/lean-Solana-client" title="lean-Solana-client: the validator, the compiler and Lean Verify">GitHub</a>
     <button class="theme" id="theme" type="button" aria-label="Switch between blue and night">
       <svg viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 0h3v1H2zM1 1h1v1H1zM0 2h1v3H0zM1 5h1v1H1zM2 6h3v1H2zM5 5h1v1H5zM6 4h1v1H6zM3 1h1v1H3zM2 2h1v3H2zM3 5h2v1H3z"/></svg>
       <span id="theme-name">Night</span>
@@ -214,7 +218,7 @@
             <td>our own compiler, from a subset of Lean&nbsp;4 to a Linux program; it builds the validator</td>
             <td class="st">usable today</td>
             <td data-l="repository"><a href="https://github.com/MidTermDev/lean-Solana-client/tree/main/leanc">lean-Solana-client, <code>leanc/</code></a></td>
-            <td data-l="open it"></td>
+            <td data-l="open it"><a href="https://github.com/MidTermDev/lean-Solana-client#compile-your-own-lean">Compile your own</a></td>
             <td data-l="licence">MIT</td>
           </tr>
           <tr>
@@ -222,7 +226,7 @@
             <td>for writing Solana programs in Lean</td>
             <td class="st">usable today</td>
             <td data-l="repository"><a href="https://github.com/MidTermDev/lean-solana-kit">lean-solana-kit</a></td>
-            <td data-l="open it"></td>
+            <td data-l="open it"><a href="https://github.com/MidTermDev/lean-solana-kit/blob/main/docs/getting-started.md">Getting started</a></td>
             <td data-l="licence">Apache-2.0</td>
           </tr>
           <tr>
@@ -230,7 +234,7 @@
             <td>a token exchange and launchpad</td>
             <td class="st is-live">live</td>
             <td data-l="repository"><a href="https://github.com/MidTermDev/lean-amm">lean-amm</a></td>
-            <td data-l="open it"><a href="https://amm.leanclient.app">amm.leanclient.app</a> · <a href="https://amm.leanclient.app/stake">its stake view</a></td>
+            <td data-l="open it"><a href="https://amm.leanclient.app" style="white-space: nowrap">amm.leanclient.app</a> · <a href="https://amm.leanclient.app/stake" style="white-space: nowrap">its stake view</a></td>
             <td data-l="licence">Apache-2.0</td>
           </tr>
           <tr>
@@ -256,7 +260,7 @@
         <div class="cols">
           <p><b>Lean 4</b> is a programming language in which code can carry mathematical proofs. Lean's kernel is the part of
             Lean that checks them.</p>
-          <p><b>Proven</b> means a statement with a proof that Lean's kernel has checked. It holds for every case the statement
+          <p><b>Proven</b> means a statement whose proof Lean has checked by machine. It holds for every case the statement
             covers, and for nothing the statement leaves out.</p>
           <p><b>Tested</b> means compared with a reference: Agave, the official Lean toolchain, or mainnet itself. That is
             evidence, not proof.</p>
@@ -290,7 +294,7 @@
             block, and compares its result with the one the block's leader signed. It can vote under Alpenglow, Solana's
             consensus rules, and has the code to build blocks as a leader.</p>
           <p><b>What is proven.</b> Every array access in its source is proven in bounds: the build refuses one written without
-            a proof, and Lean's kernel checks the proofs in CI on every commit. The voting rules carry theorems: no two votes
+            a proof, and Lean's kernel checks the proofs in CI. The voting rules carry theorems: no two votes
             that contradict each other, also after a restart, and a decision for every slot by its deadline.</p>
           <p><b>What is tested, not proven.</b> Everything else: execution, cryptography, networking, block production.
             Execution agreed with Agave, the reference client, on all 47,071 shared instruction fixtures (run of 5 December
@@ -309,8 +313,8 @@
             <p>It joins mainnet's gossip and shows a dashboard. Outbound traffic only.</p>
             <p><b>2. Or download the release.</b></p>
             <div class="cmd"><code><span>curl -LO https://github.com/MidTermDev/lean-Solana-client/releases/latest/download/leansol-x86_64-linux</span><span>chmod +x leansol-x86_64-linux &amp;&amp; ./leansol-x86_64-linux</span></code></div>
-            <p>The release binary joins gossip and verifies blocks. To execute and vote, build <code>main</code>.</p>
-            <p><b>3. Execute the chain and vote.</b> This needs <code>main</code>, a large server, and someone to look after
+            <p>The release binary joins gossip and verifies blocks. To execute and vote, build from source (step 1).</p>
+            <p><b>3. Execute the chain and vote.</b> This needs a build from source, a large server, and someone to look after
               it: someone who can read a log and rebuild from source when it stops. The README has the commands.</p>
           </div>
           <div class="card px">
@@ -351,7 +355,7 @@
             the official Lean toolchain. Number overflow is ruled out by the compiler's own prover, which is tested, not
             proven.</p>
           <p><b>What is tested, not proven.</b> That the compiler translates Lean faithfully. Its output on its test programs,
-            except four that use raw system calls, is compared with the official Lean toolchain's on every commit.</p>
+            except four that use raw system calls, is compared with the official Lean toolchain's in CI.</p>
           <p><b>Where it stands.</b> The compiler is written in C today. We are rewriting it in Lean, so that it can compile
             itself: that rewrite is <b>in progress</b>. Until it is done, the C compiler is the one in use.</p>
         </div>
@@ -596,6 +600,7 @@
 
 <script>
 // the theme switch and the copy buttons; this page asks no API for anything
+document.querySelectorAll('.nav a.link[href="/' + document.body.dataset.page + '"]').forEach((a) => a.setAttribute('aria-current', 'page'));
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
 const showTheme = () => { $('theme-name').textContent = root.dataset.theme === 'night' ? 'Blue' : 'Night'; };

@@ -97,7 +97,7 @@
   .part .status.is-live span::before { background: var(--ok); }
   .part .status b { color: var(--ink); font-weight: 600; }
   .part .status a, .card .go a:not(.btn) { color: var(--accent); }
-  .part .links { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 18px; font-size: 15px; font-weight: 600; }
+  .part .links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 18px; font-size: 15px; font-weight: 600; }
   .part .links a { color: var(--accent); text-decoration: none; }
   .part .links a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
 
@@ -241,7 +241,7 @@
       <a class="link wide" href="/verify">Verify</a>
       <a class="link" href="https://amm.leanclient.app">AMM <span aria-hidden="true">↗</span></a>
     </nav>
-    <a class="btn solid gh" href="https://github.com/MidTermDev/lean-Solana-client">GitHub</a>
+    <a class="btn solid gh" href="https://github.com/MidTermDev/lean-Solana-client" title="lean-Solana-client: the validator, the compiler and Lean Verify">GitHub</a>
     <button class="theme" id="theme" type="button" aria-label="Switch between blue and night">
       <svg viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 0h3v1H2zM1 1h1v1H1zM0 2h1v3H0zM1 5h1v1H1zM2 6h3v1H2zM5 5h1v1H5zM6 4h1v1H6zM3 1h1v1H3zM2 2h1v3H2zM3 5h2v1H3z"/></svg>
       <span id="theme-name">Night</span>
@@ -259,8 +259,8 @@
         <h1>Solana software that comes with proofs.</h1>
         <p class="lede"><b>Lean Client</b> is open-source software for Solana, built around Lean&nbsp;4, a language in which
           code can carry proofs that a machine checks. It began as a validator client and is now five parts: the validator,
-          the compiler that builds it, Lean Solana Kit for writing on-chain programs, Lean AMM, an exchange live on
-          mainnet, and Lean Verify for verified builds. All of it is new. Each part says what is proven and what is only tested.</p>
+          the compiler that builds it, Lean Solana Kit for writing on-chain programs, Lean AMM for trading on mainnet,
+          and Lean Verify for verified builds. All of it is new. Each part says what is proven and what is only tested.</p>
         <div class="cta">
           <a class="btn solid" href="#parts">See the five parts
             <svg class="down" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M0 3h5v1H0zM3 1h1v1H3zM4 2h1v1H4zM4 4h1v1H4zM3 5h1v1H3zM5 3h1v1H5z"/></svg></a>
@@ -280,13 +280,13 @@
       <div><span class="lab">chain tip</span><span class="val" id="h-tip">—</span></div>
       <div><span class="lab">signatures verified</span><span class="val" id="h-sigs">—<small id="h-rate">&nbsp;</small></span></div>
       <div><span class="lab">bad signatures</span><span class="val" id="h-bad">—</span></div>
-      <div><span class="lab">block execution</span><span class="val words" id="h-exec">—</span></div>
+      <div><span class="lab">block execution</span><span class="val words" id="h-exec">—<small id="h-exec-sub"></small></span></div>
     </div>
   </div>
 
 
   <!-- ------------------------------------------------------------ 01 the parts -->
-  <section id="parts" aria-labelledby="parts-h">
+  <section id="parts" aria-labelledby="parts-h"><span id="inside"></span>
     <div class="wrap">
       <div class="head">
         <div><span class="tag">01 · the parts</span><h2 id="parts-h">Five parts.</h2></div>
@@ -337,7 +337,7 @@
             transaction and your own wallet signs it.</p>
           <p class="status is-live"><span><b>Live</b> on mainnet. Not audited by a security firm. Its deployer can upgrade
             the program.</span></p>
-          <p class="links"><a href="https://amm.leanclient.app">Open the app <span aria-hidden="true">↗</span></a>
+          <p class="links"><a href="https://amm.leanclient.app">Open it <span aria-hidden="true">↗</span></a>
             <a href="/docs#amm">AMM docs <span aria-hidden="true">→</span></a>
             <a href="https://github.com/MidTermDev/lean-amm">Source <span aria-hidden="true">↗</span></a></p>
         </article>
@@ -348,7 +348,7 @@
             written in Lean from its source and match the two. A verified build says the source is the program. It is not
             an audit.</p>
           <p class="status"><span><b>Usable today.</b> One Lean version so far, 4.36.0.</span></p>
-          <p class="links"><a href="/verify">Open Lean Verify <span aria-hidden="true">→</span></a>
+          <p class="links"><a href="/verify">Open it <span aria-hidden="true">→</span></a>
             <a href="/docs#verify">Verify docs <span aria-hidden="true">→</span></a>
             <a href="https://github.com/MidTermDev/lean-Solana-client/tree/main/verify">Source <span aria-hidden="true">↗</span></a></p>
         </article>
@@ -460,7 +460,7 @@
 
 
   <!-- ------------------------------------------------------------ 03 proven and tested -->
-  <section id="proven" aria-labelledby="proven-h">
+  <section id="proven" aria-labelledby="proven-h"><span id="why"></span><span id="works"></span>
     <div class="wrap">
       <div class="head">
         <div><span class="tag">03 · proven and tested</span><h2 id="proven-h">What is proven. What is only tested.</h2></div>
@@ -479,9 +479,9 @@
         <div class="claim">
           <h3>The compiler</h3>
           <div><span class="tag lab">proven</span><p>Nothing about the compiler itself. Its part in the validator's proofs:
-            the build refuses an array access written without a proof, and Lean checks those proofs on every commit.</p></div>
+            the build refuses an array access written without a proof, and Lean checks those proofs in CI.</p></div>
           <div><span class="tag lab">tested, not proven</span><p>That it translates Lean faithfully. Its output on most of its
-            test programs is compared with the official Lean toolchain's on every commit.</p></div>
+            test programs is compared with the official Lean toolchain's in CI.</p></div>
         </div>
         <div class="claim">
           <h3>Lean Solana Kit</h3>
@@ -510,7 +510,7 @@
         </div>
       </div>
 
-      <p class="sublab tag">not yet</p>
+      <span id="limits"></span><span id="roadmap"></span><p class="sublab tag">not yet</p>
       <div class="limits">
         <div><h3>No leader slot yet</h3><p>Block production is written and tested on mainnet blocks. The public node has not
           yet had a leader slot.</p></div>
@@ -529,7 +529,7 @@
 
   <!-- ------------------------------------------------------------ 04 start -->
   <div class="slab-gap"></div>
-  <section class="paper" id="start" aria-labelledby="start-h">
+  <section class="paper" id="start" aria-labelledby="start-h"><span id="build"></span>
     <div class="wrap">
       <div class="head">
         <div><span class="tag">04 · start</span><h2 id="start-h">Where to go next.</h2></div>
@@ -762,8 +762,10 @@ async function tick() {
     $('h-bad').textContent = fmt(d.signaturesBad);
     $('h-bad').className = 'val' + (d.signaturesBad === 0 ? '' : ' alarm');
     const r = d.replay, s = execState(d), behind = behindOf(d);
-    $('h-exec').textContent = s === 'none' || s === 'stale' ? 'not running' : s === 'stopped' ? 'stopped' : s === 'tip' ? 'at the tip'
-      : s === 'behind' ? `${fmt(behind)} slots behind` : '—';
+    $('h-exec').firstChild.textContent = s === 'none' || s === 'stale' ? 'not running' : s === 'stopped' ? 'stopped' : s === 'tip' ? 'at the tip'
+      : s === 'behind' ? fmt(behind) : '—';
+    $('h-exec').className = 'val' + (s === 'behind' ? '' : ' words');
+    $('h-exec-sub').textContent = s === 'behind' ? ' slots behind' : '';
     $('v-run').firstChild.textContent = !r ? '—' : s === 'stopped' ? 'Stopped' : s === 'stale' ? 'Not running' : fmt(r.executed);
     $('v-run-cap').textContent = s === 'stopped' ? 'why is in the last row of this card' : s === 'stale' ? 'its last report is below'
       : 'blocks executed in a row, each matching the result its leader signed';
@@ -797,6 +799,7 @@ async function tick() {
       const b = d.blocks;
       $('b-ok').textContent = `${fmt(b.verified)} blocks`;
       $('b-bad').textContent = fmt(b.invalid);
+      $('b-bad').className = b.invalid === 0 ? '' : 'alarm';
       $('b-total').textContent = `${fmt(b.transactions)} transactions, ${fmt(b.signatures)} signatures, ${fmt(b.shreds)} shreds`;
       if (b.following) {
         $('b-linked').textContent = `${fmt(b.linked)} blocks follow their parent block; ${fmt(b.onAnotherFork)} on another fork` +

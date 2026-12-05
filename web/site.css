@@ -136,8 +136,8 @@ footer p.fine { grid-column: 1 / -1; max-width: none; font-size: 13.5px; padding
 
 /* the top of a page: on a wide screen it reaches 32px further out on each side than the sections below it */
 .wrap.hero { padding-left: clamp(0px, (1264px - 100vw) / 2, 32px); padding-right: clamp(0px, (1264px - 100vw) / 2, 32px); }
-.hello { display: inline-flex; align-items: center; gap: 10px; color: var(--on-2); }
-.hello i { width: 8px; height: 8px; background: var(--on); display: inline-block; animation: blink 1.2s steps(1) infinite; }
+.hello { display: inline-flex; align-items: flex-start; gap: 10px; color: var(--on-2); }
+.hello i { width: 8px; height: 8px; background: var(--on); display: inline-block; animation: blink 1.2s steps(1) infinite; flex: none; margin-top: .35em; }
 @keyframes blink { 50% { opacity: 0; } }
 h1 { font-family: var(--display); font-weight: 650; font-size: clamp(46px, 6.4vw, 88px); line-height: 0.98; letter-spacing: -0.032em;
   margin: 24px 0 28px; }

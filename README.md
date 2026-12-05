@@ -5,8 +5,7 @@
 <p align="center">
   <b>The validator client, its compiler, and Lean Verify.</b><br>
   <b>An open-source Solana validator client written in Lean 4,<br>
-  where every array access is proven in bounds by Lean's kernel before it ships.</b><br>
-  Compiled by its own zero-dependency Lean&nbsp;→&nbsp;machine-code compiler, with processes that talk over nothing but shared memory and a raw futex.
+  where every array access is proven in bounds by Lean's kernel before it ships.</b>
 </p>
 
 <p align="center">
@@ -19,6 +18,8 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
+  <a href="#execute-the-chain">Execute the chain</a> ·
+  <a href="#verify-your-lean-program">Lean Verify</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#the-lean-you-can-write">The Lean subset</a> ·
   <a href="#checked-against-the-real-lean">Verification</a> ·
@@ -47,7 +48,7 @@ Inspired by toly's remark that a Lean Solana client would be easy once you have 
 
 | the idea | what is in this repo |
 |---|---|
-| a Solana client in Lean | `client/` — a node that joins Solana's gossip network and verifies what it hears, written in **Lean 4** |
+| a Solana client in Lean | `client/` — a node that follows mainnet (gossip, blocks, execution) and has voted, written in **Lean 4** |
 | its own dependency-free Lean → machine compiler | `leanc/` — **Lean 4 in, static x86-64 ELF out**. No LLVM, no C backend, no assembler, no linker, no libc |
 | a raw futex for IPC | `lib/Ipc.lean` — lock-free rings in shared memory; the only kernel object is **one futex word** |
 
@@ -981,7 +982,7 @@ version>`, built from [`verify/`](verify)) holds the official Lean toolchain and
 repository's own build, so the same verifier rebuilds Lean programs. When that build checks your proofs
 (`lake build`), a proof that fails leaves nothing to match.
 
-From your program's repository (the image's tag is the version in `lean-toolchain`):
+From your program's repository (one image today, for Lean 4.36.0):
 
 ```sh
 alias lean-verify='docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/build" ghcr.io/midtermdev/lean-verify:4.36.0'
@@ -995,10 +996,11 @@ Rust in them. When `check` finds the program on chain is this build, it prints t
 for the [solana-verify CLI](https://github.com/solana-foundation/solana-verifiable-build) and the program's upgrade
 authority: the first records the build on chain (a few thousandths of a SOL of rent), the second asks OtterSec's
 verifier to repeat it. A minute or two later the program shows as verified; `lean-verify status <PROGRAM>` says
-what the verifier says. [Lean AMM](https://github.com/MidTermDev/lean-amm) is verified this way.
+what the verifier says. [Lean AMM](https://github.com/MidTermDev/lean-amm) is verified by the same method, with its own earlier image.
 
 The mark means one thing: the bytes on chain are exactly what the repository builds. It is not an audit and proves
-nothing about the code. Proofs do that; a build that checks them is what ties them to the program on chain.
+nothing about the code. Proofs do that. If the build runs `lake build`, the theorems in the modules it builds are checked before
+anything is compiled, and a failing one leaves no program to match.
 
 ## How it works
 
@@ -1134,8 +1136,8 @@ which every table is sized not to: the gossip store holds at most 400,000 record
 slots and 160 MiB of shreds (the oldest unfinished slot is given up first), the rings a fixed number of
 messages. A shred costs at most one signature check and leaves no trace unless its slot's scheduled leader
 signed it: a forged one cannot create a slot, move the follow tile's newest slot, or send it looking
-through every key gossip knows. Lean's kernel proves that no input can index out of bounds, overflow a
-word or miss a case.
+through every key gossip knows. Lean's kernel checks that no array index in the source can be out of
+bounds and no match can miss a case; overflow is ruled out by leanc's own prover, which is tested, not proven.
 
 #### How datagrams move
 
@@ -1191,7 +1193,7 @@ leanc: Nat operations proven never to fail: 2560 of 2560 (by Lean's kernel: 298)
 leanc: matches proven never to fail: 323 of 323 (by Lean's kernel: 323)
 ```
 
-**Every check in the client is proven**, the runtime's included, and **every array index by a proof that Lean's kernel checks.** The source says, in Lean's own terms, why each access is in range: `a[i]` where a fact in scope bounds it (`for h : i in [0:n] do have : i < n := h.upper`, or `if h : 4 ≤ d.size ∧ o ≤ d.size - 4 then … d[o + 3] … else …`); `Vector α n` where the length is in the type (a BLS12-381 number is a `Vector UInt64 6`, BLAKE3's 80 vector registers a `Vector UInt8 5120`, and every register an AVX-512 operation names is proven inside it); a proof parameter where every caller knows the fact. The official toolchain checks each of those proofs with its kernel (`lake build`, which CI runs on every commit as "official Lean agrees"), and `leanc` leaves out the check the proof makes unnecessary. `make` insists on it (`--proven "" --kernel ""`): a change with an index Lean has not proven in range, or any other check that is not proven away, does not build. So the client cannot stop on a bad index, an overflow or a missing case, on any input, and spends no instruction making sure; and what rules out a bad index is Lean's kernel, not this repository's own prover.
+**Every check in the client is proven**, the runtime's included, and **every array index by a proof that Lean's kernel checks.** The source says, in Lean's own terms, why each access is in range: `a[i]` where a fact in scope bounds it (`for h : i in [0:n] do have : i < n := h.upper`, or `if h : 4 ≤ d.size ∧ o ≤ d.size - 4 then … d[o + 3] … else …`); `Vector α n` where the length is in the type (a BLS12-381 number is a `Vector UInt64 6`, BLAKE3's 80 vector registers a `Vector UInt8 5120`, and every register an AVX-512 operation names is proven inside it); a proof parameter where every caller knows the fact. The official toolchain checks each of those proofs with its kernel (`lake build`, which CI runs on every push to main as "official Lean agrees"), and `leanc` leaves out the check the proof makes unnecessary. `make` insists on it (`--proven "" --kernel ""`): a change with an index Lean has not proven in range, or any other check that is not proven away, does not build. So the client cannot stop on a bad index, an overflow or a missing case, on any input, and spends no instruction making sure; and what rules out a bad index is Lean's kernel, not this repository's own prover.
 
 Two kinds of check are left to more than the kernel. A `match` that misses a case is refused by Lean itself, and the kernel checks the function it compiles to. A `Nat` that could leave 64 bits is `leanc`'s own concern (Lean's `Nat` has no end): where the sum is an index the kernel proved below an array's size it fits, since no array is that large (298 of them); the other 2,262 are proven by `leanc`'s prover. Getting here meant writing the code so that what makes an access safe is in plain view: a length tested once where a record's size is known; one array of records where there were parallel arrays; fixed lengths in the type; table indices taken by the mask that defines them; counters and offsets from the wire in `UInt64`. Some of it came out faster: the Zstandard decoder up to twice as fast, BLAKE3 by a tenth to a quarter.
 
@@ -1290,7 +1292,7 @@ Measured on one machine (Xeon Gold 5515+), single core unless noted. They are he
 | Mainnet's snapshot, from a validator, verified | 1,245,863,525 accounts (498 GiB unpacked) in 90 minutes; 241 GB on disk |
 | An epoch's leader schedule (432,000 slots, 659 validators) | 15 ms |
 | Replaying a mainnet block (about 270 transactions, 10 million compute units, 1,300 accounts changed) | **0.11 s**, signatures checked on three more cores (the chain: 0.2 s) |
-| Executing the chain from a snapshot (`replay --live`) | about 0.1 s a block: twice the chain's pace while catching up |
+| Executing the chain from a snapshot (`replay --live`) | varies with mainnet's load: 1.4 to 2.3 times the chain's pace while catching up (4 and 5 December 2026); at the tip, heavy blocks have taken about as long as the chain takes to make them |
 | The turn of an epoch: 1.35 million stake accounts, their rewards, the next epoch's stakes | 21 s, once a day |
 | The same with every program interpreted | 0.22 s |
 | Translating a program into machine code | about 200 ns an instruction: 10 ms for Token-2022 (53,702 instructions, 1.7 MB of x86-64) |
@@ -1399,7 +1401,7 @@ No. `make` never touches them. The official toolchain is used only as an indepen
 Yes. Every array access in the validator's source is proven in bounds, and the voting rules carry theorems: see [What is proven about it](#what-is-proven-about-it). The rest is tested, not proven.
 
 **Is it safe to run?**
-It opens one UDP socket, makes outbound connections to public Solana nodes, and writes nothing to disk. Your address becomes visible to the gossip network, as it does for any node.
+Run with no arguments, it opens one UDP socket, makes outbound connections to public Solana nodes, and writes nothing to disk. Loading state, executing and voting write to the folders you name (mainnet's state is about 240 GB). Your address becomes visible to the gossip network, as it does for any node.
 
 ## Funding
 
