@@ -581,11 +581,9 @@ def main : IO Unit := do
           if x.block.slot > b.slot then
             st := st.block x.block x.parent now
         early := Array.emptyWithCapacity 0
-        -- (the guard holds every vote the record holds: what was cast before a restart is never contradicted)
-        let mut cast : Array VoteGuard.Vote := Array.emptyWithCapacity 64
-        for a in st.cast 0 do
-          cast := cast.push ⟨a.kind, a.slot, a.id⟩
-        side := { side with st := st, printed := b.slot, pool := side.pool.prune b.slot, finalTop := b.slot, finalAt := now, guard := ⟨st.since, cast⟩ }
+        -- (the guard holds every vote the record holds, from its root on, those before this final block too:
+        -- what was cast before a restart is never contradicted)
+        side := { side with st := st, printed := b.slot, pool := side.pool.prune b.slot, finalTop := b.slot, finalAt := now, guard := VoteGuard.Guard.ofRecord recalled }
         started := true
         IO.println s!"from the final block {short b.id} of slot {b.slot}"
         for k in [0:3] do

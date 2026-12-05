@@ -1,3 +1,5 @@
+import Solana.Wire
+
 /-!
 # The last word on a vote
 
@@ -17,7 +19,8 @@ block), 5 skip-fallback. In one slot:
 * notarize-fallback excludes final, a notarize for the same block, and a fourth block.
 
 The record of what was cast is kept from a root on: a vote for a slot before the root is refused, so
-what was forgotten can never be contradicted.
+what was forgotten can never be contradicted. After a restart the guard is the record on disk
+(`Guard.ofRecord`): every vote it holds, from its root on.
 -/
 
 namespace VoteGuard
@@ -83,5 +86,28 @@ def Guard.prune (g : Guard) (root : UInt64) : Guard := Id.run do
     if w.slot >= root then
       kept := kept.push w
   return ⟨root, kept⟩
+
+/-- `cast` with the votes of a line of a record of votes (`Voter.State.record`): its slot, its votes as
+bits (1 a block, 2 skip, 4 final, 8 a block as a fallback, 16 skip as a fallback), the block. -/
+def line (cast : Array Vote) (slot bits : UInt64) (id : ByteArray) : Array Vote := Id.run do
+  let mut out := cast
+  if bits &&& 1 != 0 then
+    out := out.push ⟨1, slot, id⟩
+  if bits &&& 2 != 0 then
+    out := out.push ⟨3, slot, ByteArray.empty⟩
+  if bits &&& 4 != 0 then
+    out := out.push ⟨2, slot, ByteArray.empty⟩
+  if bits &&& 8 != 0 then
+    out := out.push ⟨4, slot, id⟩
+  if bits &&& 16 != 0 then
+    out := out.push ⟨5, slot, ByteArray.empty⟩
+  return out
+
+/-- The guard after a restart: every vote the record holds, kept from the record's root on. -/
+def Guard.ofRecord (record : ByteArray) : Guard := Id.run do
+  let mut cast : Array Vote := Array.emptyWithCapacity 64
+  for k in [0:(record.size - 8) / 41] do
+    cast := line cast (Wire.u64 record (8 + 41 * k)) (Wire.u8 record (16 + 41 * k)) (record.extract (17 + 41 * k) (49 + 41 * k))
+  return ⟨Wire.u64 record 0, cast⟩
 
 end VoteGuard

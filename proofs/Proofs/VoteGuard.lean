@@ -16,6 +16,10 @@ import Solana.VoteGuard
 * `fallback_limit`: a notarize-fallback is let through only while fewer than three for other blocks
   of its slot are recorded, and `complete` says the record holds every vote cast in the slots from the
   root on: no validator sees from this one a fourth block voted for as a fallback.
+* `restart_refuses` and `restart_safe`: after a restart the guard is rebuilt from the record of votes
+  on disk (`Guard.ofRecord`), whatever it holds. A vote that contradicts any vote of any line of the
+  record is refused, and whatever follows, no vote let through contradicts one of the record or
+  another let through (`sent_safe`, which asks nothing of the record).
 -/
 
 namespace VoteGuard
@@ -213,20 +217,20 @@ def run (g : Guard) : List Step → Guard × List Vote
     (g2, if ok then v :: sent else sent)
   | Step.root r :: rest => run (g.prune r) rest
 
-/-- What a guard and the history of votes cast (`h`) must be to each other: no two of the history
-contradict; the record is part of the history; and every vote of the history that is not in the
-record is of a slot before the root. -/
-structure Inv (g : Guard) (h : List Vote) : Prop where
-  pairwise : ∀ v ∈ h, ∀ w ∈ h, conflicts v w = false
-  recorded : ∀ w ∈ g.cast.toList, w ∈ h
-  forgotten : ∀ w ∈ h, w ∉ g.cast.toList → w.slot < g.root
+/-- What a guard, the record it started from (`r`) and the votes let through since (`h`) must be to
+each other: no vote let through contradicts one recorded at the start or let through; the record is
+part of those; and every one of them that is not in the record is of a slot before the root. (Nothing
+is asked of the votes recorded at the start among themselves.) -/
+structure Inv (g : Guard) (r h : List Vote) : Prop where
+  pairwise : ∀ v ∈ h, ∀ w ∈ r ++ h, conflicts v w = false
+  recorded : ∀ w ∈ g.cast.toList, w ∈ r ++ h
+  forgotten : ∀ w ∈ r ++ h, w ∉ g.cast.toList → w.slot < g.root
 
-theorem inv_start (g : Guard) (hg : ∀ v ∈ g.cast.toList, ∀ w ∈ g.cast.toList, conflicts v w = false) :
-    Inv g g.cast.toList :=
-  ⟨hg, fun _ hw => hw, fun _ hw hn => absurd hw hn⟩
+theorem inv_start (g : Guard) : Inv g g.cast.toList [] :=
+  ⟨fun _ hv => absurd hv (by simp), fun _ hw => by simpa using hw, fun _ hw hn => absurd (by simpa using hw) hn⟩
 
-theorem inv_admit {g g' : Guard} {h : List Vote} {v : Vote} {ok : Bool} (hi : Inv g h) (ha : g.admit v = (g', ok)) :
-    Inv g' (if ok then h ++ [v] else h) := by
+theorem inv_admit {g g' : Guard} {r h : List Vote} {v : Vote} {ok : Bool} (hi : Inv g r h) (ha : g.admit v = (g', ok)) :
+    Inv g' r (if ok then h ++ [v] else h) := by
   cases ok with
   | false =>
     have := admit_false ha
@@ -236,7 +240,7 @@ theorem inv_admit {g g' : Guard} {h : List Vote} {v : Vote} {ok : Bool} (hi : In
     obtain ⟨hroot, hnone, hr', hcast, hmem⟩ := admit_true ha
     simp only [ite_true]
     -- v contradicts nothing in the history: what is recorded by the check, what is not by its slot
-    have hv : ∀ w ∈ h, conflicts v w = false := by
+    have hv : ∀ w ∈ r ++ h, conflicts v w = false := by
       intro w hw
       by_cases hin : w ∈ g.cast.toList
       · exact hnone w hin
@@ -249,13 +253,14 @@ theorem inv_admit {g g' : Guard} {h : List Vote} {v : Vote} {ok : Bool} (hi : In
           exact absurd (UInt64.lt_of_lt_of_le hlt hroot) (UInt64.lt_irrefl _)
     refine ⟨?_, ?_, ?_⟩
     · intro x hx y hy
-      simp only [List.mem_append, List.mem_singleton] at hx hy
-      rcases hx with hx | rfl <;> rcases hy with hy | rfl
+      rw [← List.append_assoc] at hy
+      rcases List.mem_append.mp hx with hx | hx <;> rcases List.mem_append.mp hy with hy | hy
       · exact hi.pairwise x hx y hy
-      · rw [conflicts_comm]; exact hv x hx
-      · exact hv y hy
-      · exact conflicts_self _
+      · rw [List.mem_singleton.mp hy, conflicts_comm]; exact hv x (List.mem_append_right _ hx)
+      · rw [List.mem_singleton.mp hx]; exact hv y hy
+      · rw [List.mem_singleton.mp hx, List.mem_singleton.mp hy]; exact conflicts_self _
     · intro w hw
+      rw [← List.append_assoc]
       rcases hcast with hc | hc
       · rw [hc] at hw; exact List.mem_append_left _ (hi.recorded w hw)
       · rw [hc] at hw
@@ -265,29 +270,29 @@ theorem inv_admit {g g' : Guard} {h : List Vote} {v : Vote} {ok : Bool} (hi : In
         · simp
     · intro w hw hn
       rw [hr']
-      simp only [List.mem_append, List.mem_singleton] at hw
-      rcases hw with hw | rfl
+      rw [← List.append_assoc] at hw
+      rcases List.mem_append.mp hw with hw | hw
       · exact hi.forgotten w hw (fun hc => hn (by rcases hcast with h1 | h1 <;> rw [h1] <;> simp [hc]))
-      · exact absurd hmem hn
+      · rw [List.mem_singleton.mp hw] at hn; exact absurd hmem hn
 
-theorem inv_prune {g : Guard} {h : List Vote} (hi : Inv g h) (r : UInt64) : Inv (g.prune r) h := by
-  by_cases hle : r ≤ g.root
-  · rw [prune_same g r hle]; exact hi
-  · have hlt : g.root < r := UInt64.not_le.mp hle
+theorem inv_prune {g : Guard} {r h : List Vote} (hi : Inv g r h) (x : UInt64) : Inv (g.prune x) r h := by
+  by_cases hle : x ≤ g.root
+  · rw [prune_same g x hle]; exact hi
+  · have hlt : g.root < x := UInt64.not_le.mp hle
     refine ⟨hi.pairwise, ?_, ?_⟩
     · intro w hw
-      rw [prune_cast g r hlt] at hw
+      rw [prune_cast g x hlt] at hw
       exact hi.recorded w (List.mem_filter.mp hw).1
     · intro w hw hn
       simp only [prune_root, hle, ↓reduceIte]
-      rw [prune_cast g r hlt] at hn
+      rw [prune_cast g x hlt] at hn
       by_cases hin : w ∈ g.cast.toList
-      · have : ¬ w.slot ≥ r := fun hge => hn (List.mem_filter.mpr ⟨hin, by simpa using hge⟩)
+      · have : ¬ w.slot ≥ x := fun hge => hn (List.mem_filter.mpr ⟨hin, by simpa using hge⟩)
         exact UInt64.not_le.mp this
       · exact UInt64.lt_trans (hi.forgotten w hw hin) hlt
 
-theorem inv_run (g : Guard) (h : List Vote) (steps : List Step) (hi : Inv g h) :
-    Inv (run g steps).1 (h ++ (run g steps).2) := by
+theorem inv_run (g : Guard) (r h : List Vote) (steps : List Step) (hi : Inv g r h) :
+    Inv (run g steps).1 r (h ++ (run g steps).2) := by
   induction steps generalizing g h with
   | nil => simpa [run] using hi
   | cons s rest ih =>
@@ -302,26 +307,123 @@ theorem inv_run (g : Guard) (h : List Vote) (steps : List Step) (hi : Inv g h) :
         | true =>
           have := ih g1 (h ++ [v]) (by simpa using h1)
           simpa using this
-    | root r =>
+    | root x =>
       simp only [run]
-      exact ih (g.prune r) h (inv_prune hi r)
+      exact ih (g.prune x) h (inv_prune hi x)
+
+/-- From any guard, whatever its record holds: put to it any votes, move the root any way. No vote it
+lets through contradicts one recorded at the start or one let through. -/
+theorem sent_safe (g : Guard) (steps : List Step) :
+    ∀ v ∈ (run g steps).2, ∀ w ∈ g.cast.toList ++ (run g steps).2, conflicts v w = false := by
+  have := (inv_run g g.cast.toList [] steps (inv_start g)).pairwise
+  simpa using this
 
 /-- **Safety.** Start from a record with no contradiction (an empty one, or one put back from disk);
 put to the guard any votes, move the root any way. No two of the votes recorded at the start and
 let through since contradict each other. -/
 theorem safe (g : Guard) (steps : List Step)
     (hg : ∀ v ∈ g.cast.toList, ∀ w ∈ g.cast.toList, conflicts v w = false) :
-    ∀ v ∈ g.cast.toList ++ (run g steps).2, ∀ w ∈ g.cast.toList ++ (run g steps).2, conflicts v w = false :=
-  (inv_run g g.cast.toList steps (inv_start g hg)).pairwise
+    ∀ v ∈ g.cast.toList ++ (run g steps).2, ∀ w ∈ g.cast.toList ++ (run g steps).2, conflicts v w = false := by
+  intro v hv w hw
+  rcases List.mem_append.mp hv with hv' | hv'
+  · rcases List.mem_append.mp hw with hw' | hw'
+    · exact hg v hv' w hw'
+    · rw [conflicts_comm]; exact sent_safe g steps w hw' v hv
+  · exact sent_safe g steps v hv' w hw
 
 /-- The record holds every vote cast in the slots from the root on. -/
-theorem complete (g : Guard) (steps : List Step)
-    (hg : ∀ v ∈ g.cast.toList, ∀ w ∈ g.cast.toList, conflicts v w = false) :
+theorem complete (g : Guard) (steps : List Step) :
     ∀ w ∈ g.cast.toList ++ (run g steps).2, (run g steps).1.root ≤ w.slot → w ∈ (run g steps).1.cast.toList := by
   intro w hw hge
-  have hi := inv_run g g.cast.toList steps (inv_start g hg)
+  have hi := inv_run g g.cast.toList [] steps (inv_start g)
   by_cases hin : w ∈ (run g steps).1.cast.toList
   · exact hin
-  · exact absurd hge (UInt64.not_le.mpr (hi.forgotten w hw hin))
+  · exact absurd hge (UInt64.not_le.mpr (hi.forgotten w (by simpa using hw) hin))
+
+/-! ## After a restart
+
+The guard is rebuilt from the record of votes on disk (`Guard.ofRecord`, `RunVote`): its root is the
+record's, and it holds every vote of every line of the record. `line_votes` says what a line holds;
+`restart_refuses`: a vote that contradicts any vote of the record is refused; `restart_safe`: whatever
+follows, no vote let through contradicts a vote of the record, or another let through since. -/
+
+/-- The votes line `k` of a record holds. -/
+def lineAt (record : ByteArray) (k : Nat) : List Vote :=
+  (line #[] (Wire.u64 record (8 + 41 * k)) (Wire.u8 record (16 + 41 * k)) (record.extract (17 + 41 * k) (49 + 41 * k))).toList
+
+theorem line_eq (cast : Array Vote) (slot bits : UInt64) (id : ByteArray) :
+    (line cast slot bits id).toList = cast.toList ++ (line #[] slot bits id).toList := by
+  unfold line
+  simp only [Id.run]
+  by_cases h1 : (bits &&& 1 != 0) = true <;> by_cases h2 : (bits &&& 2 != 0) = true <;>
+    by_cases h4 : (bits &&& 4 != 0) = true <;> by_cases h8 : (bits &&& 8 != 0) = true <;>
+    by_cases h16 : (bits &&& 16 != 0) = true <;> simp [h1, h2, h4, h8, h16, pure]
+
+theorem line_votes (slot bits : UInt64) (id : ByteArray) (w : Vote) :
+    w ∈ (line #[] slot bits id).toList ↔
+      (bits &&& 1 != 0 ∧ w = ⟨1, slot, id⟩) ∨ (bits &&& 2 != 0 ∧ w = ⟨3, slot, ByteArray.empty⟩) ∨
+      (bits &&& 4 != 0 ∧ w = ⟨2, slot, ByteArray.empty⟩) ∨ (bits &&& 8 != 0 ∧ w = ⟨4, slot, id⟩) ∨
+      (bits &&& 16 != 0 ∧ w = ⟨5, slot, ByteArray.empty⟩) := by
+  unfold line
+  simp only [Id.run]
+  by_cases h1 : (bits &&& 1 != 0) = true <;> by_cases h2 : (bits &&& 2 != 0) = true <;>
+    by_cases h4 : (bits &&& 4 != 0) = true <;> by_cases h8 : (bits &&& 8 != 0) = true <;>
+    by_cases h16 : (bits &&& 16 != 0) = true <;> simp [h1, h2, h4, h8, h16, pure]
+
+theorem ofRecord_loop (record : ByteArray) (l : List Nat) (acc : Array Vote) :
+    (forIn (m := Id) l acc (fun k cast => pure (ForInStep.yield (line cast (Wire.u64 record (8 + 41 * k)) (Wire.u8 record (16 + 41 * k)) (record.extract (17 + 41 * k) (49 + 41 * k)))))).toList
+      = acc.toList ++ l.flatMap (lineAt record) := by
+  induction l generalizing acc with
+  | nil => simp; rfl
+  | cons k rest ih =>
+    rw [List.forIn_cons]
+    simp only [pure, bind] at ih ⊢
+    rw [ih, line_eq]
+    simp [lineAt]
+
+theorem ofRecord_root (record : ByteArray) : (Guard.ofRecord record).root = Wire.u64 record 0 := rfl
+
+theorem ofRecord_cast (record : ByteArray) :
+    (Guard.ofRecord record).cast.toList = (List.range' 0 ((record.size - 8) / 41)).flatMap (lineAt record) := by
+  unfold Guard.ofRecord
+  simp only [Id.run]
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  have hs : ([:(record.size - 8) / 41] : Std.Legacy.Range).size = (record.size - 8) / 41 := by
+    simp [Std.Legacy.Range.size]
+  rw [hs]
+  have := ofRecord_loop record (List.range' 0 ((record.size - 8) / 41)) (Array.emptyWithCapacity 64)
+  simp only [pure, bind] at this ⊢
+  rw [this]
+  simp
+
+theorem ofRecord_holds (record : ByteArray) (k : Nat) (hk : k < (record.size - 8) / 41) (w : Vote)
+    (hw : w ∈ lineAt record k) : w ∈ (Guard.ofRecord record).cast.toList := by
+  rw [ofRecord_cast]
+  exact List.mem_flatMap.mpr ⟨k, List.mem_range'.mpr ⟨k, hk, by omega⟩, hw⟩
+
+/-- Right after a restart, a vote that contradicts any vote of any line of the record is refused. -/
+theorem restart_refuses (record : ByteArray) (k : Nat) (hk : k < (record.size - 8) / 41) (w : Vote)
+    (hw : w ∈ lineAt record k) (v : Vote) (hc : conflicts v w = true) :
+    ((Guard.ofRecord record).admit v).2 = false := by
+  cases ha : (Guard.ofRecord record).admit v with
+  | mk g' ok =>
+    cases ok with
+    | false => rfl
+    | true =>
+      have := (admit_true ha).2.1 w (ofRecord_holds record k hk w hw)
+      rw [hc] at this
+      exact absurd this (by simp)
+
+/-- **Safety across a restart.** Rebuild the guard from the record on disk, whatever it holds; put to
+it any votes, move the root any way. No vote let through contradicts a vote of any line of the
+record, or another vote let through. -/
+theorem restart_safe (record : ByteArray) (steps : List Step) :
+    ∀ v ∈ (run (Guard.ofRecord record) steps).2,
+      (∀ k, k < (record.size - 8) / 41 → ∀ w ∈ lineAt record k, conflicts v w = false) ∧
+      ∀ w ∈ (run (Guard.ofRecord record) steps).2, conflicts v w = false := by
+  intro v hv
+  have hs := sent_safe (Guard.ofRecord record) steps v hv
+  exact ⟨fun k hk w hw => hs w (List.mem_append_left _ (ofRecord_holds record k hk w hw)),
+    fun w hw => hs w (List.mem_append_right _ hw)⟩
 
 end VoteGuard
