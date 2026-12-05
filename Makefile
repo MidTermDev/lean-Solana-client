@@ -31,6 +31,18 @@ build/leansol: $(LEANC) $(LEAN_SRC)
 run: build/leansol
 	./build/leansol
 
+# The release: build/release/ gets the binary, a versioned tarball of it and the licence, and their SHA-256 sums.
+# The tarball is reproducible: the same commit gives the same bytes.
+VERSION ?= $(shell git describe --tags --always --dirty)
+R := build/release/leansol-$(VERSION)-x86_64-linux
+release: build/leansol
+	rm -rf build/release && mkdir -p $(R)
+	cp build/leansol LICENSE $(R)/
+	cp build/leansol build/release/leansol-x86_64-linux
+	tar -C build/release --sort=name --owner=0 --group=0 --numeric-owner --mode=go-w --mtime=@0 -c $(notdir $(R)) | gzip -n > $(R).tar.gz
+	rm -rf $(R)
+	cd build/release && sha256sum leansol-x86_64-linux $(notdir $(R)).tar.gz | tee SHA256SUMS
+
 test: $(LEANC)
 	tests/run.sh
 
@@ -136,4 +148,4 @@ lean-check: $(LEANC)
 clean:
 	rm -rf build
 
-.PHONY: all run test from-c verify-seed update-seed programs oracle conformance lean-check clean
+.PHONY: all run release test from-c verify-seed update-seed programs oracle conformance lean-check clean

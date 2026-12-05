@@ -34,6 +34,7 @@ jobs:
           ! nm build/leanc-c | grep ' U '
           CC=clang make -B build/leanc-c
           make verify-seed
+      - run: make release
 
   lean-check:
     name: official Lean agrees
@@ -44,6 +45,11 @@ jobs:
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4  # lake build then rebuilds only what changed
+        with:
+          path: .lake
+          key: lake-${{ hashFiles('lean-toolchain') }}-${{ github.sha }}
+          restore-keys: lake-${{ hashFiles('lean-toolchain') }}-
       - run: make
       - run: make lean-check
 

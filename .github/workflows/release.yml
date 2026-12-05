@@ -16,17 +16,13 @@ jobs:
       - run: make
       - run: make test
       - name: package
-        run: |
-          mkdir dist
-          cp build/leansol dist/leansol-x86_64-linux
-          (cd dist && sha256sum leansol-x86_64-linux > SHA256SUMS)
-          cat dist/SHA256SUMS
+        run: make release VERSION="$GITHUB_REF_NAME"
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<NOTES
-          A single static binary for Linux on x86-64. No dependencies, nothing to install:
+          A single static binary for Linux on x86-64 (also as leansol-${GITHUB_REF_NAME}-x86_64-linux.tar.gz, with the licence). No dependencies, nothing to install:
 
               curl -LO https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/leansol-x86_64-linux
               chmod +x leansol-x86_64-linux
@@ -34,7 +30,7 @@ jobs:
 
           The build is reproducible: \`make && sha256sum build/leansol\` on this tag prints the hash below.
 
-              $(cat dist/SHA256SUMS)
+          $(sed 's/^/    /' build/release/SHA256SUMS)
           NOTES
-          gh release create "$GITHUB_REF_NAME" dist/leansol-x86_64-linux dist/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" build/release/* \
             --title "$GITHUB_REF_NAME" --notes-file notes.md

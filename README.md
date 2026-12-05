@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
+  <a href="#install">Install</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#the-lean-you-can-write">The Lean subset</a> ·
   <a href="#checked-against-the-real-lean">Verification</a> ·
@@ -59,7 +59,7 @@ It **executes the chain**: from a snapshot of mainnet it runs block after block 
 
 **What it is not, yet:** a validator that votes. It executes and verifies; its voting side (`leansol vote`, see [Speak to validators](#speak-to-validators)) runs in shadow, saying what it would vote, until its vote account has stake; it makes the blocks of its leader slots, with the transactions sent to it over QUIC (see [Leading](#leading)). See [Limits and roadmap](#limits-and-roadmap) for exactly where the line is.
 
-## Quick start
+## Install
 
 **Just run it.** Every release ships the client as a single 1.2 MB static binary (Linux, x86-64):
 
@@ -69,14 +69,19 @@ chmod +x leansol-x86_64-linux
 ./leansol-x86_64-linux        # joins mainnet-beta gossip
 ```
 
-**Or build it.** You need Linux on x86-64 and `make`. No C compiler, no Lean installation, nothing else:
+**Or build it.** You need Linux on x86-64, git and GNU make. No C compiler, no Lean installation, nothing else:
 
 ```sh
 git clone https://github.com/MidTermDev/lean-Solana-client
 cd lean-Solana-client
-make              # Lean source in, ELF out: about 40 milliseconds
+make              # Lean source in, ELF out: build/leansol
+make test         # the test suite: every test compiled by leanc and checked against its expected output
 ./build/leansol   # joins mainnet-beta gossip
 ```
+
+Optional extras: `make lean-check` needs [elan](https://github.com/leanprover/elan) (it fetches Lean 4.36.0), `make
+oracle` needs Rust (cargo), `make verify-seed` a C compiler. `make release` packs `build/leansol` into
+`build/release/` as a versioned tarball with SHA-256 sums.
 
 Within a few seconds you should see nodes pouring in. `ctrl-c` quits. `--cluster testnet` and `--cluster devnet` work the same way.
 
