@@ -77,6 +77,25 @@ build/leanc-debug: $(SRC)
 	$(CC) -std=gnu11 -g -O0 -Wall -Wextra -Wno-unused-parameter -DLEANC_HOSTED -fsanitize=address,undefined \
 		-fno-builtin -o $@ leanc/*.c
 
+# ---- the compiler in Lean (leanc/Leanc: a port in progress, checked against the C compiler) ----
+
+LEANC_SRC := $(wildcard leanc/Leanc/*.lean leanc/native/*.lean) rt/Rt.lean
+SELF := -I rt -I leanc/native -I leanc
+
+# The Lean compiler, compiled by the checked-in (C) compiler; then by itself.
+build/leanc-l1: $(SEED) $(LEANC_SRC)
+	@mkdir -p build
+	$(SEED) $(SELF) -o $@ leanc/native/LeancMain.lean
+build/leanc-l2: build/leanc-l1
+	build/leanc-l1 $(SELF) -o $@ leanc/native/LeancMain.lean
+
+# Once it compiles itself: it reproduces itself, and it compiles the client to the seed's bytes.
+verify-lean: build/leanc-l2
+	cmp build/leanc-l1 build/leanc-l2
+	build/leanc-l1 $(INCLUDE) -o build/leansol.from-lean client/Main.lean
+	$(SEED) $(INCLUDE) -o build/leansol.from-seed client/Main.lean
+	cmp build/leansol.from-lean build/leansol.from-seed
+
 # ---- optional: on-chain programs --------------------------------------------
 #
 # tests/programs/ holds sBPF programs used as test inputs: programs written
@@ -143,9 +162,11 @@ conformance: build/conformance
 # and re-run the tests under it. Needs `lake` (https://lean-lang.org).
 lean-check: $(LEANC)
 	lake build
+	lake env lean leanc/native/LeancHost.lean
+	lake env lean leanc/native/LeancMain.lean
 	tests/run.sh --oracle
 
 clean:
 	rm -rf build
 
-.PHONY: all run release test from-c verify-seed update-seed programs oracle conformance lean-check clean
+.PHONY: all run release test from-c verify-seed update-seed verify-lean programs oracle conformance lean-check clean

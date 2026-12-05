@@ -6,7 +6,7 @@
 # leanc alone. This exists so every line of Lean in the repo can be checked
 # by the reference implementation.
 name = "lean-solana-client"
-defaultTargets = ["Rt", "Lib", "Client", "Proofs", "Conformance"]
+defaultTargets = ["Rt", "Lib", "Client", "Proofs", "Conformance", "Leanc", "LeancHost"]
 
 [[lean_lib]]
 name = "Rt"
@@ -34,3 +34,20 @@ globs = ["Proofs.+"]
 name = "Conformance"
 srcDir = "conformance"
 roots = ["Conformance", "Image"]
+
+# The compiler in Lean (leanc/Leanc), as official Lean builds it: with the host of leanc/official. leanc
+# itself takes the host of leanc/native, which `make lean-check` checks file by file.
+[[lean_lib]]
+name = "Leanc"
+srcDir = "leanc"
+globs = ["Leanc.+"]
+
+[[lean_lib]]
+name = "LeancHost"
+srcDir = "leanc/official"
+roots = ["LeancHost"]
+
+[[lean_exe]]
+name = "leanc-official"
+srcDir = "leanc/official"
+root = "LeancOfficial"
