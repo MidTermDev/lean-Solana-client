@@ -68,6 +68,8 @@ def usage : String :=
   "  --workers N    run the transactions of each block on N processes, each as soon as those it depends on\n" ++
   "                 are kept (default 0: here, one after another)\n" ++
   "  --lines        print one line per transaction: its outcome, fee, compute units and balances\n" ++
+  "  --results      print each transaction's outcome, fee and compute units (with --workers, in the order\n" ++
+  "                 kept)\n" ++
   "  --follow       after a block whose hash differs, continue from the block's own hash\n" ++
   "  --timing       say where each block's time went\n" ++
   "  --interpret    run every program with the interpreter, none as machine code\n" ++
@@ -863,6 +865,8 @@ structure Options where
   choose : Bool
   /-- where a stop is said, with its reason (`stopAt`; "" for nowhere) -/
   stopFile : String
+  /-- print each transaction's outcome (in the order they are kept, which with workers is not the block's) -/
+  results : Bool
 
 def addressOf (book : Array (ByteArray × UInt64)) (id : ByteArray) : UInt64 := Id.run do
   for x in book do
@@ -1665,6 +1669,8 @@ def step (base : World) (c : Chain) (w : Waiting) (o : Options) (firstBlock : Bo
       return ⟨c, s!"transaction {t}: a worker did not hold an account it was to hold", 0, 0, Array.emptyWithCapacity 0, noStream, drained, ""⟩
     -- (the machine as it is now: programs were registered while others were sent out)
     let receipt := if answered.size != 0 then Parallel.receiptOf answered { bank with machine := machine } else bank.process tx false
+    if o.results then
+      IO.println s!"result {slot} {t} {receipt.charged} {receipt.fee} {receipt.units} {if receipt.error == "" then "-" else receipt.error}"
     if judge && invalid == "" then
       if !receipt.charged then
         invalid := s!"transaction {t} cannot be committed ({receipt.error})"
@@ -2232,6 +2238,7 @@ def main : IO Unit := do
   let mut identityFile := ""
   let mut shadow : UInt64 := 0
   let mut transactions := ""
+  let mut results := false
   let mut i := 2
   while i < args.size do
     let a := RunProgram.part args i
@@ -2252,6 +2259,9 @@ def main : IO Unit := do
       i := i + 1
     else if a == "--resume" then
       resume := true
+      i := i + 1
+    else if a == "--results" then
+      results := true
       i := i + 1
     else if a == "--help" then
       IO.print usage
@@ -2501,7 +2511,7 @@ def main : IO Unit := do
   let mut invalid : UInt64 := 0
   let mut signers : Alpenglow.Signers := Alpenglow.signers 0 (Array.emptyWithCapacity 0)
   let mut certified : UInt64 := 0
-  let o : Options := ⟨live, lines, timing, follow, trace, traceSlot, cap, shadow != 0 || identityFile != "", false, stopFile⟩
+  let o : Options := ⟨live, lines, timing, follow, trace, traceSlot, cap, shadow != 0 || identityFile != "", false, stopFile, results⟩
   -- ---- leading: the key, the schedule (who leads each slot), the epoch's nodes in turbine order and
   -- where they take shreds; the next block to make, on which chain, after which set of shreds, and when
   let leadSeed ← if identityFile != "" then Sys.readFile identityFile 64 else pure (Sha256.hash "a shadow leader".toUTF8)

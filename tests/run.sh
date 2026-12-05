@@ -24,7 +24,7 @@ fail=0
 for src in tests/*.lean; do
   name=$(basename "$src" .lean)
   bin=build/tests/$name
-  if ! $LEANC $PROVEN -I rt -I lib -o "$bin" "$src" 2> build/tests/$name.err; then
+  if ! $LEANC $PROVEN -I rt -I lib -I client -o "$bin" "$src" 2> build/tests/$name.err; then
     echo "FAIL  $name (does not compile)"; cat build/tests/$name.err; fail=$((fail + 1)); continue
   fi
   "$bin" > build/tests/$name.out 2> build/tests/$name.stderr
