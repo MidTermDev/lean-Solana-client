@@ -83,11 +83,11 @@
 
 <header class="nav" id="nav">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Lean Client home"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span class="sub">VERIFY</span></a>
+    <a class="brand" href="/" aria-label="Lean Client home: Verify"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span class="sub">VERIFY</span></a>
     <!-- shared nav -->
     <nav class="links" aria-label="Main">
       <a class="link" href="/docs">Docs</a>
-      <a class="link" href="/#node">Node</a>
+      <a class="link wide" href="/#node">Node</a>
       <a class="link wide" href="/verify">Verify</a>
       <a class="link" href="https://amm.leanclient.app">AMM <span aria-hidden="true">↗</span></a>
     </nav>
@@ -104,7 +104,7 @@
   <div class="wrap hero">
     <div class="hero-grid">
       <div>
-        <span class="hello tag"><i></i>verified builds · Solana programs in Lean</span>
+        <span class="hello tag"><i></i>Lean Client · verified builds · Solana programs in Lean</span>
         <h1>Verified, for programs written in Lean.</h1>
         <p class="lede">A public verifier, run by OtterSec, reports a program as <b>verified</b> when its public source rebuilds into
           exactly the bytes on chain. On its own, that verifier only builds Rust. <b>Lean Verify</b> lets it rebuild programs
@@ -130,9 +130,12 @@
   <section class="paper" id="how">
     <div class="wrap">
       <div class="head">
-        <div><span class="tag">01 · how</span><h2>Three steps to the mark.</h2></div>
+        <div><span class="tag">01 · how</span><h2>Three steps to a verified build.</h2></div>
         <p class="intro">From your program's repository, with Docker. There is one image today, for Lean 4.36.0 on linux/amd64. It
-          holds that release of Lean, downloaded from its GitHub release and checked against its SHA-256.</p>
+          holds that release of Lean, downloaded from its GitHub release and checked against its SHA-256.<br>
+          <a href="https://github.com/MidTermDev/lean-Solana-client#verify-your-lean-program">The full guide</a> ·
+          <a href="https://github.com/MidTermDev/lean-Solana-client/pkgs/container/lean-verify">the image</a> ·
+          <a href="/docs#verify">Lean Verify in the docs</a></p>
       </div>
       <div class="cmd alias"><pre>alias lean-verify='docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/build" ghcr.io/midtermdev/lean-verify:4.36.0'</pre><button class="copy" type="button">Copy</button></div>
       <div class="grid">
@@ -209,7 +212,7 @@ solana-verify remote submit-job …</pre></div>
         <div class="card">
           <span class="tag">not an audit</span>
           <h3>What it does not say</h3>
-          <p>The mark says nothing about whether the code is right. Proofs say what their statements say; read which ones a program
+          <p>A verified build says nothing about whether the code is right. Proofs say what their statements say; read which ones a program
             has, and what they leave out.</p>
         </div>
       </div>
@@ -233,7 +236,7 @@ solana-verify remote submit-job …</pre></div>
     <nav aria-label="Apps">
       <span class="tag">Apps</span>
       <a href="https://amm.leanclient.app">Lean AMM <span aria-hidden="true">↗</span></a>
-      <a href="/stake">lSOL stake pool <span aria-hidden="true">↗</span></a>
+      <a href="https://amm.leanclient.app/stake"><span style="font-family: var(--mono)">lSOL</span> stake pool <span aria-hidden="true">↗</span></a>
     </nav>
     <nav aria-label="Code">
       <span class="tag">Code</span>
@@ -273,7 +276,7 @@ for (const b of document.querySelectorAll(".copy")) {
 const isAddress = (s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
 const repoLink = (r) => {
   const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/tree\/([0-9a-f]{40})$/.exec(r.repo_url || "");
-  return m ? `<a href="${esc(r.repo_url)}">${esc(m[1])} @ ${m[2].slice(0, 7)}</a>` : r.repo_url ? `<a href="${esc(r.repo_url)}">${esc(r.repo_url)}</a>` : "–";
+  return m ? `<a href="${esc(r.repo_url)}">${esc(m[1])} @ ${m[2].slice(0, 7)}</a>` : /^https:\/\//.test(r.repo_url || "") ? `<a href="${esc(r.repo_url)}">${esc(r.repo_url)}</a>` : r.repo_url ? esc(r.repo_url) : "–";
 };
 const when = (t) => t ? new Date(t + "Z").toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "–";
 async function status(addr) {

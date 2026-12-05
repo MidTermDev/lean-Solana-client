@@ -115,6 +115,7 @@
 
   @media (max-width: 1060px) {
     .part { grid-template-columns: 1fr; gap: 36px; }
+    .text { max-width: 720px; }
     .side { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
     .g3 { grid-template-columns: 1fr; }
   }
@@ -155,11 +156,11 @@
 
 <header class="nav" id="nav">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Lean Client home"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span class="sub">DOCS</span></a>
+    <a class="brand" href="/" aria-label="Lean Client home: Docs"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span class="sub">DOCS</span></a>
     <!-- shared nav -->
     <nav class="links" aria-label="Main">
       <a class="link" href="/docs">Docs</a>
-      <a class="link" href="/#node">Node</a>
+      <a class="link wide" href="/#node">Node</a>
       <a class="link wide" href="/verify">Verify</a>
       <a class="link" href="https://amm.leanclient.app">AMM <span aria-hidden="true">↗</span></a>
     </nav>
@@ -240,16 +241,11 @@
             <td data-l="open it"><a href="/verify">leanclient.app/verify</a></td>
             <td data-l="licence">MIT</td>
           </tr>
-          <tr>
-            <th scope="row"><a href="#data">This site</a></th>
-            <td>these pages and the public node's open data</td>
-            <td></td>
-            <td data-l="repository"><a href="https://github.com/MidTermDev/lean-Solana-client/tree/main/web">lean-Solana-client, <code>web/</code></a></td>
-            <td data-l="open it"><a href="/programs">executor profile</a></td>
-            <td data-l="licence">MIT</td>
-          </tr>
         </tbody>
       </table>
+      <p class="aside">This site's source is in <a href="https://github.com/MidTermDev/lean-Solana-client/tree/main/web">lean-Solana-client,
+        <code>web/</code></a>; the executor profile is at <a href="/programs">/programs</a>, and the node's open data is
+        <a href="#data">below</a>.</p>
       <p class="aside">Built on the work of others: <a href="https://lean-lang.org">Lean 4</a>, and
         <a href="https://github.com/aeyakovenko/lean-svm">lean-svm</a>, Anatoly Yakovenko's compiler from Lean to Solana programs,
         which the kit and Lean AMM build on.</p>
@@ -307,7 +303,7 @@
         <div class="side">
           <div class="card px">
             <span class="tag">start</span>
-            <p><b>1. Build it and watch the network.</b> Needs Linux x86-64, git and make. No C compiler and no Lean
+            <p><b>1. Build it and watch the network.</b> Needs Linux x86&#8209;64, git and make. No C compiler and no Lean
               installation.</p>
             <div class="cmd"><code><span>git clone https://github.com/MidTermDev/lean-Solana-client</span><span>cd lean-Solana-client</span><span>make &amp;&amp; make test</span><span>./build/leansol</span></code></div>
             <p>It joins mainnet's gossip and shows a dashboard. Outbound traffic only.</p>
@@ -325,7 +321,7 @@
               <li><a href="https://github.com/MidTermDev/lean-Solana-client#what-is-proven-about-it"><b>What is proven about it</b><span>README</span></a></li>
               <li><a href="https://github.com/MidTermDev/lean-Solana-client/tree/main/proofs/Proofs"><b>The vote theorems</b><span>proofs/Proofs/</span></a></li>
               <li><a href="https://github.com/MidTermDev/lean-Solana-client#limits-and-roadmap"><b>Limits</b><span>README</span></a></li>
-              <li><a href="https://github.com/MidTermDev/lean-Solana-client/releases"><b>Releases</b><span>GitHub</span></a></li>
+              <li><a href="https://github.com/MidTermDev/lean-Solana-client#checked-against-the-shared-conformance-fixtures"><b>Compared with Agave</b><span>README</span></a></li>
             </ul>
           </div>
         </div>
@@ -345,19 +341,17 @@
       <div class="part">
         <div class="text">
           <p><code>leanc</code> is our own compiler. (Lean itself ships an unrelated tool of the same name.) It turns a small,
-            deliberately simple subset of Lean&nbsp;4 into a single Linux program for x86-64. It writes the machine code
+            deliberately simple subset of Lean&nbsp;4 into a single Linux program for x86&#8209;64. It writes the machine code
             itself: no C is generated, and no assembler or linker is run. It builds the validator. It does not build on-chain
             programs: the kit and Lean AMM use lean-svm for those. A copy of the compiler is checked into the repository, so
-            building the validator needs only git and make. You can build the compiler from its source instead
-            (<code>make from-c</code>); CI checks on every push that both give identical output. Builds are reproducible: a
-            released binary and your own build of the same tag have the same SHA-256.</p>
+            building the validator needs only git and make.</p>
           <p><b>What is proven.</b> Nothing about the compiler itself. Its part in the validator's proofs: the build refuses an
             array access written without a proof that it stays in bounds, and leaves out the check that the proof makes
             unnecessary, so a proven check costs nothing when the program runs. Lean's kernel checks those proofs in CI, with
             the official Lean toolchain. Number overflow is ruled out by the compiler's own prover, which is tested, not
             proven.</p>
-          <p><b>What is tested, not proven.</b> That the compiler translates Lean faithfully. Its output on the test programs
-            is compared with the official Lean toolchain's on every commit.</p>
+          <p><b>What is tested, not proven.</b> That the compiler translates Lean faithfully. Its output on its test programs,
+            except four that use raw system calls, is compared with the official Lean toolchain's on every commit.</p>
           <p><b>Where it stands.</b> The compiler is written in C today. We are rewriting it in Lean, so that it can compile
             itself: that rewrite is <b>in progress</b>. Until it is done, the C compiler is the one in use.</p>
         </div>
@@ -366,8 +360,9 @@
             <span class="tag">start</span>
             <div class="cmd" style="margin-top: 0"><code><span>git clone https://github.com/MidTermDev/lean-Solana-client &amp;&amp; cd lean-Solana-client &amp;&amp; make</span><span>./build/leanc -I rt -o hello hello.lean &amp;&amp; ./hello</span></code></div>
             <p>The first line builds the validator with the checked-in compiler. The second compiles a program of your own, a
-              <code>hello.lean</code> that you write. The compiler accepts a subset of Lean&nbsp;4 and makes programs for Linux
-              x86-64 only; the README lists what you can write.</p>
+              <code>hello.lean</code> that you write (<a href="https://github.com/MidTermDev/lean-Solana-client#compile-your-own-lean">the README
+              has one to copy</a>). The compiler accepts a subset of Lean&nbsp;4 and makes programs for Linux
+              x86&#8209;64 only; the README lists what you can write.</p>
           </div>
           <div class="card px">
             <span class="tag">links</span>
@@ -392,7 +387,7 @@
     <div class="wrap">
       <div class="head">
         <div><span class="tag">03 · developer kit</span><h2 id="kit-h">Lean Solana Kit</h2></div>
-        <p class="status"><b>Usable today.</b> Tested on Linux x86-64.</p>
+        <p class="status"><b>Usable today.</b> Tested on Linux x86&#8209;64.</p>
       </div>
       <div class="part">
         <div class="text">
@@ -412,13 +407,13 @@
             programs, most loops, or every Kit block. Then <code>lsk prove</code> says <code>NOT PROVEN</code>, and the program
             is tested in LiteSVM, a local test runtime built from Agave's code.</p>
           <p><b>Where it stands.</b> New: first released in December 2026. It builds on lean-svm, Anatoly Yakovenko's
-            Lean-to-sBPF compiler; that compiler is his work, not ours. Proofs are not an audit.</p>
+            compiler from Lean to Solana programs; that compiler is his work, not ours. Proofs are not an audit.</p>
         </div>
         <div class="side">
           <div class="card px">
             <span class="tag">start</span>
             <div class="cmd" style="margin-top: 0"><code><span>curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none</span><span>git clone --branch v0.1.3 https://github.com/MidTermDev/lean-solana-kit</span><span>export PATH="$HOME/.elan/bin:$PWD/lean-solana-kit/bin:$PATH"</span><span>lsk new hello &amp;&amp; cd hello &amp;&amp; lsk test &amp;&amp; lsk prove</span></code></div>
-            <p>Needs Linux x86-64, git, curl, Node.js and Rust. About five minutes the first time; it ends with
+            <p>Needs Linux x86&#8209;64, git, curl, Node.js and Rust. About five minutes the first time; it ends with
               <code>bytecode: PROVEN</code>. The starter is a counter, with a proof of what a successful add does. You install
               the kit by cloning the tag. There is no package: the packages named <code>lsk</code> on npm and crates.io are
               not ours.</p>
@@ -458,14 +453,15 @@
           <p><b>What is proven.</b> Two things. The arithmetic: a swap never lowers the product of the pool's reserves, a
             deposit pays for its shares, and a withdrawal is paid no more than its shares are worth. And the compiled bytes: a
             run of the proven build's bytecode that finishes returns what the Lean source returns and leaves the same account
-            data, assuming that calls to other programs behave as stated. That proof was written by hand, with the kit's
+            data, assuming that inputs are laid out as the loader lays them out and that calls to other programs behave as
+            stated. That proof was written by hand, with the kit's
             description of Solana's bytecode, not by the kit's automatic prover.</p>
           <p><b>What is tested, not proven.</b> What each whole instruction does with accounts: covered by tests, not yet by a
             theorem that says it. The app and its backend are ordinary software.</p>
           <p><b>Where it stands.</b> The proof is about one build. On 5 December 2026 that was the build on chain, and
             OtterSec's verifier reported it as matching the public source; the <a href="/verify">Verify page</a> shows its
             answer now. After an upgrade, the proof says nothing about the new build until that build is proven.</p>
-          <p><b>lSOL.</b> The app's Stake view uses lSOL, a standard SPL stake pool. It is not Lean code and no proof covers
+          <p><b><span style="font-family: var(--mono)">lSOL</span>.</b> The app's Stake view uses <span style="font-family: var(--mono)">lSOL</span>, a standard SPL stake pool. It is not Lean code and no proof covers
             it. It delegates to the validator's vote account; the <a href="/#node">public node's panel</a> shows whether that
             validator is voting.</p>
         </div>
@@ -482,7 +478,7 @@
             <span class="tag">links</span>
             <ul class="links">
               <li><a href="https://amm.leanclient.app"><b>The app</b><span>amm.leanclient.app</span></a></li>
-              <li><a href="https://amm.leanclient.app/stake"><b>Stake view (lSOL)</b><span>amm.leanclient.app/stake</span></a></li>
+              <li><a href="https://amm.leanclient.app/stake"><b>Stake view (<code style="color: inherit">lSOL</code>)</b><span>amm.leanclient.app/stake</span></a></li>
               <li><a href="https://github.com/MidTermDev/lean-amm"><b>Repository</b><span>lean-amm</span></a></li>
               <li><a href="https://github.com/MidTermDev/lean-amm/blob/main/LeanAmm/Math.lean"><b>The proven formulas</b><span>LeanAmm/Math.lean</span></a></li>
               <li><a href="https://github.com/MidTermDev/lean-amm/blob/main/AmmSpec/Amm/AmmFinal.lean"><b>Bytecode against source</b><span>AmmSpec/Amm/AmmFinal.lean</span></a></li>
@@ -508,11 +504,7 @@
           <p>When you deploy a program on Solana, people can see only its compiled bytes. A public verifier, run by OtterSec,
             rebuilds a program from its public repository and reports whether the result is exactly the bytes on chain. That
             verifier rebuilds programs inside a Docker image and expects a Rust build. Lean Verify is an image in which that
-            build step runs your Lean build instead, with the official Lean release (4.36.0, the only version offered today).
-            Its source is one Dockerfile and one shell script. You use it in three commands. <code>init</code> records how
-            your program builds. <code>check</code> builds it, compares it with the program on chain, and prints the two
-            commands that publish the result. You run those yourself, with the standard <code>solana-verify</code> tool and
-            the key of the program's upgrade authority.</p>
+            build step runs your Lean build instead, with the official Lean release (4.36.0, the only version offered today).</p>
           <p><b>What is proven.</b> Nothing: Lean Verify is not a proof tool. A verified build says one thing: the public
             source builds to the bytes on chain. It is not an audit. If your build runs <code>lake build</code>, the theorems
             in the modules it builds are checked before anything is compiled.</p>
@@ -525,7 +517,9 @@
             <span class="tag">start</span>
             <p>From your program's repository:</p>
             <div class="cmd"><code><span>alias lean-verify='docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/build" ghcr.io/midtermdev/lean-verify:4.36.0'</span><span>lean-verify init &lt;name&gt; '&lt;your build command&gt;'</span><span>lean-verify check &lt;PROGRAM ADDRESS&gt;</span></code></div>
-            <p>Needs Docker. Publishing also needs the solana-verify tool and the program's upgrade authority. In a kit
+            <p><code>init</code> records how your program builds. <code>check</code> builds it, compares it with the program on
+              chain, and prints the two commands that publish the result. Needs Docker. Publishing also needs the
+              solana-verify tool and the program's upgrade authority. In a kit
               project, <code>lsk verify &lt;PROGRAM&gt;</code> prints these steps; you run them.</p>
           </div>
           <div class="card px">
@@ -584,7 +578,7 @@
     <nav aria-label="Apps">
       <span class="tag">Apps</span>
       <a href="https://amm.leanclient.app">Lean AMM <span aria-hidden="true">↗</span></a>
-      <a href="/stake">lSOL stake pool <span aria-hidden="true">↗</span></a>
+      <a href="https://amm.leanclient.app/stake"><span style="font-family: var(--mono)">lSOL</span> stake pool <span aria-hidden="true">↗</span></a>
     </nav>
     <nav aria-label="Code">
       <span class="tag">Code</span>

@@ -3,7 +3,7 @@
 <h1 align="center">Lean Client</h1>
 
 <p align="center">
-  <b>The validator client and its compiler.</b><br>
+  <b>The validator client, its compiler, and Lean Verify.</b><br>
   <b>An open-source Solana validator client written in Lean 4,<br>
   where every array access is proven in bounds by Lean's kernel before it ships.</b><br>
   Compiled by its own zero-dependency Lean&nbsp;→&nbsp;machine-code compiler, with processes that talk over nothing but shared memory and a raw futex.
@@ -61,7 +61,7 @@ And since toly then published [lean-svm](https://github.com/aeyakovenko/lean-svm
 
 ## What it does
 
-`leansol` is a **gossip client**: the kind of node Solana calls a *spy*. Run it and it will
+Run with no arguments, `leansol` is a **gossip client**, the kind of node Solana calls a *spy*. Run it and it will
 
 1. resolve an entrypoint with its own DNS resolver and ask it for the cluster's shred version,
 2. generate an identity, bind a UDP socket and start sending signed pull requests,
@@ -234,7 +234,7 @@ The node behind [leanclient.app](https://leanclient.app) is this binary under sy
 leansol --plain --identity identity.key --port 8001 --tiles 2 --fanout 3 --metrics 0.0.0.0:9184
 ```
 
-[`deploy/leansol.service`](deploy/leansol.service) is the unit file, and [`web/`](web/) is the site: one static page and one small proxy function that fetches `/summary.json` from the node and lets a CDN cache it, so any number of visitors costs the node one request every couple of seconds. Responses carry `Cache-Control` and CORS headers for that purpose.
+[`deploy/leansol.service`](deploy/leansol.service) is the unit file, and [`web/`](web/) is the site: its pages, and two small functions, one of which fetches `/summary.json` from the node and lets a CDN cache it, so any number of visitors costs the node one request every couple of seconds. Responses carry `Cache-Control` and CORS headers for that purpose.
 
 Like everything else here, the server is Lean: `socket`, `listen`, `accept` by syscall number, an HTTP request parser of a dozen lines, and a tile of its own that reads the shared pages without disturbing the others.
 
@@ -508,9 +508,9 @@ Under Alpenglow a block is final when validators holding four fifths of the stak
 
 A check takes about 19 ms. The report of [`tests/bls.lean`](tests/bls.lean) (points, hashes, signatures alone and added up, the thresholds) is reproduced line for line by blstrs, the library the validators use (`make oracle`); the 600 blocks of the test set carry 599 real certificates, all of which hold, and with one bit of one bitmap flipped the replay stops at that block.
 
-**Features from the chain.** New rules ship switched off and are switched on for everyone in the first block of an epoch, once their feature account exists. [`lib/Solana/Features.lean`](lib/Solana/Features.lean) lists the 35 features Agave 4.4.1 knows that mainnet has not switched on (the other 255 are on, and their rules are simply this client's). The executor reads from their accounts which are on, and the first block of an epoch turns on any that are waiting exactly as Agave does: it writes the account, then changes rent (four of them), inflation (two) or creates the zk token program (one). Three system calls, how deep programs may call one another and the zk token program follow the set. Five rules are not written yet (block revenue sharing, `sol_big_mod_exp`, account addresses in a program's input, no rewards for inert stake, sizing a program's data on upgrade): if the chain turns one on, the executor names it and stops, rather than go on to a bank hash that differs. The rules for inflation agree bit for bit with Agave's formula; [`tests/features.lean`](tests/features.lean) covers the rest.
+**Features from the chain.** New rules ship switched off and are switched on for everyone in the first block of an epoch, once their feature account exists. [`lib/Solana/Features.lean`](lib/Solana/Features.lean) lists the 35 features Agave 4.4.1 knows that mainnet has not switched on (the other 255 are on, and their rules are simply this client's). The executor reads from their accounts which are on, and the first block of an epoch turns on any that are waiting exactly as Agave does: it writes the account, then changes rent (four of them), inflation (two) or creates the zk token program (one). Three system calls, how deep programs may call one another and the zk token program follow the set. One listed rule is not written yet (block revenue sharing): if the chain turns it on, the executor names it and stops, rather than go on to a bank hash that differs. The rules for inflation agree bit for bit with Agave's formula; [`tests/features.lean`](tests/features.lean) covers the rest.
 
-**What is still missing.** The log of changes only grows (8.5 GB over the first 170,000 slots), so a store wants reloading from a snapshot now and then.
+**What is still missing.** The log of changes grows (8.5 GB over the first 170,000 slots); `leansol replay --compact`, run with the executor stopped, keeps only the latest record of each account.
 
 ### Leading
 
@@ -539,7 +539,7 @@ slot 475808956: led again from its 1108 transactions and the previous block's, m
 
 Over 400 blocks, every third made again: all 134 came out valid, each executed as made gave the bank hash its footer states, none took a transaction already processed, and 89,507 of their 89,537 own transactions went in. The other 30 were refused because fee order ran them before what they depend on, for instance before the transaction that creates their fee payer. With half arriving during the block, all that came before its time was up went in.
 
-**What is still missing.** The status cache starts with the executor, so a block takes transactions only once 151 blocks have been executed. Footers carry no certificate that a block is final (which earns nothing), and a reward certificate is left out whole if one vote among its signatures is false, since votes are checked as a sum. A window is not given up when a later one becomes ready. With 2 SOL of stake the schedule gives this node no slots (about one window in two thousand epochs), so its blocks are also made in shadow, every fifth window, to keep the path tested.
+**What is still missing.** The status cache starts with the executor, so a block takes transactions only once 151 blocks have been executed. Footers carry no certificate that a block is final (which earns nothing), and a reward certificate is left out whole if one vote among its signatures is false, since votes are checked as a sum. A window is not given up when a later one becomes ready. The public node has not yet been in a leader schedule. While at the tip it also made its blocks in shadow, every fifth window, to keep the path tested.
 
 ## Speak to validators
 
@@ -974,7 +974,7 @@ Four syscalls, start to finish. There is no dynamic loader, no libc initialisati
 **Lean Verify** gives programs written in Lean the "verified" mark that Solscan and the Solana Explorer show for
 programs whose source is public ([leanclient.app/verify](https://leanclient.app/verify)).
 
-That mark comes from [solana-verify](https://github.com/Ellipsis-Labs/solana-verifiable-build): OtterSec's verifier
+That mark comes from [solana-verify](https://github.com/solana-foundation/solana-verifiable-build): OtterSec's verifier
 rebuilds a program from its repository in a Docker image and compares the result with the bytes on chain. It only
 knows how to build Rust: it runs `cargo build-sbf`. The Lean Verify image (`ghcr.io/midtermdev/lean-verify:<Lean
 version>`, built from [`verify/`](verify)) holds the official Lean toolchain and answers `cargo build-sbf` with your
@@ -992,7 +992,7 @@ git add verify && git commit -m "Lean Verify" && git push
 
 `init` writes `verify/`: the build command (`build.sh`) and the two Cargo files solana-verify looks for, with no
 Rust in them. When `check` finds the program on chain is this build, it prints the two commands that publish it,
-for the [solana-verify CLI](https://github.com/Ellipsis-Labs/solana-verifiable-build) and the program's upgrade
+for the [solana-verify CLI](https://github.com/solana-foundation/solana-verifiable-build) and the program's upgrade
 authority: the first records the build on chain (a few thousandths of a SOL of rent), the second asks OtterSec's
 verifier to repeat it. A minute or two later the program shows as verified; `lean-verify status <PROGRAM>` says
 what the verifier says. [Lean AMM](https://github.com/MidTermDev/lean-amm) is verified this way.
@@ -1339,7 +1339,7 @@ lib/
   Encoding/         hex, Base58, Base64, Zstandard decompression, tar
 client/           the tiles, the dashboard, the JSON/Prometheus export, main
 proofs/           theorems about the vote service's code, checked by Lean's kernel: safety, liveness, DoS
-web/              the public site for a running node (static page + one proxy function)
+web/              the site leanclient.app: its pages and two small functions
 verify/           Lean Verify: the image in which solana-verify builds Lean programs (Solscan's "verified")
 deploy/           a systemd unit for a long-running node
 tests/            programs + outputs produced by official Lean
@@ -1362,8 +1362,8 @@ Being straightforward about what this is:
 
 - **A small validator.** It verifies gossip; it receives and verifies every block; it holds mainnet's state as of a snapshot, verified account by account; and from there it [executes the chain](#execute-the-chain), block by block, to the bank hashes mainnet's leaders signed, through the turn of an epoch. It has [voted](#speak-to-validators) on mainnet, second votes included. [Block production](#leading) is written and tested on mainnet blocks; the public node has not yet had a leader slot.
 - **It stops when it does not know.** Mainnet uses things no test set holds: a dozen of them stopped the executor in its first 47,000 blocks, five more in the next 250,000, and there will be more (and one feature the chain may turn on, block revenue shared with stakers, is not written yet: should it come, the executor names it and stops, and says so where the node and the site show its status). It stops at the first final block whose bank hash differs, with the state as last saved, rather than carry on wrong.
-- **The executor is not part of the node yet.** The node saves verified blocks (`--spool`) and the executor is a second process reading them; transactions reach it from the node through a ring in shared memory. Its log of changes only grows.
-- **Translated programs are kept.** A program's machine code stays in memory for as long as the process runs: about 35 bytes for each sBPF instruction, more than half a gigabyte over 600 blocks. Nothing is evicted yet.
+- **The executor is not part of the node yet.** The node saves verified blocks (`--spool`) and the executor is a second process reading them; transactions reach it from the node through a ring in shared memory. Its log of changes grows; `leansol replay --compact`, run with the executor stopped, keeps only the latest record of each account.
+- **Translated programs are kept within a budget.** A program's machine code takes about 35 bytes for each sBPF instruction; it is kept within 256 MB, and code that runs least is given back and translated again if needed.
 - **Gossip is listen-only.** It answers pings but does not serve pull requests or push records to others. (Shreds and repair are two-way: see [Verify blocks](#verify-blocks).)
 - **A simple store.** Records are remembered by hash, up to 400,000; when that fills (every several minutes on mainnet) the hash set is flushed and refilled rather than aged out record by record. The node table survives the flush.
 - **x86-64 Linux only.** The code generator and the syscall numbers are specific to it.
@@ -1390,7 +1390,7 @@ Write them with [lean-svm](https://github.com/aeyakovenko/lean-svm), and run the
 Both. The client is written in Lean 4, the language of the theorem prover, and the result is also small: one static binary.
 
 **Is there really no C toolchain involved?**
-Not in building or running anything here: `make` uses the checked-in `leanc` binary, which compiles Lean straight to an ELF. The compiler's *source* is C, so changing the compiler itself needs a C compiler (`make from-c`). The remaining step is for `leanc` to be written in Lean and compile itself; its subset is not there yet.
+Not in building or running anything here: `make` uses the checked-in `leanc` binary, which compiles Lean straight to an ELF. The compiler's *source* is C, so changing the compiler itself needs a C compiler (`make from-c`). A rewrite of `leanc` in Lean, so that it compiles itself, is in progress.
 
 **Does anything here use the official Lean compiler or its runtime?**
 No. `make` never touches them. The official toolchain is used only as an independent checker (`make lean-check`), and is optional.

@@ -104,8 +104,8 @@
   /* commands: one line, with a copy button */
   .cmd { margin-top: 20px; display: flex; align-items: stretch; background: var(--paper-2); min-width: 0; }
   .paper .cmd { background: var(--paper); }
-  .cmd code { flex: 1; padding: 12px 14px; font-size: 13px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
-  .cmd code::before { content: "$ "; color: var(--ink-3); }
+  .cmd code { flex: 1; padding: 12px 14px; font-size: 13px; color: var(--ink); white-space: pre-wrap; overflow-x: auto; min-width: 0; }
+  .cmd code span::before { content: "$ "; color: var(--ink-3); }
   .copy { border: 0; background: transparent; color: var(--ink-3); cursor: pointer; padding: 0 14px; font-family: var(--pixel); font-size: 11px;
     text-transform: uppercase; letter-spacing: .06em; border-left: 1px solid var(--paper-3); }
   .copy:hover { color: var(--accent); }
@@ -193,13 +193,18 @@
     .g3, .val { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .val { grid-auto-flow: dense; }
     .g3 > .part:last-child { grid-column: 1 / -1; }
+    .cmd { flex-direction: column; }
+    .cmd .copy { height: 34px; align-self: flex-end; }
     .limits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .claim { grid-template-columns: 150px minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
+  }
+  @media (max-width: 900px) {
+    #node .g2, .support { grid-template-columns: 1fr; }
   }
   @media (max-width: 660px) {
     body { font-size: 16px; }
     .hero { padding-top: 32px; }
-    .mark-big { max-width: 150px; }
+    .mark-big { display: none; }
     .g2, .g3, .val, .limits, .support { grid-template-columns: 1fr; }
     .span2 { grid-column: auto; }
     .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -232,7 +237,7 @@
     <!-- shared nav -->
     <nav class="links" aria-label="Main">
       <a class="link" href="/docs">Docs</a>
-      <a class="link" href="/#node">Node</a>
+      <a class="link wide" href="/#node">Node</a>
       <a class="link wide" href="/verify">Verify</a>
       <a class="link" href="https://amm.leanclient.app">AMM <span aria-hidden="true">↗</span></a>
     </nav>
@@ -250,12 +255,12 @@
   <div class="wrap hero">
     <div class="hero-grid">
       <div>
-        <span class="hello tag"><i></i>open source · Solana · Lean 4</span>
+        <span class="hello tag"><i></i>open source · Solana · Lean&nbsp;4</span>
         <h1>Solana software that comes with proofs.</h1>
         <p class="lede"><b>Lean Client</b> is open-source software for Solana, built around Lean&nbsp;4, a language in which
           code can carry proofs that a machine checks. It began as a validator client and is now five parts: the validator,
-          the compiler that builds it, a kit for writing on-chain programs, an exchange live on mainnet, and a tool for
-          verified builds. All of it is new. Each part says what is proven and what is only tested.</p>
+          the compiler that builds it, Lean Solana Kit for writing on-chain programs, Lean AMM, an exchange live on
+          mainnet, and Lean Verify for verified builds. All of it is new. Each part says what is proven and what is only tested.</p>
         <div class="cta">
           <a class="btn solid" href="#parts">See the five parts
             <svg class="down" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M0 3h5v1H0zM3 1h1v1H3zM4 2h1v1H4zM4 4h1v1H4zM3 5h1v1H3zM5 3h1v1H5z"/></svg></a>
@@ -269,7 +274,7 @@
     </div>
 
     <div class="strip px" role="group" aria-label="Numbers from the public node">
-      <div class="who"><b>Public node · <span id="h-cluster">mainnet</span></b>
+      <div class="who"><b>The validator's public node · <span id="h-cluster">mainnet</span></b>
         <span class="state tag" id="state" role="status" aria-live="polite"><i></i><span id="state-text">connecting</span></span></div>
       <div><span class="lab">nodes in gossip</span><span class="val" id="h-nodes">—</span></div>
       <div><span class="lab">chain tip</span><span class="val" id="h-tip">—</span></div>
@@ -307,7 +312,7 @@
           <span class="tag">compiler</span>
           <h3>The compiler</h3>
           <p>Our own compiler, <code>leanc</code>. It turns a subset of Lean&nbsp;4 straight into a Linux program, and it
-            builds the validator. It does not build on-chain programs: the kit and Lean AMM use lean-svm for that.</p>
+            builds the validator. It does not build on-chain programs: those are built with another compiler, lean-svm (see below).</p>
           <p class="status"><span><b>Usable today.</b> Written in C today; a rewrite in Lean is <b>in progress</b>.</span></p>
           <p class="links"><a href="/docs#compiler">Compiler docs <span aria-hidden="true">→</span></a>
             <a href="https://github.com/MidTermDev/lean-Solana-client/tree/main/leanc">Source <span aria-hidden="true">↗</span></a></p>
@@ -321,7 +326,7 @@
           <h3>Lean Solana Kit</h3>
           <p>For writing your own Solana programs in Lean. Building blocks that come with theorems, and a command,
             <code>lsk</code>, that makes a new program, builds it, tests it and checks its proofs.</p>
-          <p class="status"><span><b>Usable today.</b> Tested on Linux x86-64.</span></p>
+          <p class="status"><span><b>Usable today.</b> Tested on Linux x86&#8209;64.</span></p>
           <p class="links"><a href="/docs#kit">Kit docs <span aria-hidden="true">→</span></a>
             <a href="https://github.com/MidTermDev/lean-solana-kit">Source <span aria-hidden="true">↗</span></a></p>
         </article>
@@ -333,7 +338,8 @@
           <p class="status is-live"><span><b>Live</b> on mainnet. Not audited by a security firm. Its deployer can upgrade
             the program.</span></p>
           <p class="links"><a href="https://amm.leanclient.app">Open the app <span aria-hidden="true">↗</span></a>
-            <a href="/docs#amm">AMM docs <span aria-hidden="true">→</span></a></p>
+            <a href="/docs#amm">AMM docs <span aria-hidden="true">→</span></a>
+            <a href="https://github.com/MidTermDev/lean-amm">Source <span aria-hidden="true">↗</span></a></p>
         </article>
         <article class="card px lift part">
           <span class="tag">verified builds</span>
@@ -343,7 +349,8 @@
             an audit.</p>
           <p class="status"><span><b>Usable today.</b> One Lean version so far, 4.36.0.</span></p>
           <p class="links"><a href="/verify">Open Lean Verify <span aria-hidden="true">→</span></a>
-            <a href="/docs#verify">Verify docs <span aria-hidden="true">→</span></a></p>
+            <a href="/docs#verify">Verify docs <span aria-hidden="true">→</span></a>
+            <a href="https://github.com/MidTermDev/lean-Solana-client/tree/main/verify">Source <span aria-hidden="true">↗</span></a></p>
         </article>
       </div>
 
@@ -362,9 +369,7 @@
       <div class="head">
         <div><span class="tag">02 · the public node</span><h2 id="node-h">One node, in public, on mainnet.</h2></div>
         <p class="intro">We run one node in public so anyone can watch the validator work, also when it is behind or stopped.
-          These numbers are what it is doing right now. The validator card says whether it is voting. The executor card says
-          how far the part that runs every block again has got. What the node knows of the network comes from records it
-          verified itself; its stake is as mainnet's public RPC reports it.</p>
+          These numbers are what it is doing right now.</p>
       </div>
       <div class="grid g2">
         <div class="card px">
@@ -392,6 +397,8 @@
 
       <details class="all">
         <summary>All of the node's numbers</summary>
+        <p class="under" style="margin: 0 0 20px">What the node knows of the network comes from records it verified itself; its stake is as mainnet's
+          public RPC reports it.</p>
         <div class="val">
           <div class="card px wide">
             <span class="tag">votes</span>
@@ -473,8 +480,8 @@
           <h3>The compiler</h3>
           <div><span class="tag lab">proven</span><p>Nothing about the compiler itself. Its part in the validator's proofs:
             the build refuses an array access written without a proof, and Lean checks those proofs on every commit.</p></div>
-          <div><span class="tag lab">tested, not proven</span><p>That it translates Lean faithfully. Its output on the test
-            programs is compared with the official Lean toolchain's on every commit.</p></div>
+          <div><span class="tag lab">tested, not proven</span><p>That it translates Lean faithfully. Its output on most of its
+            test programs is compared with the official Lean toolchain's on every commit.</p></div>
         </div>
         <div class="claim">
           <h3>Lean Solana Kit</h3>
@@ -487,10 +494,10 @@
           <h3>Lean AMM</h3>
           <div><span class="tag lab">proven</span><p>Its formulas: a swap never lowers the product of the pool's reserves, a
             deposit pays for its shares, a withdrawal is paid no more than its shares are worth. And its compiled bytes: one
-            build of the program behaves as its Lean source does, on every run that finishes, under stated assumptions about
-            calls to other programs. That proof was written by hand. On 5 December 2026 that build was the one on
+            build of the program behaves as its Lean source does, on every run that finishes, under stated assumptions, chiefly
+            about calls to other programs. On 5 December 2026 that build was the one on
             mainnet.</p></div>
-          <div><span class="tag lab">tested, not proven</span><p>What each whole instruction does with accounts. The app and
+          <div><span class="tag lab">tested, not proven</span><p>What each whole operation (a swap, a deposit, a launch) does with accounts. The app and
             its backend are ordinary software. Not audited by a security firm. Its deployer can upgrade the program, and the
             proof says nothing about a new build.</p></div>
         </div>
@@ -512,7 +519,7 @@
           can also fall behind without stopping. While stopped or behind, it does not vote usefully.</p></div>
         <div><h3>No audit</h3><p>No security audit of any part has been published. Proofs and verified builds are not an
           audit.</p></div>
-        <div><h3>Linux on x86-64</h3><p>The validator and the compiler run on Linux x86-64 only. The kit is tested there
+        <div><h3>Linux on x86&#8209;64</h3><p>The validator and the compiler run on Linux x86&#8209;64 only. The kit is tested there
           only.</p></div>
       </div>
       <p class="onward"><a href="/docs">The details, part by part <span aria-hidden="true">→</span></a></p>
@@ -536,12 +543,14 @@
           <p>Swap, open a pool or launch a token. Your own wallet signs every transaction. Not audited by a security firm.</p>
           <p class="go"><a class="btn solid" href="https://amm.leanclient.app">Open Lean AMM <span aria-hidden="true">↗</span></a></p></div>
         <div class="card px start"><span class="tag">build</span><h3>Write a program</h3>
-          <p>Lean Solana Kit: four lines to a proven starter program, about five minutes the first time. Linux x86-64.</p>
+          <p>Lean Solana Kit: four lines to a proven starter program, about five minutes the first time. Linux x86&#8209;64.</p>
           <p class="go"><a class="btn solid" href="/docs#kit">Start with the kit <span aria-hidden="true">→</span></a></p></div>
         <div class="card px start"><span class="tag">run</span><h3>Run the validator</h3>
-          <p>Needs Linux x86-64, git and make. It joins mainnet's gossip and shows what it sees. Executing the chain and
+          <p>Needs Linux x86&#8209;64, git and make. It joins mainnet's gossip and shows what it sees. Executing the chain and
             voting take more; the docs say what.</p>
-          <div class="cmd"><code>git clone https://github.com/MidTermDev/lean-Solana-client &amp;&amp; cd lean-Solana-client &amp;&amp; make &amp;&amp; ./build/leansol</code></div>
+          <div class="cmd"><code><span>git clone https://github.com/<wbr>MidTermDev/<wbr>lean-Solana-client</span>
+<span>cd lean-Solana-client</span>
+<span>make &amp;&amp; ./build/leansol</span></code></div>
           <p class="go"><a href="/docs#validator">Validator docs <span aria-hidden="true">→</span></a></p></div>
       </div>
       <div class="card px support" id="support" style="margin-top: 20px">
@@ -571,7 +580,7 @@
     <nav aria-label="Apps">
       <span class="tag">Apps</span>
       <a href="https://amm.leanclient.app">Lean AMM <span aria-hidden="true">↗</span></a>
-      <a href="/stake">lSOL stake pool <span aria-hidden="true">↗</span></a>
+      <a href="https://amm.leanclient.app/stake"><span style="font-family: var(--mono)">lSOL</span> stake pool <span aria-hidden="true">↗</span></a>
     </nav>
     <nav aria-label="Code">
       <span class="tag">Code</span>
@@ -768,7 +777,7 @@ async function tick() {
     if (d.vote) {
       const v = d.vote, slots = v.agreed + v.other + v.skipped;
       const record = `of ${fmt(slots)} slots it chose the very block mainnet made final ${fmt(v.agreed)} times, ` +
-        `voted to skip ${fmt(v.skipped)} whose block reached it too late, and chose another block ${fmt(v.other)} times`;
+        `${v.sending ? 'voted' : 'would have voted'} to skip ${fmt(v.skipped)} whose block reached it too late, and chose another block ${fmt(v.other)} times`;
       const links = `onnected to ${fmt(v.connected)} of ${fmt(v.peers)} validators, ${fmt(v.inward)} connected to it; ` +
         `${fmt(v.cast)} votes cast, ${fmt(v.heard)} heard. Over ${span(v.forMs / 1000)}, ${record}.`;
       const [lead, rest] = !v.sending ? ['Not sending.', ` Following the chain as it would vote, for ${span(v.forMs / 1000)}: ${record}.`]
