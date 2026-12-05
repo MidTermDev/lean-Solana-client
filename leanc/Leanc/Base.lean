@@ -184,7 +184,8 @@ def Names.intern (nm : Names) (b : ByteArray) : Names × Nat :=   -- C: util.c 1
       if slots[i]! == 0 then
         break
       i := (i + 1) &&& (slots.size - 1)
-    return (⟨bytes ++ b, offs.push (bytes.size + b.size), slots.set! i (id + 1)⟩, id)
+    let stop := bytes.size + b.size   -- read before `bytes` is handed on: a later use would make the append a copy
+    return (⟨bytes ++ b, offs.push stop, slots.set! i (id + 1)⟩, id)
 
 /-- The text of a name; of name 0, nothing. -/
 def Names.get (nm : Names) (id : Name) : ByteArray :=
