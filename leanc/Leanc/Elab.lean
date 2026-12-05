@@ -965,8 +965,8 @@ partial def elabForIn (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do   -- C: ela
   let (p, loop) := p.addExpr { lp with a := cond, b := lb, c := ic }
   let (p, l6) := p.mkLocal vc n
   let (p, size) := p.mkOp (if bytes then .baSize else .arrSize) T.nat n 1 l6 0 0
-  let (p, zero) := p.mkInt 0 T.nat n
-  let (p, r) := p.mkLet vi zero loop n
+  let (p, z) := p.mkInt 0 T.nat n
+  let (p, r) := p.mkLet vi z loop n
   let (p, r) := p.mkLet vn size r n
   return p.mkLet vc coll r n
 
