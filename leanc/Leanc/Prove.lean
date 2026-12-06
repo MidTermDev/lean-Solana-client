@@ -70,6 +70,7 @@ def Pv.join (pv0 : Pv) (p : Prog) (e : Nat) (c vb vc : Array UInt64) (vs : Array
     let mut jl := x
     if !Lin.eq x 0 y 0 then
       if isBool then
+        -- C order: c, then x, then y (left to right, as gcc and clang evaluate the compound literal)
         let (q, ac) := pv.atomOf c
         let (q2, ax) := q.atomOf x
         let (q3, ay) := q2.atomOf y
@@ -706,6 +707,7 @@ partial def Pv.runUpdate (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt6
     if Lin.isNo v then
       return (pv, v)
     -- B3: field_check (prove.c 1204)
+    -- C order: out, then the value (left to right, as gcc and clang evaluate the compound literal)
     let (q2, ao) := pv.atomOf out
     let (q3, av) := q2.atomOf v
     let (q4, u) := q3.term A.upd x.fields[i]!.toUInt64 0 #[ao, av] Array.empty Lin.inf

@@ -635,6 +635,7 @@ def Pv.arithMul (pv0 : Pv) (p : Prog) (e : Nat) (t : Nat) (nat : Bool) (max : UI
   let fits := ua != Lin.inf && (if isMul then ub != Lin.inf else I64.lt ub 62) && I64.mulOk ua k && I64.le (ua * k) max
   let pv := if nat then pv.mark p e fits else pv
   let (pv, x) := pv.binTerm p t op a b
+  -- C fault: the bound may come from this path's facts but is stored on the shared atom (B2)
   let pv := if fits && pv.created then pv.tset x 6 (ua * k) else pv
   (pv, Lin.atom x)
 
