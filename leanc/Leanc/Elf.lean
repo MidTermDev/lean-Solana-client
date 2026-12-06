@@ -64,7 +64,6 @@ def Gen.program (p : Prog) (lv : LiveOut) (pr : ProveOut) (o : Options) (mainFn 
   let mut emitted := ByteArray.empty
   for _ in [0:p.work.size] do
     emitted := emitted.push 0
-  --T let mut serial := 0
   for i in [0:p.work.size] do
     let f := p.work[i]!
     if !Elf.isInline p f then
@@ -72,14 +71,10 @@ def Gen.program (p : Prog) (lv : LiveOut) (pr : ProveOut) (o : Options) (mainFn 
       let fn := p.funcs[f]!
       let (q, l) := g.fnLabelOf f
       g ← (q.place l).body p fn.body fn.vars lv.fnMoved[f]! fn.ptypes.size 0
-      --T if (← Dbg.on "regs".toUTF8) then Dbg.out (g.regsText serial)
-      --T serial := serial + 1
   for gl in p.gwork do
     let x := p.globals[gl]!
     let l := g.globalLabel[x.index]!
     g ← (g.place l).body p x.init x.vars lv.glMoved[gl]! 0 gl
-    --T if (← Dbg.on "regs".toUTF8) then Dbg.out (g.regsText serial)
-    --T serial := serial + 1
   let mut again := true
   while again do
     again := false
@@ -91,8 +86,6 @@ def Gen.program (p : Prog) (lv : LiveOut) (pr : ProveOut) (o : Options) (mainFn 
         again := true
         let fn := p.funcs[f]!
         g ← (g.place l).body p fn.body fn.vars lv.fnMoved[f]! fn.ptypes.size 0
-        --T if (← Dbg.on "regs".toUTF8) then Dbg.out (g.regsText serial)
-        --T serial := serial + 1
   let mut k := 0
   while k < g.dropQueue.size do   -- the queue grows while it is walked
     let t := g.dropQueue[k]!

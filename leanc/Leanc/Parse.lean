@@ -67,7 +67,6 @@ def Ps.lexAt (s : Ps) (buf : ByteArray) (start stop line0 col0 : Nat) : IO (Ps �
   let lo := lex names file buf start stop line0 col0
   if lo.err.size != 0 then
     fatalAt (lo.names.get file) lo.errLine lo.errCol lo.err
-  --T Dbg.tokens lo file line0 col0
   let ⟨nm, toks, _e, _l, _c⟩ := lo
   return (⟨nodes, nm, pos, file, ns, opens⟩, toks)
 

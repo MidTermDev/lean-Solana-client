@@ -975,22 +975,6 @@ end
 
 -- ---------------------------------------------------------------- bodies (gen.c 1777-1811)
 
-/-- The `regs` trace line of the body just generated (harness/EXPORT.md 6); written by a trace line. -/
-def Gen.regsText (g : Gen) (serial : Nat) : ByteArray := Id.run do
-  let mut nkept := 0
-  for r in g.reg do
-    if r != 0 then
-      nkept := nkept + 1
-  let mut b := Bytes.dec ((Bytes.dec ((Bytes.dec ((Bytes.dec "b ".toUTF8 serial).push 32) g.vars.size).push 32) nkept).push 32) g.nslots
-  b := b.push 10
-  for i in [0:g.vars.size] do
-    let v := g.vars[i]!
-    b := Bytes.dec (b ++ "u ".toUTF8) i
-    b := Bytes.dec (b.push 32) (if v.isParam then v.slot else g.slot[i]!)
-    b := Bytes.dec ((Bytes.dec (b.push 32) g.reg[i]!.toNat).push 32) g.uses[i]!.toNat
-    b := (Bytes.dec (b.push 32) (Bytes.get0 g.moved i).toNat).push 10
-  return b
-
 /-- One function or one constant's initialiser (`store`: the constant, 0 = none). The caller's values of
 the registers the body keeps go to the first frame slots; the panic stubs follow `ret`. -/
 def Gen.body (g0 : Gen) (p : Prog) (body : Nat) (vars : Array Var) (moved0 : ByteArray) (nparams : Nat) (store : Nat) : IO Gen := do   -- C: gen.c 1777-1811

@@ -774,11 +774,6 @@ partial def Prove.clear (p : Prog) (s0 : ByteArray) (e : Nat) : ByteArray := Id.
     s := Prove.clear p s arm.body
   return s
 
-/-- The debug build's `ptrace:PREFIX`: on for a walk of a function or constant so named. -/
-def Pv.trStart (pv0 : Pv) (on : Bool) (pre : ByteArray) (name : ByteArray) : Pv :=
-  let pv := { pv0 with trOn := on && Bytes.starts name pre }
-  pv.trLine (("w ".toUTF8 ++ name).push 10)
-
 /-- One walk of a function's body (`f`) or of a constant's initialiser (`g`). -/
 def Pv.walk (pv0 : Pv) (p : Prog) (f : Nat) (body : Nat) (vars : Array Var) (g : Nat) : IO Pv := do   -- C: prove.c 1269-1286
   let top := if p.exprs[body]!.kind == EK.block then body else 0
@@ -789,8 +784,6 @@ def Pv.walk (pv0 : Pv) (p : Prog) (f : Nat) (body : Nat) (vars : Array Var) (g :
   let pv1 := { pv1 with nfacts := 0, dead := 0, asp := 0, vars := vars, cur := cur, curf := f, curg := g, top := top }
   let pv1 := { pv1 with walkId := pv1.walkId + 1 }
   let mut pv ← pv1.alloc (vars.size + 1)
-  --T:pt let l ← Dbg.list
-  --T:pt pv := pv.trStart (Dbg.find l "ptrace:".toUTF8 true != 0) (Dbg.value l "ptrace:".toUTF8) (p.names.get (if f != 0 then p.funcs[f]!.name else p.globals[g]!.name))
   let np := if f != 0 then p.funcs[f]!.ptypes.size else 0
   pv ← pv.alloc (np + 1)
   let mut pm : Array UInt64 := Array.replicate ((np + 1) * 18) (0 : UInt64)
@@ -812,8 +805,6 @@ def Pv.walk (pv0 : Pv) (p : Prog) (f : Nat) (body : Nat) (vars : Array Var) (g :
   pv := q
   if !Lin.isNo out && top == 0 then
     pv := pv.leave p out
-  --T:pt Dbg.out pv.tr
-  --T:pt pv := { pv with tr := ByteArray.empty }
   return pv
 
 def Prove.cat (a0 : Array UInt64) (b : Array UInt64) : Array UInt64 := Id.run do
@@ -1059,7 +1050,6 @@ def Prove.rounds (pv0 : Pv) (p : Prog) : IO (Pv × Nat × Nat) := do
       if pv.ctw f 14 != 0 && pre == pv.ctw f 7 && sum == pv.ctw f 8 && kept == pv.ctw f 13 then
         continue
       pv := ((pv.ctset f 11 (pv.kl.size).toUInt64).ctset f 12 0).ctset f 13 0
-      --T if (← Dbg.on "walks".toUTF8) then Dbg.out (Bytes.dec ("walk round=".toUTF8) nrounds ++ (if pv.strict then " strict=1 ".toUTF8 else " strict=0 ".toUTF8) ++ p.names.get fn.name ++ "\n".toUTF8)
       pv ← pv.walk p f fn.body fn.vars 0
       nwalks := nwalks + 1
       pv := ((pv.ctset f 14 1).ctset f 7 pre).ctset f 8 sum
@@ -1098,7 +1088,6 @@ def Prove.run (p : Prog) (o : Options) : IO ProveOut := do   -- C: prove.c 1371-
     pv := q
     nwalks := w
     nrounds := r
-  --T if (← Dbg.on "walks".toUTF8) then Dbg.out (Bytes.dec (Bytes.dec "== walks total=".toUTF8 nwalks ++ " rounds=".toUTF8) nrounds ++ "\n".toUTF8)
   if o.verbose && o.whole then
     let b := Bytes.dec (Bytes.dec "leanc: prover: ".toUTF8 nwalks ++ " walks of ".toUTF8) p.work.size
     LeancHost.err (Bytes.dec (b ++ " functions in ".toUTF8) nrounds ++ " rounds\n".toUTF8)

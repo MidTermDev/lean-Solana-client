@@ -73,8 +73,6 @@ structure Pv where
   nlp : Nat
   cands : Array UInt64     -- 25 words a candidate: kind v u+1 live exits konst raised, then its base
   ncand : Nat
-  tr : ByteArray           -- the debug build's trace (ptrace); the product never writes it
-  trOn : Bool
   whole : Bool             -- the whole-program prover (C: opt_whole); the fields below are its own
   strict : Bool            -- every claim is held to every caller and return (C: strict)
   bumps : UInt64           -- claims changed so far
@@ -94,7 +92,7 @@ def Pv.init (nexprs nfuncs : Nat) (whole : Bool) : Pv :=
   ⟨Array.empty, Array.replicate 4096 (0 : UInt64), Array.empty, Array.empty, Array.empty, Array.empty, 0,
    Array.empty, 0, Array.replicate Lin.bufWords (0 : UInt64), Array.replicate Lin.bufWords (0 : UInt64),
    Array.empty, 0, 0, Array.empty, Array.empty, false, false, Live.zeros nexprs, 0, 0, 0, 0, Array.empty, 0,
-   Array.empty, 0, ByteArray.empty, false, whole, false, 0, 0, Array.empty, Array.empty,
+   Array.empty, 0, whole, false, 0, 0, Array.empty, Array.empty,
    Array.replicate 8 (0 : UInt64), Array.replicate 1024 (0 : UInt64), Array.replicate (nfuncs * 15) (0 : UInt64),
    Array.empty, Array.empty, Array.empty⟩
 
@@ -157,34 +155,6 @@ def Pv.lset (pv0 : Pv) (fr : Nat) (w : Nat) (v : Nat) : Pv :=
   { pv with lps := a.set! (fr * 5 + w) v }
 
 -- ---------------------------------------------------------------- the debug build's trace (EXPORT.md 6)
-def Pv.trForm (b : ByteArray) (l : Array UInt64) : ByteArray := Id.run do
-  let mut o := Bytes.dec ((Bytes.dec (b.push 32) l[0]!.toNat).push 32) l[1]!.toNat
-  for j in [0:Lin.len l 0] do
-    o := Bytes.dec ((Bytes.dec (o.push 32) l[2 + j]!.toNat).push 32) l[10 + j]!.toNat
-  return o
-
-def Pv.trLine (pv0 : Pv) (b : ByteArray) : Pv :=
-  if !pv0.trOn then pv0
-  else
-    let t := pv0.tr
-    let pv := { pv0 with tr := ByteArray.empty }
-    { pv with tr := t ++ b }
-
-def Pv.trAtom (pv : Pv) (t : UInt64) : Pv := Id.run do
-  if !pv.trOn then
-    return pv
-  let mut b := Bytes.dec ("a ".toUTF8) t.toNat
-  for w in [0:3] do
-    b := Bytes.dec (b.push 32) (if w == 2 then pv.tw t 6 else pv.tw t w).toNat
-  b := Bytes.dec (b.push 32) (pv.tw t 3).toNat
-  for i in [0:(pv.tw t 3).toNat] do
-    b := Bytes.dec (b.push 32) (pv.arg t i).toNat
-  if pv.tw t 0 == A.lin then
-    b := Pv.trForm b (Lin.get pv.lins (pv.tw t 5).toNat)
-  else
-    b := b ++ " 0 0".toUTF8
-  return pv.trLine (b.push 10)
-
 -- ---------------------------------------------------------------- atoms (prove.c 149-231)
 /-- The atom of this key: the one made before or a new one (`created`); an A_FRESH atom is always new.
 `lin`: the form of an A_LIN atom, empty for any other kind. -/
@@ -243,7 +213,6 @@ def Pv.term (pv0 : Pv) (kind num ptr : UInt64) (args : Array UInt64) (lin : Arra
       l2 := l2.push w
   let b2 := if kind != A.fresh then bk.set! b id else bk
   pv := { pv with terms := t2, pool := p2, lins := l2, buckets := b2, created := true }
-  --T:pt pv := pv.trAtom id
   return (pv, id)
 
 /-- A row that holds of the atom just made, wherever it is met. -/
@@ -309,9 +278,6 @@ partial def Pv.sizeOf (pv0 : Pv) (p : Prog) (a : UInt64) : Pv × Array UInt64 :=
     (pv, Lin.atom s)
 
 -- ---------------------------------------------------------------- facts (prove.c 233-255)
-def Pv.trFact (pv : Pv) (i : Nat) (l : Array UInt64) : Pv :=
-  if pv.trOn then pv.trLine ((Pv.trForm (Bytes.dec "f ".toUTF8 i) l).push 10) else pv
-
 def Pv.fact (pv0 : Pv) (l : Array UInt64) : Pv := Id.run do   -- C: prove.c 234-244
   let n := Lin.len l 0
   let mut pv := pv0
@@ -334,7 +300,6 @@ def Pv.fact (pv0 : Pv) (l : Array UInt64) : Pv := Id.run do   -- C: prove.c 234-
     ls2 := ls2.set! (i * 8 + j) ts2[o]!
     ts2 := ts2.set! o (i * 8 + j + 1).toUInt64
   pv := { pv with facts := Lin.put fs i l, links := ls2, terms := ts2, nfacts := i + 1 }
-  --T:pt pv := pv.trFact i l
   return pv
 
 /-- `a <= b + c`, when it can be written. -/
@@ -452,9 +417,6 @@ def Pv.refute (pv0 : Pv) (n : Nat) : Pv × Bool :=
   let (ok, x, y) := Lin.refute a b n
   ({ pv with r0 := x, r1 := y }, ok)
 
-def Pv.trProve (pv : Pv) (v : Bool) (goal : Array UInt64) : Pv :=
-  if pv.trOn then pv.trLine ((Pv.trForm (if v then "p 1".toUTF8 else "p 0".toUTF8) goal).push 10) else pv
-
 /-- Whether `goal >= 0` on every path that reaches here. -/
 def Pv.prove (pv0 : Pv) (goal : Array UInt64) : Pv × Bool := Id.run do   -- C: prove.c 365-371
   let mut pv := pv0
@@ -473,7 +435,6 @@ def Pv.prove (pv0 : Pv) (goal : Array UInt64) : Pv × Bool := Id.run do   -- C: 
       let (q2, ok) := q.refute n
       pv := q2
       v := ok
-  --T:pt pv := pv.trProve v goal
   return (pv, v)
 
 /-- `a <= b + c` on every path that reaches here. -/
@@ -568,7 +529,6 @@ def Pv.mark (pv : Pv) (p : Prog) (e : Nat) (ok : Bool) : Pv :=   -- C: prove.c 6
   else
     let v : UInt8 := if !ok then 2 else if pv.safe[e]! == 2 then 2 else 1
     let pv := pv.setSafe e v
-    --T:pt let pv := pv.trLine ((Bytes.dec (Bytes.dec "k ".toUTF8 p.exprs[e]!.line ++ (if ok then " 1 ".toUTF8 else " 0 ".toUTF8)) v.toNat).push 10)
     pv
 
 -- ---------------------------------------------------------------- contracts, kept fields (prove.c 426-591)
