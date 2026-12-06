@@ -75,13 +75,28 @@ structure Pv where
   ncand : Nat
   tr : ByteArray           -- the debug build's trace (ptrace); the product never writes it
   trOn : Bool
+  whole : Bool             -- the whole-program prover (C: opt_whole); the fields below are its own
+  strict : Bool            -- every claim is held to every caller and return (C: strict)
+  bumps : UInt64           -- claims changed so far
+  walkId : UInt64          -- walks so far, of functions and constants
+  pm : Array UInt64        -- the parameters' measures, then the result's: a form each
+  cl : Array UInt64        -- 13 words a claim: kind n slot0..2 k0..2 c live set level tries
+  kp : Array UInt64        -- 8 words a kept row (row 0 unused): t tag field n ver stamp next claim
+  kb : Array UInt64        -- 1024 chains through `next` of the kept rows
+  ct : Array UInt64        -- 15 words a function: has preAt npre postAt npost preVer postVer
+                           -- seenPre seenSum callAt ncall keptAt nkept seenKept walked
+  calls : Array UInt64     -- the callee lists, one stretch a function
+  kl : Array UInt64        -- the kept lists of the last walks, one stretch a function
+  opened : Array UInt64    -- types whose values also come from outside the program
   deriving Inhabited
 
-def Pv.init (nexprs : Nat) : Pv :=
+def Pv.init (nexprs nfuncs : Nat) (whole : Bool) : Pv :=
   ⟨Array.empty, Array.replicate 4096 (0 : UInt64), Array.empty, Array.empty, Array.empty, Array.empty, 0,
    Array.empty, 0, Array.replicate Lin.bufWords (0 : UInt64), Array.replicate Lin.bufWords (0 : UInt64),
    Array.empty, 0, 0, Array.empty, Array.empty, false, false, Live.zeros nexprs, 0, 0, 0, 0, Array.empty, 0,
-   Array.empty, 0, ByteArray.empty, false⟩
+   Array.empty, 0, ByteArray.empty, false, whole, false, 0, 0, Array.empty, Array.empty,
+   Array.replicate 8 (0 : UInt64), Array.replicate 1024 (0 : UInt64), Array.replicate (nfuncs * 15) (0 : UInt64),
+   Array.empty, Array.empty, Array.empty⟩
 
 def Pv.tw (pv : Pv) (t : UInt64) (w : Nat) : UInt64 := pv.terms[t.toNat * 12 + w]!
 
@@ -105,6 +120,27 @@ def Pv.setSafe (pv0 : Pv) (e : Nat) (v : UInt8) : Pv :=
   let a := pv0.safe
   let pv := { pv0 with safe := ByteArray.empty }
   { pv with safe := a.set! e v }
+
+def Pv.clw (pv : Pv) (i : Nat) (w : Nat) : UInt64 := pv.cl[i * 13 + w]!
+
+def Pv.clset (pv0 : Pv) (i : Nat) (w : Nat) (v : UInt64) : Pv :=
+  let a := pv0.cl
+  let pv := { pv0 with cl := Array.empty }
+  { pv with cl := a.set! (i * 13 + w) v }
+
+def Pv.kw (pv : Pv) (f : Nat) (w : Nat) : UInt64 := pv.kp[f * 8 + w]!
+
+def Pv.kset (pv0 : Pv) (f : Nat) (w : Nat) (v : UInt64) : Pv :=
+  let a := pv0.kp
+  let pv := { pv0 with kp := Array.empty }
+  { pv with kp := a.set! (f * 8 + w) v }
+
+def Pv.ctw (pv : Pv) (f : Nat) (w : Nat) : UInt64 := pv.ct[f * 15 + w]!
+
+def Pv.ctset (pv0 : Pv) (f : Nat) (w : Nat) (v : UInt64) : Pv :=
+  let a := pv0.ct
+  let pv := { pv0 with ct := Array.empty }
+  { pv with ct := a.set! (f * 15 + w) v }
 
 def Pv.cw (pv : Pv) (i : Nat) (w : Nat) : UInt64 := pv.cands[i * 25 + w]!
 
@@ -535,11 +571,252 @@ def Pv.mark (pv : Pv) (p : Prog) (e : Nat) (ok : Bool) : Pv :=   -- C: prove.c 6
     --T:pt let pv := pv.trLine ((Bytes.dec (Bytes.dec "k ".toUTF8 p.exprs[e]!.line ++ (if ok then " 1 ".toUTF8 else " 0 ".toUTF8)) v.toNat).push 10)
     pv
 
+-- ---------------------------------------------------------------- contracts, kept fields (prove.c 426-591)
+def Cl.rel : UInt64 := 1      -- C: K_REL … K_HI, the kinds of claim
+def Cl.ladder : UInt64 := 2
+def Cl.lo : UInt64 := 3
+def Cl.hi : UInt64 := 4
+
+/-- The rungs of a ladder claim (C: ladder). -/
+def Cl.rung (i : UInt64) : UInt64 :=
+  if i == 0 then 15 else if i == 1 then 255 else if i == 2 then 65535 else if i == 3 then 0xffffffff else 0x1000000000000
+
+/-- Claim `i` written (live), the table grown to hold it. -/
+def Pv.putClaim (pv0 : Pv) (i : Nat) (kind n s0 s1 s2 k0 k1 k2 c : UInt64) : Pv := Id.run do
+  let a0 := pv0.cl
+  let pv := { pv0 with cl := Array.empty }
+  let mut a := a0
+  while a.size < i * 13 + 13 do
+    a := a.push (0 : UInt64)
+  let o := i * 13
+  a := (((a.set! o kind).set! (o + 1) n).set! (o + 2) s0).set! (o + 3) s1
+  a := (((a.set! (o + 4) s2).set! (o + 5) k0).set! (o + 6) k1).set! (o + 7) k2
+  a := (((a.set! (o + 8) c).set! (o + 9) 1).set! (o + 10) 0).set! (o + 11) 0
+  return { pv with cl := a.set! (o + 12) 0 }
+
+/-- The row claim `i` says of the measures `m`; no form when it says nothing yet. -/
+def Pv.claimRow (pv : Pv) (i : Nat) (m : Array UInt64) : Array UInt64 := Id.run do   -- C: prove.c 466-472
+  let kind := pv.clw i 0
+  if pv.clw i 9 == 0 || ((kind == Cl.lo || kind == Cl.hi) && pv.clw i 10 == 0) then
+    return Lin.no
+  let mut row := Lin.const (if kind == Cl.lo then 0 - pv.clw i 8 else pv.clw i 8)
+  for j in [0:(pv.clw i 1).toNat] do
+    row := Lin.add row 1 (Lin.get m (pv.clw i (2 + j)).toNat) (pv.clw i (5 + j))
+    if !Lin.ok row 0 then
+      return Lin.no
+  return row
+
+/-- `v >= b` (lo) or `v <= b`. -/
+def Pv.provable (pv : Pv) (lo : Bool) (v : Array UInt64) (b : UInt64) : Pv × Bool :=
+  if lo then pv.proveLe (Lin.const b) v 0 else pv.proveLe v (Lin.const b) 0
+
+/-- An unset size claim `i` of `v`: the best bound that can be shown, by halving; true when the
+search stops at once, with nothing changed (C: the `break` of prove.c 492). -/
+def Pv.halve (pv0 : Pv) (i : Nat) (v : Array UInt64) : Pv × Bool := Id.run do   -- C: prove.c 488-500
+  let lo := pv0.clw i 0 == Cl.lo
+  let mut yes : UInt64 := if lo then 1 else 0x1000000
+  let mut no : UInt64 := if lo then 0x1000000 else 0xffffffffffffffff
+  let (q, ok) := pv0.provable lo v yes
+  let mut pv := q
+  if !ok then
+    if !pv.strict then
+      return (pv, true)
+    pv := pv.clset i 9 0
+  while pv.clw i 9 != 0 && I64.lt 1 (if lo then no - yes else yes - no) do
+    let mid := yes + I64.div (no - yes) 2
+    let (q2, ok2) := pv.provable lo v mid
+    pv := q2
+    if ok2 then
+      yes := mid
+    else
+      no := mid
+  return ((pv.clset i 8 yes).clset i 10 1, false)
+
+/-- Holds claims `at ..` to the measures `m`: one that cannot be shown is weakened or dropped. The
+number of changes (C adds them to `*ver`). -/
+def Pv.claimsCheck (pv0 : Pv) (at0 n : Nat) (m : Array UInt64) : Pv × UInt64 := Id.run do   -- C: prove.c 474-507
+  let mut pv := pv0
+  let mut cnt : UInt64 := 0
+  for i in [at0:at0 + n] do
+    let v := Lin.get m (pv.clw i 2).toNat
+    let kind := pv.clw i 0
+    let sized := kind == Cl.lo || kind == Cl.hi
+    while pv.clw i 9 != 0 do
+      if sized && v[1]! == 0 then   -- a size that is known: the bound is moved to take it in
+        let c := pv.clw i 8
+        if pv.clw i 10 == 0 || (if kind == Cl.lo then I64.lt v[0]! c else I64.lt c v[0]!) then
+          pv := { ((pv.clset i 8 v[0]!).clset i 10 1) with bumps := pv.bumps + 1 }
+          cnt := cnt + 1
+        break
+      let row := pv.claimRow i m
+      if Lin.ok row 0 then
+        let (q, ok) := pv.prove row
+        pv := q
+        if ok then
+          break
+      if pv.strict && sized && pv.clw i 10 != 0 then   -- found while less was known: once more
+        let tries := pv.clw i 12
+        pv := pv.clset i 12 (tries + 1)
+        if tries == 0 then
+          pv := pv.clset i 10 0
+      let unset := sized && pv.clw i 10 == 0
+      if !pv.strict && !unset then   -- while bounds are still being found, nothing is given up
+        break
+      if kind == Cl.ladder && pv.clw i 11 < 4 then
+        let lv := pv.clw i 11 + 1
+        pv := (pv.clset i 11 lv).clset i 8 (Cl.rung lv)
+      else if unset then
+        let (q, stop) := pv.halve i v
+        pv := q
+        if stop then
+          break
+      else
+        pv := pv.clset i 9 0
+      pv := { pv with bumps := pv.bumps + 1 }
+      cnt := cnt + 1
+  return (pv, cnt)
+
+/-- Relies on claims `at ..` of the measures `m`; while sizes are being found, only on size bounds. -/
+def Pv.claimsAssume (pv0 : Pv) (at0 n : Nat) (m : Array UInt64) : Pv := Id.run do   -- C: prove.c 511-526
+  let mut pv := pv0
+  for i in [at0:at0 + n] do
+    let kind := pv.clw i 0
+    if !(pv.strict || kind == Cl.lo || kind == Cl.hi) then
+      continue
+    let row := pv.claimRow i m
+    if !Lin.ok row 0 then
+      continue
+    let v := Lin.get m (pv.clw i 2).toNat
+    if pv.clw i 1 != 1 || v[1]! != 1 || v[10]! != 1 || v[0]! != 0 then
+      pv := pv.fact row
+      continue
+    let t := v[2]!   -- a bound of the value itself, which then holds wherever the value goes
+    let c := pv.clw i 8
+    if kind == Cl.lo && I64.lt (pv.tw t 7) c then
+      pv := pv.tset t 7 c
+    if kind != Cl.lo && I64.lt c (pv.tw t 6) then
+      pv := pv.tset t 6 c
+  return pv
+
+/-- The kept row of field `field` of constructor `tag` of type `t` (tag -1: `t` is a constant, its id
++ 2^32); 0 without `--whole`, where nothing is kept. The function walked now depends on it. -/
+def Pv.fieldClaims (pv0 : Pv) (p : Prog) (t0 tag field : UInt64) (ft : Nat) : Pv × Nat := Id.run do   -- C: prove.c 540-561
+  if !pv0.whole then
+    return (pv0, 0)
+  let t := if tag != 0xffffffffffffffff then (p.tyStrip t0.toNat).toUInt64 else t0
+  let h := ((t * 31 + tag * 7 + field) &&& 1023).toNat
+  let mut f := pv0.kb[h]!.toNat
+  while f != 0 && !(pv0.kw f 0 == t && pv0.kw f 1 == tag && pv0.kw f 2 == field) do
+    f := (pv0.kw f 6).toNat
+  let made := f == 0
+  let mut pv := pv0
+  if made then
+    f := pv.kp.size / 8
+    let c0 := pv.cl.size / 13
+    let ks := pv.kp
+    let bs := pv.kb
+    pv := { pv with kp := Array.empty, kb := Array.empty }
+    let mut k := ks
+    for w in #[t, tag, field, 0, 0, 0, bs[h]!, c0.toUInt64] do
+      k := k.push w
+    pv := { pv with kp := k, kb := bs.set! h f.toUInt64 }
+    pv := (pv.putClaim c0 0 0 0 0 0 0 0 0 0).putClaim (c0 + 1) 0 0 0 0 0 0 0 0 0
+    pv := (pv.clset c0 9 0).clset (c0 + 1) 9 0
+  let cf := pv.curf
+  if cf != 0 && pv.ctw cf 0 != 0 && pv.kw f 5 != pv.walkId then   -- the function now depends on what is kept of this
+    pv := pv.kset f 5 pv.walkId
+    let ls := pv.kl
+    pv := { pv with kl := Array.empty }
+    pv := { pv with kl := ls.push f.toUInt64 }
+    pv := (pv.ctset cf 12 (pv.ctw cf 12 + 1)).ctset cf 13 (pv.ctw cf 13 + pv.kw f 4)
+  if !made then
+    return (pv, f)
+  for o in pv.opened do
+    if o == t then
+      return (pv, f)
+  let c0 := (pv.kw f 7).toNat
+  let m1 : UInt64 := 0xffffffffffffffff
+  if Pv.isArr p ft then
+    pv := ((pv.putClaim c0 Cl.lo 1 0 0 0 1 0 0 0).putClaim (c0 + 1) Cl.hi 1 0 0 0 m1 0 0 0).kset f 3 2
+  else if p.tyIsInt ft && Pv.typeUb p ft == Lin.inf then
+    pv := (pv.putClaim c0 Cl.ladder 1 0 0 0 m1 0 0 15).kset f 3 1
+  return (pv, f)
+
+/-- Values of type `t` also come from outside the program: nothing is claimed of their fields. -/
+partial def Pv.openType (pv0 : Pv) (p : Prog) (t0 : Nat) : Pv := Id.run do   -- C: prove.c 563-577
+  let t := p.tyStrip t0
+  let x := p.tys[t]!
+  if !pv0.whole || !x.kind.isPtr || x.kind == TK.str || x.kind == TK.bytes || pv0.opened.size == 512 then
+    return pv0
+  for o in pv0.opened do
+    if o == t.toUInt64 then
+      return pv0
+  let os := pv0.opened
+  let mut pv := { pv0 with opened := Array.empty }
+  pv := { pv with opened := os.push t.toUInt64 }
+  for f in [1:pv.kp.size / 8] do
+    if pv.kw f 0 == t.toUInt64 && pv.kw f 3 != 0 then
+      pv := { ((pv.kset f 3 0).kset f 4 (pv.kw f 4 + 1)) with bumps := pv.bumps + 1 }
+  if x.kind == TK.array || x.kind == TK.option then
+    return pv.openType p x.elem
+  if x.kind == TK.prod then
+    return (pv.openType p x.a).openType p x.b
+  for c in [0:p.tyNctors t] do
+    for k in [0:p.tyCtorNfields t c] do
+      pv := pv.openType p (p.tyCtorField t c k)
+  return pv
+
+/-- A value of the structure is made with `v` in the field. -/
+def Pv.fieldCheck (pv0 : Pv) (p : Prog) (t tag field : UInt64) (ft : Nat) (v : Array UInt64) : Pv :=   -- C: prove.c 579-583
+  let (pv, f) := pv0.fieldClaims p t tag field ft
+  if pv.kw f 3 == 0 then pv
+  else
+    let (q, m) := pv.measure p ft v
+    if !Lin.ok m 0 then q
+    else
+      let (q2, cnt) := q.claimsCheck (q.kw f 7).toNat (q.kw f 3).toNat m
+      q2.kset f 4 (q2.kw f 4 + cnt)
+
+/-- The body returns `v`. -/
+def Pv.leave (pv0 : Pv) (p : Prog) (v : Array UInt64) : Pv :=   -- C: prove.c 586-591
+  let g := pv0.curg
+  let pv := if g != 0 then pv0.fieldCheck p (g + 0x100000000).toUInt64 0xffffffffffffffff 0 p.globals[g]!.ty v else pv0
+  let f := pv.curf
+  if f == 0 || pv.ctw f 0 == 0 || pv.ctw f 4 == 0 then pv
+  else
+    let (q, m) := pv.measure p p.funcs[f]!.ret v
+    if !Lin.ok m 0 then q
+    else
+      let ms := q.pm
+      let q := { q with pm := Array.empty }
+      let q := { q with pm := Lin.put ms p.funcs[f]!.ptypes.size m }
+      let (q2, cnt) := q.claimsCheck (q.ctw f 3).toNat (q.ctw f 4).toNat q.pm
+      q2.ctset f 6 (q2.ctw f 6 + cnt)
+
+/-- The atom `x` just made is a field (or a constant) of which kept row `f` is kept true. -/
+def Pv.keep (pv0 : Pv) (p : Prog) (x : UInt64) (f : Nat) : Pv := Id.run do   -- C: prove.c 689-697
+  let n := pv0.kw f 3
+  let c0 := (pv0.kw f 7).toNat
+  let mut pv := pv0
+  if n == 1 && pv.clw c0 9 != 0 then
+    pv := pv.tset x 6 (pv.clw c0 8)
+  if n != 2 then
+    return pv
+  let (q, size) := pv.sizeOf p x
+  pv := q
+  if size[1]! != 1 || !pv.created then
+    return pv
+  let s := size[2]!
+  if pv.clw (c0 + 1) 9 != 0 && pv.clw (c0 + 1) 10 != 0 then
+    pv := pv.tset s 6 (pv.clw (c0 + 1) 8)
+  if pv.clw c0 9 != 0 && pv.clw c0 10 != 0 && I64.lt (pv.tw s 7) (pv.clw c0 8) then
+    pv := pv.tset s 7 (pv.clw c0 8)
+  return pv
+
 -- ---------------------------------------------------------------- fields, patterns (prove.c 688-730)
 /-- Field `field` of constructor `tag` of the value atom `a` stands for (`t` the field's type, `of` the
-structure's). C then holds the new atom to what is kept of the field (`keep`), which only the
-whole-program prover has. -/
-def Pv.proj (pv0 : Pv) (a0 : UInt64) (field tag : UInt64) (p : Prog) (t : Nat) : Pv × Array UInt64 := Id.run do   -- C: prove.c 699-712
+structure's); a new atom is held to what is kept of the field. -/
+def Pv.proj (pv0 : Pv) (a0 : UInt64) (field tag : UInt64) (p : Prog) (t of : Nat) : Pv × Array UInt64 := Id.run do   -- C: prove.c 699-712
   let mut a := a0
   for _ in [0:pv0.terms.size] do
     let k := pv0.tw a 0
@@ -552,7 +829,10 @@ def Pv.proj (pv0 : Pv) (a0 : UInt64) (field tag : UInt64) (p : Prog) (t : Nat) :
     else
       break
   let (pv, x) := pv0.term A.proj ((field <<< 8) ||| tag) 0 #[a] Array.empty (Pv.typeUb p t)
-  return (pv, Lin.atom x)
+  if !pv.created then
+    return (pv, Lin.atom x)
+  let (q, f) := pv.fieldClaims p of.toUInt64 tag field t
+  return (q.keep p x f, Lin.atom x)
 
 partial def Pv.bind (pv0 : Pv) (p : Prog) (pat : Nat) (v : Array UInt64) : Pv := Id.run do   -- C: prove.c 714-719
   let x := p.pats[pat]!
@@ -564,7 +844,7 @@ partial def Pv.bind (pv0 : Pv) (p : Prog) (pat : Nat) (v : Array UInt64) : Pv :=
   else if x.kind == PK.ctor then
     for k in [0:x.sub.size] do
       let (q, a) := pv.atomOf v
-      let (q2, f) := q.proj a k.toUInt64 x.num p p.pats[x.sub[k]!]!.ty
+      let (q2, f) := q.proj a k.toUInt64 x.num p p.pats[x.sub[k]!]!.ty x.ty
       pv := q2.bind p x.sub[k]! f
   return pv
 
