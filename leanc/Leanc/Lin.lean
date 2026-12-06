@@ -1,5 +1,5 @@
 import Leanc.Base
-/-! Linear forms and elimination, the prover's kernel (C: prove.c 25-36, 81-147, 257-323). Pure and total.
+/-! Linear forms and elimination, the prover's kernel (C: prove.c 25-36, 81-147, 257-326). Pure and total.
 
 A form is 18 words of an `Array UInt64` from an offset: `c, n, at0..7, k0..7`, the value
 `c + k0·atom(at0) + …` with `n <= 8` atoms in rising order and no coefficient 0; as a fact or a row it
@@ -15,10 +15,10 @@ def Lin.inf : UInt64 := 0x7fffffffffffffff   -- C: INF, an upper bound not known
 def Lin.big : UInt64 := 0x4000000000000000   -- C: BIG
 def Lin.bufWords : Nat := 3952               -- 168 · 18 rows, then 96 · 3 + 160 · 4 words of scratch
 
-def Lin.const (c : UInt64) : Array UInt64 := (Array.replicate 18 0).set! 0 c   -- C: prove.c 82-87
+def Lin.const (c : UInt64) : Array UInt64 := (Array.replicate 18 (0 : UInt64)).set! 0 c   -- C: prove.c 81-86
 
-def Lin.atom (a : UInt64) : Array UInt64 :=   -- C: prove.c 88-92
-  let l := (Array.replicate 18 0).set! 1 1
+def Lin.atom (a : UInt64) : Array UInt64 :=   -- C: prove.c 87-91
+  let l := (Array.replicate 18 (0 : UInt64)).set! 1 1
   (l.set! 2 a).set! 10 1
 
 def Lin.ok (l : Array UInt64) (i : Nat) : Bool := l[i + 1]! <= 8
@@ -28,7 +28,7 @@ def Lin.len (l : Array UInt64) (i : Nat) : Nat :=
   let n := l[i + 1]!
   if n > 8 then 0 else n.toNat
 
-def Lin.eq (a : Array UInt64) (ia : Nat) (b : Array UInt64) (ib : Nat) : Bool := Id.run do   -- C: prove.c 93-98
+def Lin.eq (a : Array UInt64) (ia : Nat) (b : Array UInt64) (ib : Nat) : Bool := Id.run do   -- C: prove.c 92-97
   if a[ia]! != b[ib]! || a[ia + 1]! != b[ib + 1]! then
     return false
   let n := a[ia + 1]!
@@ -47,8 +47,8 @@ def Lin.copy (w0 : Array UInt64) (d : Nat) (src : Array UInt64) (s : Nat) : Arra
 
 /-- `ka·a + kb·b`, the forms at `ia` of `a` and `ib` of `b`, written at `d` of `w`, which is another
 array than `a` and `b`; `n = 9` there when a number leaves 64 signed bits or a ninth atom is needed. -/
-def Lin.addTo (w0 : Array UInt64) (d : Nat) (a : Array UInt64) (ia : Nat) (ka : UInt64) (b : Array UInt64)
-    (ib : Nat) (kb : UInt64) : Array UInt64 := Id.run do   -- C: prove.c 100-122
+def Lin.addTo (w0 : Array UInt64) (d : Nat) (a : Array UInt64) (ia : Nat) (ka : UInt64)   -- C: prove.c 100-123
+    (b : Array UInt64) (ib : Nat) (kb : UInt64) : Array UInt64 := Id.run do
   let mut w := w0.set! (d + 1) 9
   let ac := a[ia]!
   let bc := b[ib]!
@@ -98,10 +98,10 @@ def Lin.addTo (w0 : Array UInt64) (d : Nat) (a : Array UInt64) (ia : Nat) (ka : 
 
 /-- `ka·a + kb·b` as a form of its own (C: `ladd` into a local). -/
 def Lin.add (a : Array UInt64) (ka : UInt64) (b : Array UInt64) (kb : UInt64) : Array UInt64 :=
-  Lin.addTo (Array.replicate 18 0) 0 a 0 ka b 0 kb
+  Lin.addTo (Array.replicate 18 (0 : UInt64)) 0 a 0 ka b 0 kb
 
-/-- `a - b + c` (C: prove.c 124-127). -/
-def Lin.sub (a : Array UInt64) (b : Array UInt64) (c : UInt64) : Array UInt64 :=
+/-- `a - b + c`. -/
+def Lin.sub (a : Array UInt64) (b : Array UInt64) (c : UInt64) : Array UInt64 :=   -- C: prove.c 124-127
   let r := Lin.add a 1 b 0xffffffffffffffff
   if Lin.ok r 0 then Lin.add r 1 (Lin.const c) 1 else r
 
@@ -140,9 +140,8 @@ def Lin.gcd (a0 b0 : UInt64) : UInt64 := Id.run do   -- C: prove.c 260-268
     b := t
   return a
 
-/-- The row at `d` of `o` divided by the gcd of its coefficients, the constant rounded down (C: prove.c
-304-308). -/
-def Lin.norm (o0 : Array UInt64) (d : Nat) : Array UInt64 := Id.run do
+/-- The row at `d` of `o` divided by the gcd of its coefficients, the constant rounded down. -/
+def Lin.norm (o0 : Array UInt64) (d : Nat) : Array UInt64 := Id.run do   -- C: prove.c 307-312
   let mut o := o0
   let tn := o[d + 1]!.toNat
   let mut g : UInt64 := 0
@@ -247,7 +246,7 @@ def Lin.round (r : Array UInt64) (o0 : Array UInt64) (n : Nat) : Nat × Array UI
 
 /-- Whether the `n` rows of `r` (each `>= 0`) have no solution: Fourier-Motzkin elimination, at most 48
 rounds. Gives back both buffers, in either order. -/
-def Lin.refute (r0 : Array UInt64) (o0 : Array UInt64) (n0 : Nat) : Bool × Array UInt64 × Array UInt64 := Id.run do   -- C: prove.c 272-323
+def Lin.refute (r0 : Array UInt64) (o0 : Array UInt64) (n0 : Nat) : Bool × Array UInt64 × Array UInt64 := Id.run do   -- C: prove.c 272-326
   let mut r := r0
   let mut o := o0
   let mut n := n0
