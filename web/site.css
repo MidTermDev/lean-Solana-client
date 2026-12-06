@@ -109,10 +109,11 @@ footer p.fine { grid-column: 1 / -1; max-width: none; font-size: 13.5px; padding
   footer .wrap { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 24px; }
   footer .lc + p { grid-column: 2 / -1; max-width: 520px; }
 }
+@media (max-width: 760px) { .brand .word + .sub { display: none; } }
 @media (max-width: 660px) {
   .nav .gh, .nav a.link.wide { display: none; }
   .brand { gap: 8px; font-size: 17px; }
-  .brand .sub { font-size: 15px; }
+  .brand .sub, .brand .word { display: none; }
   .nav a.link { padding: 8px; }
   .nav a.link::after { left: 8px; right: 8px; }
   footer .wrap { grid-template-columns: repeat(2, minmax(0, 1fr)); }

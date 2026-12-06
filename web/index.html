@@ -179,6 +179,7 @@
   .card .go .btn { height: 44px; padding: 0 18px; font-size: 15px; }
   .start { display: flex; flex-direction: column; }
   .start .go { margin-top: auto; padding-top: 22px; }
+  #start .grid { align-items: start; }
   .support { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 28px; align-items: center; }
   .mint { display: flex; align-items: stretch; background: var(--paper); }
   .mint code { padding: 14px 16px; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
@@ -237,7 +238,7 @@
     <!-- shared nav -->
     <nav class="links" aria-label="Main">
       <a class="link" href="/docs">Docs</a>
-      <a class="link wide" href="/#node">Node</a>
+      <a class="link" href="/#node">Node</a>
       <a class="link wide" href="/verify">Verify</a>
       <a class="link" href="https://amm.leanclient.app">AMM <span aria-hidden="true">↗</span></a>
     </nav>
@@ -357,7 +358,7 @@
       <p class="aside">The kit and Lean AMM build on <a href="https://github.com/aeyakovenko/lean-svm">lean-svm</a>, Anatoly
         Yakovenko's compiler from Lean to Solana programs.</p>
       <p class="aside"><b>Live</b>: deployed on mainnet, and anyone can use it now. <b>Usable today</b>: you can get it and
-        use it now. <b>Early</b>: it runs, with known stops. <b>In progress</b>: being built, not usable yet.</p>
+        use it now. <b>Early</b>: it runs, with known stops.</p>
     </div>
   </section>
 
@@ -465,7 +466,7 @@
       <div class="head">
         <div><span class="tag">03 · proven and tested</span><h2 id="proven-h">What is proven. What is only tested.</h2></div>
         <p class="intro">Proven means a statement whose proof Lean has checked by machine. It covers what the statement says
-          and nothing more. Tested means compared with a reference: evidence, not proof. Neither is an audit.</p>
+          and nothing more. Tested means compared with a reference: evidence, not proof.</p>
       </div>
       <div class="rows">
         <div class="claim cols" aria-hidden="true"><span></span><span class="tag">proven</span><span class="tag">tested, not proven</span></div>
@@ -540,7 +541,7 @@
           <p>One page. One level deeper into each part, with every repository and app linked.</p>
           <p class="go"><a class="btn solid" href="/docs">Read the docs</a><a class="btn ghost" href="/docs#map">All repositories</a></p></div>
         <div class="card px start"><span class="tag">use</span><h3>Lean AMM</h3>
-          <p>Swap, open a pool or launch a token. Your own wallet signs every transaction. Not audited by a security firm.</p>
+          <p>Swap, open a pool or launch a token. Your own wallet signs every transaction.</p>
           <p class="go"><a class="btn solid" href="https://amm.leanclient.app">Open Lean AMM <span aria-hidden="true">↗</span></a></p></div>
         <div class="card px start"><span class="tag">build</span><h3>Write a program</h3>
           <p>Lean Solana Kit: four lines to a proven starter program, about five minutes the first time. Linux x86&#8209;64.</p>
@@ -580,7 +581,7 @@
     <nav aria-label="Apps">
       <span class="tag">Apps</span>
       <a href="https://amm.leanclient.app">Lean AMM <span aria-hidden="true">↗</span></a>
-      <a href="https://amm.leanclient.app/stake"><span style="font-family: var(--mono)">lSOL</span> stake pool <span aria-hidden="true">↗</span></a>
+      <a href="https://amm.leanclient.app/stake">Stake pool <span aria-hidden="true">↗</span></a>
     </nav>
     <nav aria-label="Code">
       <span class="tag">Code</span>
@@ -799,7 +800,6 @@ async function tick() {
       const b = d.blocks;
       $('b-ok').textContent = `${fmt(b.verified)} blocks`;
       $('b-bad').textContent = fmt(b.invalid);
-      $('b-bad').className = b.invalid === 0 ? '' : 'alarm';
       $('b-total').textContent = `${fmt(b.transactions)} transactions, ${fmt(b.signatures)} signatures, ${fmt(b.shreds)} shreds`;
       if (b.following) {
         $('b-linked').textContent = `${fmt(b.linked)} blocks follow their parent block; ${fmt(b.onAnotherFork)} on another fork` +

@@ -3,9 +3,8 @@
 <h1 align="center">Lean Client</h1>
 
 <p align="center">
-  <b>The validator client, its compiler, and Lean Verify.</b><br>
-  <b>An open-source Solana validator client written in Lean 4,<br>
-  where every array access is proven in bounds by Lean's kernel before it ships.</b>
+  <b>This repository: the Lean Client validator, written in Lean 4, its compiler leanc, and Lean Verify.<br>
+  Every array access in the validator is proven in bounds, each proof checked by Lean's kernel in CI.</b>
 </p>
 
 <p align="center">
@@ -1188,14 +1187,14 @@ Not supported: type classes, polymorphic or higher-order functions, lambdas, dep
 
 ```console
 $ make
-leanc: array accesses proven never to fail: 2053 of 2053 (by Lean's kernel: 2053)
-leanc: Nat operations proven never to fail: 2560 of 2560 (by Lean's kernel: 298)
-leanc: matches proven never to fail: 323 of 323 (by Lean's kernel: 323)
+leanc: array accesses proven never to fail: 2663 of 2663 (by Lean's kernel: 2663)
+leanc: Nat operations proven never to fail: 3169 of 3169 (by Lean's kernel: 324)
+leanc: matches proven never to fail: 455 of 455 (by Lean's kernel: 455)
 ```
 
-**Every check in the client is proven**, the runtime's included, and **every array index by a proof that Lean's kernel checks.** The source says, in Lean's own terms, why each access is in range: `a[i]` where a fact in scope bounds it (`for h : i in [0:n] do have : i < n := h.upper`, or `if h : 4 ≤ d.size ∧ o ≤ d.size - 4 then … d[o + 3] … else …`); `Vector α n` where the length is in the type (a BLS12-381 number is a `Vector UInt64 6`, BLAKE3's 80 vector registers a `Vector UInt8 5120`, and every register an AVX-512 operation names is proven inside it); a proof parameter where every caller knows the fact. The official toolchain checks each of those proofs with its kernel (`lake build`, which CI runs on every push to main as "official Lean agrees"), and `leanc` leaves out the check the proof makes unnecessary. `make` insists on it (`--proven "" --kernel ""`): a change with an index Lean has not proven in range, or any other check that is not proven away, does not build. So the client cannot stop on a bad index, an overflow or a missing case, on any input, and spends no instruction making sure; and what rules out a bad index is Lean's kernel, not this repository's own prover.
+**Every check in the client is proven**, the runtime's included, and **every array index by a proof that Lean's kernel checks.** The source says, in Lean's own terms, why each access is in range: `a[i]` where a fact in scope bounds it (`for h : i in [0:n] do have : i < n := h.upper`, or `if h : 4 ≤ d.size ∧ o ≤ d.size - 4 then … d[o + 3] … else …`); `Vector α n` where the length is in the type (a BLS12-381 number is a `Vector UInt64 6`, BLAKE3's 80 vector registers a `Vector UInt8 5120`, and every register an AVX-512 operation names is proven inside it); a proof parameter where every caller knows the fact. `leanc` leaves out the check the proof makes unnecessary. `make` insists on a proof (`--proven "" --kernel ""`): a change with an index written without one does not build. Lean's kernel then checks those proofs when the official toolchain builds the repository (`lake build`, CI's "official Lean agrees" on every push to main). So no input can index out of bounds or miss a case. Overflow is ruled out by `leanc`'s own prover, which is tested, not proven.
 
-Two kinds of check are left to more than the kernel. A `match` that misses a case is refused by Lean itself, and the kernel checks the function it compiles to. A `Nat` that could leave 64 bits is `leanc`'s own concern (Lean's `Nat` has no end): where the sum is an index the kernel proved below an array's size it fits, since no array is that large (298 of them); the other 2,262 are proven by `leanc`'s prover. Getting here meant writing the code so that what makes an access safe is in plain view: a length tested once where a record's size is known; one array of records where there were parallel arrays; fixed lengths in the type; table indices taken by the mask that defines them; counters and offsets from the wire in `UInt64`. Some of it came out faster: the Zstandard decoder up to twice as fast, BLAKE3 by a tenth to a quarter.
+Two kinds of check are left to more than the kernel. A `match` that misses a case is refused by Lean itself, and the kernel checks the function it compiles to. A `Nat` that could leave 64 bits is `leanc`'s own concern (Lean's `Nat` has no end): where the sum is an index the kernel proved below an array's size it fits, since no array is that large (324 of them); the other 2,845 are proven by `leanc`'s prover. Getting here meant writing the code so that what makes an access safe is in plain view: a length tested once where a record's size is known; one array of records where there were parallel arrays; fixed lengths in the type; table indices taken by the mask that defines them; counters and offsets from the wire in `UInt64`. Some of it came out faster: the Zstandard decoder up to twice as fast, BLAKE3 by a tenth to a quarter.
 
 A proven check costs nothing at run time and is a statement about every run; one that is not proven stays in the program, as a check. Four options make that usable:
 

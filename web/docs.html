@@ -160,11 +160,11 @@
 
 <header class="nav" id="nav">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Lean Client home: Docs"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span class="sub">DOCS</span></a>
+    <a class="brand" href="/" aria-label="Lean Client home: Docs"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span class="word">Lean Client</span><span class="sub">DOCS</span></a>
     <!-- shared nav -->
     <nav class="links" aria-label="Main">
       <a class="link" href="/docs">Docs</a>
-      <a class="link wide" href="/#node">Node</a>
+      <a class="link" href="/#node">Node</a>
       <a class="link wide" href="/verify">Verify</a>
       <a class="link" href="https://amm.leanclient.app">AMM <span aria-hidden="true">↗</span></a>
     </nav>
@@ -269,8 +269,7 @@
           <p>None of the three is an audit. No security audit of any part has been published.</p>
         </div>
         <p class="legend"><b>Live</b>: deployed on mainnet, and anyone can use it now. <b>Usable today</b>: you can get it and use
-          it now. <b>Early</b>: it runs and you can use it, but it is young, with known stops. <b>In progress</b>: being built,
-          not usable yet.</p>
+          it now. <b>Early</b>: it runs and you can use it, but it is young, with known stops.</p>
       </div>
     </div>
   </section>
@@ -310,7 +309,7 @@
             <p><b>1. Build it and watch the network.</b> Needs Linux x86&#8209;64, git and make. No C compiler and no Lean
               installation.</p>
             <div class="cmd"><code><span>git clone https://github.com/MidTermDev/lean-Solana-client</span><span>cd lean-Solana-client</span><span>make &amp;&amp; make test</span><span>./build/leansol</span></code></div>
-            <p>It joins mainnet's gossip and shows a dashboard. Outbound traffic only.</p>
+            <p>It joins mainnet's gossip and shows a dashboard. Nothing has to be opened inbound.</p>
             <p><b>2. Or download the release.</b></p>
             <div class="cmd"><code><span>curl -LO https://github.com/MidTermDev/lean-Solana-client/releases/latest/download/leansol-x86_64-linux</span><span>chmod +x leansol-x86_64-linux &amp;&amp; ./leansol-x86_64-linux</span></code></div>
             <p>The release binary joins gossip and verifies blocks. To execute and vote, build from source (step 1).</p>
@@ -398,6 +397,7 @@
           <p>Lean Solana Kit is for writing your own Solana programs in Lean, where you can also state what a program must do
             and have the computer check it. It has three pieces. <b>Kit</b> is a library of the small building blocks every
             program needs: signer, owner and key checks, overflow-checked math, lamport moves, token calls.
+            Some of them are lean-svm's own functions; for those, Kit supplies the theorems.
             <b><code>lsk</code></b> is a command with six steps: <code>new</code>, <code>build</code>, <code>test</code>,
             <code>prove</code>, <code>deploy</code>, <code>verify</code>. The last two print the commands for you to run; they
             touch no wallet. <b>The prover</b> holds a description, in Lean, of Solana's bytecode (the compiled form its
@@ -465,7 +465,7 @@
           <p><b>Where it stands.</b> The proof is about one build. On 5 December 2026 that was the build on chain, and
             OtterSec's verifier reported it as matching the public source; the <a href="/verify">Verify page</a> shows its
             answer now. After an upgrade, the proof says nothing about the new build until that build is proven.</p>
-          <p><b><span style="font-family: var(--mono)">lSOL</span>.</b> The app's Stake view uses <span style="font-family: var(--mono)">lSOL</span>, a standard SPL stake pool. It is not Lean code and no proof covers
+          <p><b>The stake pool.</b> The app's Stake view uses a standard SPL stake pool whose token is lSOL. It is not Lean code and no proof covers
             it. It delegates to the validator's vote account; the <a href="/#node">public node's panel</a> shows whether that
             validator is voting.</p>
         </div>
@@ -482,7 +482,7 @@
             <span class="tag">links</span>
             <ul class="links">
               <li><a href="https://amm.leanclient.app"><b>The app</b><span>amm.leanclient.app</span></a></li>
-              <li><a href="https://amm.leanclient.app/stake"><b>Stake view (<code style="color: inherit">lSOL</code>)</b><span>amm.leanclient.app/stake</span></a></li>
+              <li><a href="https://amm.leanclient.app/stake"><b>Stake view</b><span>amm.leanclient.app/stake</span></a></li>
               <li><a href="https://github.com/MidTermDev/lean-amm"><b>Repository</b><span>lean-amm</span></a></li>
               <li><a href="https://github.com/MidTermDev/lean-amm/blob/main/LeanAmm/Math.lean"><b>The proven formulas</b><span>LeanAmm/Math.lean</span></a></li>
               <li><a href="https://github.com/MidTermDev/lean-amm/blob/main/AmmSpec/Amm/AmmFinal.lean"><b>Bytecode against source</b><span>AmmSpec/Amm/AmmFinal.lean</span></a></li>
@@ -582,7 +582,7 @@
     <nav aria-label="Apps">
       <span class="tag">Apps</span>
       <a href="https://amm.leanclient.app">Lean AMM <span aria-hidden="true">↗</span></a>
-      <a href="https://amm.leanclient.app/stake"><span style="font-family: var(--mono)">lSOL</span> stake pool <span aria-hidden="true">↗</span></a>
+      <a href="https://amm.leanclient.app/stake">Stake pool <span aria-hidden="true">↗</span></a>
     </nav>
     <nav aria-label="Code">
       <span class="tag">Code</span>
