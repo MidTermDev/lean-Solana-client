@@ -637,11 +637,11 @@ partial def Pv.runRet (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) 
     return (pv.leave p v, Lin.no)
   return (pv, Lin.no)
 
-/-- A term-level `do` block. One left by a `return` keeps the facts of the path walked last (C fault
-B1 of notes/prover.md 12). -/
+/-- A term-level `do` block. -/
 partial def Pv.runBlock (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1151-1168
   let x := p.exprs[e]!
   let a0 := pv0.asp
+  let f0 := pv0.nfacts
   let l := pv0.loop
   let pv1 ← pv0.alloc pv0.scanUnits
   let sc := Sc.of p pv1.vars.size e x.a 0 0
@@ -650,7 +650,7 @@ partial def Pv.runBlock (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64
   let mut pv := { q with loop := l }
   let mut out := v
   if e != pv.top && sc.ret then   -- left from several places: nothing is known of what it changed or of its value
-    -- C fault: the facts of the path walked last stay (B1)
+    pv := pv.pop f0   -- nor which path's facts hold after it
     pv := pv.refresh p sc.vars
     let (q2, a) := pv.fresh p x.ty
     pv := q2

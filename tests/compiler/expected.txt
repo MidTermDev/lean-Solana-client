@@ -556,3 +556,51 @@
 | tests/compiler/neg/parse_unsupported_command.lean:1:0: error: unsupported top-level command (at 'class')
 == neg/parse_unterminated_attribute  exit 1
 | tests/compiler/neg/parse_unterminated_attribute.lean:3:0: error: unterminated attribute (at end of file)
+== prover/block_return  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 7)
+== prover/block_return.whole  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 7)
+== prover/block_return.keep  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 7)
+== prover/block_return.whole.keep  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 7)
+== prover/block_return_dead  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 7)
+== prover/block_return_dead.whole  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 7)
+== prover/block_return_dead.keep  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 7)
+== prover/block_return_dead.whole.keep  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 7)
+== prover/product_bound  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 8)
+== prover/product_bound.whole  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 8)
+== prover/product_bound.keep  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 8)
+== prover/product_bound.whole.keep  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 8)
+== prover/product_bound_unknown  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 8)
+== prover/product_bound_unknown.whole  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 8)
+== prover/product_bound_unknown.keep  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 8)
+== prover/product_bound_unknown.whole.keep  exit 0  output 755
+-- run  exit 101
+| leanc panic: index out of bounds (line 8)

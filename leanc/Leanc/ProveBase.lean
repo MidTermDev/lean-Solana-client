@@ -864,6 +864,11 @@ def Pv.arithEnd (pv0 : Pv) (p : Prog) (t : Nat) (nat : Bool) (op : UInt64) (a b 
   let (pv, x) := if nat && (op == Op.n .add || op == Op.n .mul) then pv0.fresh p t else pv0.binTerm p t op a b
   (pv, Lin.atom x)
 
+/-- `ua * ub` (`ua <<< ub` for a shift), and whether it is known and at most `max`. -/
+def Pv.mulFits (isMul : Bool) (ua ub max : UInt64) : Bool × UInt64 :=
+  let k := if isMul then ub else if I64.lt ub 62 then (1 : UInt64) <<< ub else 0
+  (ua != Lin.inf && (if isMul then ub != Lin.inf else I64.lt ub 62) && I64.mulOk ua k && I64.le (ua * k) max, ua * k)
+
 /-- Case (2) of `arith`: a product or a shift whose factors are not known. -/
 def Pv.arithMul (pv0 : Pv) (p : Prog) (e : Nat) (t : Nat) (nat : Bool) (max : UInt64) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 763-769
   let sizes : Array UInt64 := #[255, 65535, 0xffffffff, 0x1000000000000]
@@ -871,12 +876,13 @@ def Pv.arithMul (pv0 : Pv) (p : Prog) (e : Nat) (t : Nat) (nat : Bool) (max : UI
   let (pv, ua) := if nat then pv0.bound a sizes else (pv0, Lin.ub pv0.terms a 0)
   let (pv, ub) := if !nat then (pv, Lin.ub pv.terms b 0) else if op == Op.n .mul then pv.bound b sizes else pv.bound b counts
   let isMul := op == Op.n .mul
-  let k := if isMul then ub else if I64.lt ub 62 then (1 : UInt64) <<< ub else 0
-  let fits := ua != Lin.inf && (if isMul then ub != Lin.inf else I64.lt ub 62) && I64.mulOk ua k && I64.le (ua * k) max
+  let (fits, u) := Pv.mulFits isMul ua ub max
   let pv := if nat then pv.mark p e fits else pv
   let (pv, x) := pv.binTerm p t op a b
-  -- C fault: the bound may come from this path's facts but is stored on the shared atom (B2)
-  let pv := if fits && pv.created then pv.tset x 6 (ua * k) else pv
+  -- the atom is shared by every path: its bound only from its operands' bounds; one from this path's facts is a fact of the path
+  let (fits0, u0) := Pv.mulFits isMul (Lin.ub pv.terms a 0) (Lin.ub pv.terms b 0) max
+  let pv := if fits0 && pv.created then pv.tset x 6 u0 else pv
+  let pv := if fits && !(fits0 && I64.le u0 u) then pv.factLe (Lin.atom x) (Lin.const u) 0 else pv
   (pv, Lin.atom x)
 
 /-- Case (3) of `arith`: a subtraction. -/
