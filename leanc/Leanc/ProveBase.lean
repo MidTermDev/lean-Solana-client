@@ -612,23 +612,17 @@ def Pv.bound (pv0 : Pv) (v : Array UInt64) (steps : Array UInt64) : Pv × UInt64
       u := s
   return (pv, u)
 
-/-- The last step of `arith` (C: prove.c 804-805), also where case (1) falls through. -/
-def Pv.arithEnd (pv0 : Pv) (p : Prog) (t : Nat) (nat : Bool) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 :=
-  if nat && (op == Op.n .add || op == Op.n .mul) then
-    let (pv, x) := pv0.fresh p t
-    (pv, Lin.atom x)
-  else
-    let (pv, x1) := pv0.atomOf a
-    let (pv, x2) := pv.atomOf b
-    let (pv, x) := pv.opTerm p op t #[x1, x2]
-    (pv, Lin.atom x)
-
 /-- The A_OP atom of `a op b` (C: `op_term(op, t, atom_of(a), atom_of(b), 0, 2)`; only `b` can make an
 A_LIN atom there, so the order of the two is not seen). -/
 def Pv.binTerm (pv0 : Pv) (p : Prog) (t : Nat) (op : UInt64) (a b : Array UInt64) : Pv × UInt64 :=
   let (pv, x1) := pv0.atomOf a
   let (pv, x2) := pv.atomOf b
   pv.opTerm p op t #[x1, x2]
+
+/-- The last step of `arith` (C: prove.c 804-805), also where case (1) falls through. -/
+def Pv.arithEnd (pv0 : Pv) (p : Prog) (t : Nat) (nat : Bool) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 :=
+  let (pv, x) := if nat && (op == Op.n .add || op == Op.n .mul) then pv0.fresh p t else pv0.binTerm p t op a b
+  (pv, Lin.atom x)
 
 /-- Case (2) of `arith`: a product or a shift whose factors are not known. -/
 def Pv.arithMul (pv0 : Pv) (p : Prog) (e : Nat) (t : Nat) (nat : Bool) (max : UInt64) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 763-769
