@@ -487,15 +487,18 @@
         <div class="claim">
           <h3>Lean Solana Kit</h3>
           <div><span class="tag lab">proven</span><p>Each building block comes with a theorem. For the starter program and
-            small programs like it, the compiled program is proven to match its Lean source on every run that finishes.</p></div>
-          <div><span class="tag lab">tested, not proven</span><p>Every other program. The prover does not yet handle programs
-            that call other programs.</p></div>
+            small programs like it, including ones that pay through the System or Token program, the compiled program is proven
+            to match its Lean source on every run that finishes; with calls, under two stated assumptions.</p></div>
+          <div><span class="tag lab">tested, not proven</span><p>Every other program, including larger programs that call other
+            programs.</p></div>
         </div>
         <div class="claim">
           <h3>Lean AMM</h3>
           <div><span class="tag lab">proven</span><p>Its formulas: a swap never lowers the product of the pool's reserves, a
-            deposit pays for its shares, a withdrawal is paid no more than its shares are worth. <span data-amm-bytes>A proof that its compiled bytes match its Lean source is being
-            re-checked: a review found its assumption about calls to other programs was stated too strongly.</span></p></div>
+            deposit pays for its shares, a withdrawal is paid no more than its shares are worth. <span data-amm-bytes>And its compiled bytes: for the build on mainnet, on the
+            instruction shapes the theorem lists, every run that finishes gives the same result as the Lean source, assuming
+            stated properties of Solana's calls to other programs (argued from Agave's code, not proven). As first published,
+            that assumption was too strong to cover any real call; it was corrected on 6 December 2026.</span></p></div>
           <div><span class="tag lab">tested, not proven</span><p>What each whole operation (a swap, a deposit, a launch) does with accounts. The app and
             its backend are ordinary software. Not audited by a security firm. Its deployer can upgrade the program, and the
             proof says nothing about a new build.</p></div>

@@ -207,7 +207,8 @@ solana-verify remote submit-job …</pre></div>
           <h3>A proof that fails, a build that doesn't</h3>
           <p>If your build runs <code>lake build</code>, the theorems in the modules it builds are checked before anything is
             compiled, and a failing one leaves no program to match. <a href="https://github.com/MidTermDev/lean-amm">Lean AMM</a>
-            is verified by the same method, with its own earlier image.</p>
+            is verified by the same method, with its own earlier image; its build checks the theorems in the program's own
+            modules, not the separate proof about its bytes.</p>
         </div>
         <div class="card">
           <span class="tag">not an audit</span>

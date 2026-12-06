@@ -406,9 +406,11 @@
           <p><b>What is proven.</b> Each building block comes with a theorem that says what it does; the blocks that call other
             programs are proven under stated assumptions about those programs. And, for the starter program and small programs
             like it: whenever the compiled program finishes, the Lean source gives the same result and leaves the same account
-            bytes. That proof does not rest on the compiler being right.</p>
-          <p><b>What is tested, not proven.</b> Every other program. The prover does not yet handle programs that call other
-            programs, most loops, or every Kit block. Then <code>lsk prove</code> says <code>NOT PROVEN</code>, and the program
+            bytes. That proof does not rest on the compiler being right. Since v0.2.0 this includes small programs that pay
+            through the System or Token program, under two stated assumptions: inputs laid out as Solana lays them out, and a
+            call answered from what it contains (argued from Agave's code, not proven).</p>
+          <p><b>What is tested, not proven.</b> Every other program. The prover does not yet handle larger programs that call
+            other programs, most loops, or every Kit block. Then <code>lsk prove</code> says <code>NOT PROVEN</code>, and the program
             is tested in LiteSVM, a local test runtime built from Agave's code.</p>
           <p><b>Where it stands.</b> New: first released in December 2026. It builds on lean-svm, Anatoly Yakovenko's
             compiler from Lean to Solana programs; that compiler is his work, not ours. Proofs are not an audit.</p>
@@ -416,7 +418,7 @@
         <div class="side">
           <div class="card px">
             <span class="tag">start</span>
-            <div class="cmd" style="margin-top: 0"><code><span>curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none</span><span>git clone --branch v0.1.3 https://github.com/MidTermDev/lean-solana-kit</span><span>export PATH="$HOME/.elan/bin:$PWD/lean-solana-kit/bin:$PATH"</span><span>lsk new hello &amp;&amp; cd hello &amp;&amp; lsk test &amp;&amp; lsk prove</span></code></div>
+            <div class="cmd" style="margin-top: 0"><code><span>curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none</span><span>git clone --branch v0.2.0 https://github.com/MidTermDev/lean-solana-kit</span><span>export PATH="$HOME/.elan/bin:$PWD/lean-solana-kit/bin:$PATH"</span><span>lsk new hello &amp;&amp; cd hello &amp;&amp; lsk test &amp;&amp; lsk prove</span></code></div>
             <p>Needs Linux x86&#8209;64, git, curl, Node.js and Rust. About five minutes the first time; it ends with
               <code>bytecode: PROVEN</code>. The starter is a counter, with a proof of what a successful add does. You install
               the kit by cloning the tag. There is no package: the packages named <code>lsk</code> on npm and crates.io are
@@ -455,10 +457,15 @@
             launch curve has no liquidity to add or remove, and no later migration. The app at amm.leanclient.app builds each
             transaction and your own wallet signs it.</p>
           <p><b>What is proven.</b> Two things. The arithmetic: a swap never lowers the product of the pool's reserves, a
-            deposit pays for its shares, and a withdrawal is paid no more than its shares are worth. <span data-amm-bytes>A proof about the compiled bytes, written by hand with the kit's
-            description of Solana's bytecode, says that a run of the proven build that finishes returns what the Lean source
-            returns. It is being re-checked: a review on 5 December 2026 found that its assumption about calls to other
-            programs was stated too strongly to cover a real call, and that assumption is being restated.</span></p>
+            deposit pays for its shares, and a withdrawal is paid no more than its shares are worth. <span data-amm-bytes>And the compiled bytes, by a proof written by hand with the kit's
+            description of Solana's bytecode: for the build on mainnet, on the instruction shapes the theorem lists, a run
+            that finishes returns the same result and leaves the same account bytes as the Lean source. It assumes three
+            stated properties of how Solana handles calls to other programs, argued from Agave's code and not proven; a model
+            runtime that answers the AMM's calls as the System and token programs do is proven to have all three. As first
+            published, the first of those assumptions was too strong for any real runtime to meet, so the theorem covered no
+            run that makes a call; a review found this and it was corrected on 6 December 2026 (kit v0.2.0), with no proof and
+            no program changed. Not covered: inputs that repeat an account just before one holding more than 0.0105 SOL,
+            runs that fail or run out of compute, and what each whole instruction does with funds.</span></p>
           <p><b>What is tested, not proven.</b> What each whole instruction does with accounts: covered by tests, not yet by a
             theorem that says it. The app and its backend are ordinary software.</p>
           <p><b>Where it stands.</b> The proof about the bytes is about one build. On 5 December 2026 that was the build on chain, and
