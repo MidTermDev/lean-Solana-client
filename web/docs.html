@@ -455,14 +455,13 @@
             launch curve has no liquidity to add or remove, and no later migration. The app at amm.leanclient.app builds each
             transaction and your own wallet signs it.</p>
           <p><b>What is proven.</b> Two things. The arithmetic: a swap never lowers the product of the pool's reserves, a
-            deposit pays for its shares, and a withdrawal is paid no more than its shares are worth. And the compiled bytes: a
-            run of the proven build's bytecode that finishes returns what the Lean source returns and leaves the same account
-            data, assuming that inputs are laid out as the loader lays them out and that calls to other programs behave as
-            stated. That proof was written by hand, with the kit's
-            description of Solana's bytecode, not by the kit's automatic prover.</p>
+            deposit pays for its shares, and a withdrawal is paid no more than its shares are worth. <span data-amm-bytes>A proof about the compiled bytes, written by hand with the kit's
+            description of Solana's bytecode, says that a run of the proven build that finishes returns what the Lean source
+            returns. It is being re-checked: a review on 5 December 2026 found that its assumption about calls to other
+            programs was stated too strongly to cover a real call, and that assumption is being restated.</span></p>
           <p><b>What is tested, not proven.</b> What each whole instruction does with accounts: covered by tests, not yet by a
             theorem that says it. The app and its backend are ordinary software.</p>
-          <p><b>Where it stands.</b> The proof is about one build. On 5 December 2026 that was the build on chain, and
+          <p><b>Where it stands.</b> The proof about the bytes is about one build. On 5 December 2026 that was the build on chain, and
             OtterSec's verifier reported it as matching the public source; the <a href="/verify">Verify page</a> shows its
             answer now. After an upgrade, the proof says nothing about the new build until that build is proven.</p>
           <p><b>The stake pool.</b> The app's Stake view uses a standard SPL stake pool whose token is lSOL. It is not Lean code and no proof covers

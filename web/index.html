@@ -494,10 +494,8 @@
         <div class="claim">
           <h3>Lean AMM</h3>
           <div><span class="tag lab">proven</span><p>Its formulas: a swap never lowers the product of the pool's reserves, a
-            deposit pays for its shares, a withdrawal is paid no more than its shares are worth. And its compiled bytes: one
-            build of the program behaves as its Lean source does, on every run that finishes, under stated assumptions, chiefly
-            about calls to other programs. On 5 December 2026 that build was the one on
-            mainnet.</p></div>
+            deposit pays for its shares, a withdrawal is paid no more than its shares are worth. <span data-amm-bytes>A proof that its compiled bytes match its Lean source is being
+            re-checked: a review found its assumption about calls to other programs was stated too strongly.</span></p></div>
           <div><span class="tag lab">tested, not proven</span><p>What each whole operation (a swap, a deposit, a launch) does with accounts. The app and
             its backend are ordinary software. Not audited by a security firm. Its deployer can upgrade the program, and the
             proof says nothing about a new build.</p></div>
