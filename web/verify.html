@@ -3,85 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lean Verify · verified builds for Lean programs on Solana</title>
-<meta name="description" content="Get the verified mark on Solscan and the Solana Explorer for a Solana program written in Lean: rebuilt from its public source, its proofs checked on the way, byte for byte what runs on chain.">
+<title>Lean Verify · Lean Client</title>
+<meta name="description" content="Verified builds for Solana programs written in Lean: the public verifier rebuilds your program from its public source with the official Lean toolchain and matches it, byte for byte, to what runs on chain.">
 <meta property="og:title" content="Lean Verify">
 <meta property="og:description" content="Verified builds for Solana programs written in Lean.">
 <meta property="og:image" content="https://leanclient.app/og.png">
 <meta name="theme-color" content="#0002fd">
-<link rel="icon" href="logo.svg">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Instrument+Sans:wght@400..600&family=Silkscreen&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script>try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<link rel="stylesheet" href="/site.css">
 <style>
-  /* Lean Client's page, for its verifier: white pixels on #0002fd, paper on the blue, stepped corners. */
-  :root {
-    --brand: #0002fd; --page: #0002fd; --on: #ffffff; --on-2: rgba(255, 255, 255, 0.82); --on-3: rgba(255, 255, 255, 0.66);
-    --on-line: rgba(255, 255, 255, 0.28); --paper: #ffffff; --paper-2: #f0f1ff; --paper-3: #e1e2ff;
-    --ink: #07093f; --ink-2: #3f4386; --ink-3: #7477b2; --accent: #0002fd; --deep: #00016e; --ok: #00a86b; --bad: #e5484d;
-    --step: 4px; --gutter: 24px;
-    --display: "Bricolage Grotesque", "Instrument Sans", system-ui, sans-serif;
-    --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-    --pixel: "Silkscreen", "Geist Mono", monospace;
-    --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-    color-scheme: light;
-  }
-  :root[data-theme="night"] {
-    --page: #03042a; --on-line: rgba(255, 255, 255, 0.16); --paper: #0a0c45; --paper-2: #10135a; --paper-3: #1b1f76;
-    --ink: #eef0ff; --ink-2: #b2b5ec; --ink-3: #8084c8; --accent: #7075ff; --deep: #000000; --ok: #3fe0a0; --bad: #ff7b7f;
-    color-scheme: dark;
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; scroll-padding-top: 80px; background: var(--page); }
-  body { margin: 0; background: var(--page); color: var(--on); font-family: var(--sans); font-size: 17px; line-height: 1.6;
-    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: clip; }
-  a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-  a:hover { text-decoration-thickness: 2px; }
-  ::selection { background: #fff; color: var(--brand); }
-  :focus-visible { outline: 2px dashed currentColor; outline-offset: 3px; }
-  code, pre { font-family: var(--mono); }
-  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 32px; }
-  .tag { font-family: var(--pixel); font-size: 16px; letter-spacing: 0.02em; text-transform: uppercase; line-height: 1; font-weight: 400; }
-
-  /* navigation */
-  .nav { position: sticky; top: 0; z-index: 30; background: var(--page); transition: box-shadow .2s; }
-  .nav.scrolled { box-shadow: 0 1px 0 var(--on-line); }
-  .nav .wrap { display: flex; align-items: center; height: 68px; gap: 8px; }
-  .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--on); text-decoration: none; margin-right: auto; }
-  .brand svg { width: 30px; height: auto; display: block; }
-  .brand .sub { font-family: var(--pixel); font-size: 22px; letter-spacing: .04em; line-height: 1; margin-left: 2px; }
-  .nav a.link { color: var(--on-2); text-decoration: none; font-size: 15px; padding: 8px 12px; position: relative; white-space: nowrap; }
-  .nav a.link:hover { color: var(--on); }
-  .nav a.link::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 4px; height: 2px; background: var(--on);
-    transform: scaleX(0); transform-origin: left; transition: transform .2s steps(6); }
-  .nav a.link:hover::after { transform: scaleX(1); }
-  .theme { display: inline-flex; align-items: center; gap: 8px; background: none; border: 1px solid var(--on-line); color: var(--on);
-    height: 36px; padding: 0 12px; cursor: pointer; font: inherit; font-size: 14px; margin-left: 6px; }
-  .theme:hover { border-color: var(--on); }
-  .theme svg { width: 14px; height: 14px; shape-rendering: crispEdges; }
-
-  /* buttons: paper with a hard pixel shadow that presses in */
-  .btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; font: 600 16px var(--sans);
-    text-decoration: none; cursor: pointer; border: 0; transition: transform .08s, box-shadow .08s; white-space: nowrap; }
-  .btn.solid { background: var(--paper); color: var(--accent); box-shadow: 5px 5px 0 var(--deep); }
-  .btn.solid:hover { transform: translate(-2px, -2px); box-shadow: 7px 7px 0 var(--deep); }
-  .btn.solid:active { transform: translate(4px, 4px); box-shadow: 1px 1px 0 var(--deep); }
-  .btn.ghost { background: transparent; color: var(--on); box-shadow: inset 0 0 0 2px var(--on); }
-  .btn.ghost:hover { background: var(--on); color: var(--brand); }
-  :root[data-theme="night"] .btn.ghost:hover { color: var(--page); }
-  :root[data-theme="night"] .btn.solid { background: var(--brand); color: #fff; }
-  .gh { height: 36px; padding: 0 14px; font-size: 14px; margin-left: 4px; box-shadow: 3px 3px 0 var(--deep) !important; }
-
-  /* hero */
-  .hero { padding: 64px 0 96px; }
+  /* Lean Verify's own pieces. The palette, the nav, the footer, buttons, headings and the slab are in /site.css. */
+  h1 { font-size: clamp(46px, 6.2vw, 86px); }
+  .lede { max-width: 600px; }
+  .hero { padding-top: 64px; padding-bottom: 96px; }
   .hero-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 56px; align-items: center; }
-  .hello { display: inline-flex; align-items: center; gap: 10px; color: var(--on-2); }
-  .hello i { width: 8px; height: 8px; background: var(--on); display: inline-block; animation: blink 1.2s steps(1) infinite; }
-  @keyframes blink { 50% { opacity: 0; } }
-  h1 { font-family: var(--display); font-weight: 650; font-size: clamp(46px, 6.2vw, 86px); line-height: 0.98; letter-spacing: -0.032em; margin: 24px 0 28px; }
-  .lede { font-size: 19px; line-height: 1.55; color: var(--on-2); max-width: 600px; margin: 0 0 34px; }
-  .lede b { color: var(--on); font-weight: 600; }
-  .cta { display: flex; gap: 18px; flex-wrap: wrap; }
 
   /* a verification, as a receipt: paper with stepped corners and a hard shadow */
   .receipt { background: var(--paper); color: var(--ink); padding: 28px; box-shadow: 10px 10px 0 var(--deep); min-width: 0; }
@@ -98,18 +36,8 @@
   dl.kv a { color: var(--accent); }
 
   /* sections */
-  section { padding: 96px 0 104px; }
-  .paper { background: var(--paper); color: var(--ink); margin: 0 var(--gutter); --b: 14px;
-    clip-path: polygon(0 calc(var(--b) * 5), calc(var(--b) * 1) calc(var(--b) * 5), calc(var(--b) * 1) calc(var(--b) * 3), calc(var(--b) * 2) calc(var(--b) * 3), calc(var(--b) * 2) calc(var(--b) * 2), calc(var(--b) * 3) calc(var(--b) * 2), calc(var(--b) * 3) calc(var(--b) * 1), calc(var(--b) * 5) calc(var(--b) * 1), calc(var(--b) * 5) 0, calc(100% - var(--b) * 5) 0, calc(100% - var(--b) * 5) calc(var(--b) * 1), calc(100% - var(--b) * 3) calc(var(--b) * 1), calc(100% - var(--b) * 3) calc(var(--b) * 2), calc(100% - var(--b) * 2) calc(var(--b) * 2), calc(100% - var(--b) * 2) calc(var(--b) * 3), calc(100% - var(--b) * 1) calc(var(--b) * 3), calc(100% - var(--b) * 1) calc(var(--b) * 5), 100% calc(var(--b) * 5), 100% calc(100% - var(--b) * 5), calc(100% - var(--b) * 1) calc(100% - var(--b) * 5), calc(100% - var(--b) * 1) calc(100% - var(--b) * 3), calc(100% - var(--b) * 2) calc(100% - var(--b) * 3), calc(100% - var(--b) * 2) calc(100% - var(--b) * 2), calc(100% - var(--b) * 3) calc(100% - var(--b) * 2), calc(100% - var(--b) * 3) calc(100% - var(--b) * 1), calc(100% - var(--b) * 5) calc(100% - var(--b) * 1), calc(100% - var(--b) * 5) 100%, calc(var(--b) * 5) 100%, calc(var(--b) * 5) calc(100% - var(--b) * 1), calc(var(--b) * 3) calc(100% - var(--b) * 1), calc(var(--b) * 3) calc(100% - var(--b) * 2), calc(var(--b) * 2) calc(100% - var(--b) * 2), calc(var(--b) * 2) calc(100% - var(--b) * 3), calc(var(--b) * 1) calc(100% - var(--b) * 3), calc(var(--b) * 1) calc(100% - var(--b) * 5), 0 calc(100% - var(--b) * 5)); }
-  .head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: end; margin-bottom: 48px; }
-  .head .tag { color: var(--on-3); display: block; margin-bottom: 18px; }
-  .paper .head .tag { color: var(--accent); }
-  h2 { font-family: var(--display); font-weight: 650; font-size: clamp(36px, 4.4vw, 58px); line-height: 1.02; letter-spacing: -0.03em; margin: 0; }
-  .intro { font-size: 18px; color: var(--on-2); margin: 0; }
-  .paper .intro { color: var(--ink-2); }
   .intro a, .card a { color: inherit; }
   .paper .intro a, .paper .card a { color: var(--accent); }
-  h3 { font-family: var(--display); font-weight: 600; font-size: 21px; letter-spacing: -0.02em; line-height: 1.2; margin: 0 0 10px; }
   .grid { display: grid; gap: 20px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .card { background: var(--paper-2); padding: 28px; min-width: 0; display: flex; flex-direction: column; }
   .card p { margin: 0; color: var(--ink-2); font-size: 16px; }
@@ -119,7 +47,7 @@
   /* commands, each with a copy button */
   .cmd { display: flex; align-items: stretch; min-width: 0; }
   .cmd pre { flex: 1; margin: 0; padding: 12px 14px; background: var(--paper); font-size: 13px; line-height: 1.6; color: var(--ink);
-    white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+    white-space: pre-wrap; overflow-wrap: break-word; min-width: 0; }
   .alias { margin-bottom: 20px; }
   .alias pre { background: var(--paper-2); }
   .copy { border: 0; background: var(--paper-3); color: var(--ink-2); cursor: pointer; padding: 0 14px; font-family: var(--pixel); font-size: 11px;
@@ -138,53 +66,36 @@
   #result { max-width: 760px; }
   #result[hidden] { display: none; }
 
-  /* footer */
-  footer { padding: 72px 0 64px; }
-  footer .wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 40px; align-items: end; }
-  footer .lc svg { width: 112px; height: auto; display: block; }
-  footer p { margin: 0; color: var(--on-2); font-size: 15px; max-width: 520px; }
-  footer p b { color: var(--on); font-family: var(--display); font-size: 24px; letter-spacing: -0.02em; display: block; margin-bottom: 6px; }
-  footer nav { display: grid; gap: 6px; text-align: right; font-size: 15px; }
-  footer nav a { color: var(--on-2); text-decoration: none; }
-  footer nav a:hover { color: var(--on); text-decoration: underline; }
-
   @media (max-width: 1060px) {
-    .nav a.opt { display: none; }
     .hero-grid, .head, .grid { grid-template-columns: 1fr; }
     .head { gap: 18px; }
-    footer .wrap { grid-template-columns: auto minmax(0, 1fr); }
-    footer nav { grid-column: 1 / -1; text-align: left; grid-auto-flow: column; justify-content: start; gap: 22px; }
   }
   @media (max-width: 660px) {
-    :root { --gutter: 10px; }
-    .paper { --b: 9px; }
-    .wrap { padding-left: 18px; padding-right: 18px; }
-    .theme span { display: none; }
-    .nav .gh { display: none; }
-    section { padding: 72px 0 80px; }
     .receipt, .card { padding: 20px; }
-    footer .wrap { grid-template-columns: 1fr; gap: 24px; }
-    footer nav { grid-auto-flow: row; }
   }
-  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
-<body>
+<body data-page="verify">
+<a class="skip" href="#top">Skip to the content</a>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="lc" viewBox="0 0 643 602"><path fill="currentColor" shape-rendering="crispEdges" d="M172 0h109v34h-109zM108 34h173v33h-173zM74 67h172v33h-172zM37 100h176v30h-176zM37 130h135v36h-135zM342 130h232v36h-232zM0 166h140v31h-140zM315 166h293v31h-293zM0 197h140v34h-140zM281 197h362v34h-362zM0 231h140v29h-140zM246 231h163v29h-163zM539 231h104v29h-104zM0 260h140v37h-140zM213 260h163v37h-163zM539 260h104v37h-104zM0 297h140v70h-140zM213 297h129v70h-129zM0 367h140v32h-140zM0 399h376v34h-376zM0 433h376v31h-376zM539 433h104v31h-104zM37 464h372v34h-372zM506 464h137v34h-137zM37 498h606v12h-606zM213 510h395v28h-395zM281 538h293v31h-293zM315 569h224v33h-224z"/></symbol>
 <symbol id="tick" viewBox="0 0 10 10"><path fill="currentColor" d="M0 0h10v10H0zM2 5v1h1v1h1v1h1V7h1V6h1V5h1V4h1V3H8v1H7v1H6v1H5v1H4V6H3V5z" fill-rule="evenodd"/></symbol></svg>
 
 <header class="nav" id="nav">
   <div class="wrap">
-    <a class="brand" href="#top" aria-label="Lean Verify home"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span class="sub">VERIFY</span></a>
-    <a class="link opt" href="#how">How</a>
-    <a class="link opt" href="#check">Check a program</a>
-    <a class="link opt" href="#means">What it means</a>
-    <a class="link" href="https://leanclient.app/">Lean Client <span aria-hidden="true">↗</span></a>
-    <a class="btn solid gh" href="https://github.com/MidTermDev/lean-Solana-client/tree/main/verify">GitHub</a>
+    <a class="brand" href="/" aria-label="Lean Client home: Verify"><svg viewBox="0 0 643 602" aria-hidden="true"><use href="#lc"/></svg><span class="word">Lean Client</span><span class="sub">VERIFY</span></a>
+    <!-- shared nav -->
+    <nav class="links" aria-label="Main">
+      <a class="link" href="/docs">Docs</a>
+      <a class="link" href="/#node">Node</a>
+      <a class="link wide" href="/verify">Verify</a>
+      <a class="link" href="https://amm.leanclient.app">AMM <span aria-hidden="true">↗</span></a>
+    </nav>
+    <a class="btn solid gh" href="https://github.com/MidTermDev/lean-Solana-client" title="lean-Solana-client: the validator, the compiler and Lean Verify">GitHub</a>
     <button class="theme" id="theme" type="button" aria-label="Switch between blue and night">
       <svg viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 0h3v1H2zM1 1h1v1H1zM0 2h1v3H0zM1 5h1v1H1zM2 6h3v1H2zM5 5h1v1H5zM6 4h1v1H6zM3 1h1v1H3zM2 2h1v3H2zM3 5h2v1H3z"/></svg>
       <span id="theme-name">Night</span>
     </button>
+    <!-- /shared nav -->
   </div>
 </header>
 
@@ -192,18 +103,18 @@
   <div class="wrap hero">
     <div class="hero-grid">
       <div>
-        <span class="hello tag"><i></i>verified builds · Solana programs in Lean</span>
+        <span class="hello tag"><i></i>Lean Client · verified builds · Solana programs in Lean</span>
         <h1>Verified, for programs written in Lean.</h1>
-        <p class="lede">Solscan and the Solana Explorer mark a program <b>verified</b> when its public source rebuilds into exactly the
-          bytes on chain. On its own, the verifier only builds Rust. <b>Lean Verify</b> rebuilds Lean programs with the official
-          toolchain, checks their proofs on the way, and earns them the same mark.</p>
+        <p class="lede">A public verifier, run by OtterSec, reports a program as <b>verified</b> when its public source rebuilds into
+          exactly the bytes on chain. On its own, that verifier only builds Rust. <b>Lean Verify</b> lets it rebuild programs
+          written in Lean, with the official Lean toolchain.</p>
         <div class="cta">
           <a class="btn solid" href="#how">Verify your program</a>
           <a class="btn ghost" href="#check">Check a program</a>
         </div>
       </div>
       <div class="receipt" aria-live="polite">
-        <div class="top"><span class="tag">Lean AMM · mainnet</span><span>OtterSec's verifier, live</span></div>
+        <div class="top"><span class="tag">Lean AMM · mainnet</span><span>OtterSec's verifier, asked just now</span></div>
         <div class="verdict" id="hVerdict"><svg aria-hidden="true"><use href="#tick"/></svg><span>Checking…</span></div>
         <dl class="kv">
           <dt>Program</dt><dd><a href="https://solscan.io/account/AMXwyCL9aEBrbEWdMEi1ro89VCwPhNrQPdeRkGCf9n8E#programVerification">AMXwyCL9aEBrbEWdMEi1ro89VCwPhNrQPdeRkGCf9n8E</a></dd>
@@ -218,9 +129,13 @@
   <section class="paper" id="how">
     <div class="wrap">
       <div class="head">
-        <div><span class="tag">01 · how</span><h2>Three steps to the mark.</h2></div>
-        <p class="intro">From your program's repository, with Docker. The image's tag is the Lean version in your
-          <code>lean-toolchain</code>; it holds that release of Lean, downloaded from its GitHub release and checked against its SHA-256.</p>
+        <div><span class="tag">01 · how</span><h2>Three steps to a verified build.</h2></div>
+        <div><p class="intro">From your program's repository, with Docker. There is one image today, for Lean 4.36.0 on linux/amd64. It
+          holds that release of Lean, downloaded from its GitHub release and checked against its SHA-256.</p>
+          <p class="intro" style="margin-top: 12px; font-size: 15px">
+          <a href="https://github.com/MidTermDev/lean-Solana-client#verify-your-lean-program">The full guide</a> ·
+          <a href="https://github.com/MidTermDev/lean-Solana-client/pkgs/container/lean-verify">the image</a> ·
+          <a href="/docs#verify">Lean Verify in the docs</a></p></div>
       </div>
       <div class="cmd alias"><pre>alias lean-verify='docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/build" ghcr.io/midtermdev/lean-verify:4.36.0'</pre><button class="copy" type="button">Copy</button></div>
       <div class="grid">
@@ -228,7 +143,8 @@
           <span class="tag">1 · init</span>
           <h3>Say how it builds</h3>
           <p>Writes <code>verify/</code>: your build command, which puts the program in <code>$OUT</code>, and the two Cargo files the
-            verifier looks for, with no Rust in them. Start it with <code>lake build</code> and every proof is checked first.</p>
+            verifier looks for, with no Rust in them. If your build runs <code>lake build</code>, the theorems in the modules it builds
+            are checked before anything is compiled.</p>
           <div class="cmd"><pre>lean-verify init my_program 'lake build &amp;&amp; lake exe lean-svm build My.Program My.entrypoint -o "$OUT"'</pre><button class="copy" type="button">Copy</button></div>
         </div>
         <div class="card">
@@ -241,9 +157,9 @@
         <div class="card">
           <span class="tag">3 · publish</span>
           <h3>Let the verifier see</h3>
-          <p>As the program's upgrade authority, with the <a href="https://github.com/Ellipsis-Labs/solana-verifiable-build">solana-verify CLI</a>:
-            record the build on chain (a few thousandths of a SOL of rent), then ask OtterSec's verifier to repeat it. A minute
-            or two later, it's verified.</p>
+          <p>As the program's upgrade authority, with the <a href="https://github.com/solana-foundation/solana-verifiable-build">solana-verify CLI</a>:
+            record the build on chain (this costs a little SOL in rent), then ask OtterSec's verifier to repeat it. When it has, it
+            reports the program as verified.</p>
           <div class="cmd"><pre>solana-verify verify-from-repo … --base-image ghcr.io/midtermdev/lean-verify@…
 solana-verify remote submit-job …</pre></div>
         </div>
@@ -255,8 +171,7 @@ solana-verify remote submit-job …</pre></div>
     <div class="wrap">
       <div class="head">
         <div><span class="tag">02 · check</span><h2>Is it verified?</h2></div>
-        <p class="intro">Any program's address. This asks OtterSec's verifier, which Solscan and the Solana Explorer read, and shows
-          what it compared.</p>
+        <p class="intro">Any program's address. This asks OtterSec's verifier and shows what it compared.</p>
       </div>
       <form class="ask" id="ask">
         <input id="addr" name="addr" placeholder="Program address" autocomplete="off" spellcheck="false" aria-label="Program address">
@@ -275,7 +190,7 @@ solana-verify remote submit-job …</pre></div>
     <div class="wrap">
       <div class="head">
         <div><span class="tag">03 · what it means</span><h2>One claim, made exactly.</h2></div>
-        <p class="intro">The verifier, <a href="https://github.com/Ellipsis-Labs/solana-verifiable-build">solana-verify</a>, rebuilds a
+        <p class="intro">The verifier, <a href="https://github.com/solana-foundation/solana-verifiable-build">solana-verify</a>, rebuilds a
           program in a Docker image and only knows how to run <code>cargo build-sbf</code>. In the Lean Verify image, that command is your
           <code>build.sh</code>, run with Lean's own toolchain. The image is built in public, by GitHub Actions, from
           <a href="https://github.com/MidTermDev/lean-Solana-client/tree/main/verify"><code>verify/</code></a>.</p>
@@ -290,13 +205,15 @@ solana-verify remote submit-job …</pre></div>
         <div class="card">
           <span class="tag">proofs, tied down</span>
           <h3>A proof that fails, a build that doesn't</h3>
-          <p>When the build starts with <code>lake build</code>, Lean checks every theorem before it compiles anything. A failing
-            proof leaves no program to match, so the program on chain is the code the proofs are about. <a href="https://github.com/MidTermDev/lean-amm">Lean AMM</a> is verified this way.</p>
+          <p>If your build runs <code>lake build</code>, the theorems in the modules it builds are checked before anything is
+            compiled, and a failing one leaves no program to match. <a href="https://github.com/MidTermDev/lean-amm">Lean AMM</a>
+            is verified by the same method, with its own earlier image; its build checks the theorems in the program's own
+            modules, not the separate proof about its bytes.</p>
         </div>
         <div class="card">
           <span class="tag">not an audit</span>
           <h3>What it does not say</h3>
-          <p>The mark says nothing about whether the code is right. Proofs say what their statements say; read which ones a program
+          <p>A verified build says nothing about whether the code is right. Proofs say what their statements say; read which ones a program
             has, and what they leave out.</p>
         </div>
       </div>
@@ -304,22 +221,40 @@ solana-verify remote submit-job …</pre></div>
   </section>
 </main>
 
+<!-- shared footer -->
 <footer>
   <div class="wrap">
     <div class="lc"><svg viewBox="0 0 643 602" style="color: #fff" aria-hidden="true"><use href="#lc"/></svg></div>
-    <p><b>Lean Verify</b>Verified builds for Solana programs written in Lean. Open source (MIT), part of
-      <a href="https://leanclient.app/">Lean Client</a>. Programs in Lean are compiled with toly's
-      <a href="https://github.com/aeyakovenko/lean-svm">lean-svm</a>.</p>
-    <nav aria-label="More">
-      <a href="https://github.com/MidTermDev/lean-Solana-client#verify-your-lean-program">Guide</a>
-      <a href="https://github.com/MidTermDev/lean-Solana-client/pkgs/container/lean-verify">The image</a>
-      <a href="https://amm.leanclient.app/">Lean AMM</a>
-      <a href="https://leanclient.app/">Lean Client</a>
+    <p><b>Lean Client</b>Open-source software for Solana, built around Lean 4. Each part says what is proven and what is only tested.</p>
+    <nav aria-label="Site">
+      <span class="tag">Site</span>
+      <a href="/">Home</a>
+      <a href="/docs">Docs</a>
+      <a href="/#node">Public node</a>
+      <a href="/programs">Executor profile</a>
+      <a href="/verify">Lean Verify</a>
     </nav>
+    <nav aria-label="Apps">
+      <span class="tag">Apps</span>
+      <a href="https://amm.leanclient.app">Lean AMM <span aria-hidden="true">↗</span></a>
+      <a href="https://amm.leanclient.app/stake">Stake pool <span aria-hidden="true">↗</span></a>
+    </nav>
+    <nav aria-label="Code">
+      <span class="tag">Code</span>
+      <a href="https://github.com/MidTermDev/lean-Solana-client">lean-Solana-client</a>
+      <a href="https://github.com/MidTermDev/lean-solana-kit">lean-solana-kit</a>
+      <a href="https://github.com/MidTermDev/lean-amm">lean-amm</a>
+      <a href="https://github.com/MidTermDev/lean-Solana-client/releases">Releases</a>
+    </nav>
+    <p class="fine">The validator, the compiler, Lean Verify and this site are MIT licensed. Lean Solana Kit and Lean AMM are
+      Apache-2.0. The kit and Lean AMM build on <a href="https://github.com/aeyakovenko/lean-svm">lean-svm</a>, Anatoly Yakovenko's
+      compiler from Lean to Solana programs. Proofs and verified builds are not an audit.</p>
   </div>
 </footer>
+<!-- /shared footer -->
 
 <script>
+document.querySelectorAll('.nav a.link[href="/' + document.body.dataset.page + '"]').forEach((a) => a.setAttribute('aria-current', 'page'));
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -343,7 +278,7 @@ for (const b of document.querySelectorAll(".copy")) {
 const isAddress = (s) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
 const repoLink = (r) => {
   const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/tree\/([0-9a-f]{40})$/.exec(r.repo_url || "");
-  return m ? `<a href="${esc(r.repo_url)}">${esc(m[1])} @ ${m[2].slice(0, 7)}</a>` : r.repo_url ? `<a href="${esc(r.repo_url)}">${esc(r.repo_url)}</a>` : "–";
+  return m ? `<a href="${esc(r.repo_url)}">${esc(m[1])} @ ${m[2].slice(0, 7)}</a>` : /^https:\/\//.test(r.repo_url || "") ? `<a href="${esc(r.repo_url)}">${esc(r.repo_url)}</a>` : r.repo_url ? esc(r.repo_url) : "–";
 };
 const when = (t) => t ? new Date(t + "Z").toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "–";
 async function status(addr) {

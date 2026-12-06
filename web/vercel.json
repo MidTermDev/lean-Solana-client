@@ -1,4 +1,5 @@
 {
+  "trailingSlash": false,
   "rewrites": [
     {
       "source": "/stake",
@@ -31,6 +32,10 @@
     {
       "source": "/programs",
       "destination": "/programs.html"
+    },
+    {
+      "source": "/docs",
+      "destination": "/docs.html"
     }
   ],
   "redirects": [
