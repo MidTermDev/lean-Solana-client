@@ -28,12 +28,8 @@ jobs:
         run: |
           file build/leanc build/leansol
           ./build/leansol --help
-      - name: the checked-in compiler reproduces itself, and the C compiler emits it too
-        run: |
-          make verify-seed
-          ! nm build/leanc-c | grep ' U '
-          CC=clang make -B build/leanc-c
-          make verify-seed
+      - name: the checked-in compiler reproduces itself
+        run: make verify-seed
       - run: make release
 
   lean-check:

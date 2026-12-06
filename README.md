@@ -92,12 +92,12 @@ chmod +x leansol-x86_64-linux
 git clone https://github.com/MidTermDev/lean-Solana-client
 cd lean-Solana-client
 make              # Lean source in, ELF out: build/leansol
-make test         # the test suite: every test compiled by leanc and checked against its expected output
+make test         # the test suite: every test compiled by leanc and checked against its expected output, and the compiler's own messages
 ./build/leansol   # joins mainnet-beta gossip
 ```
 
-Optional extras: `make lean-check` needs [elan](https://github.com/leanprover/elan) (it fetches Lean 4.36.0), `make
-oracle` needs Rust (cargo), `make verify-seed` a C compiler. `make release` packs `build/leansol` into
+Optional extras: `make lean-check` and `make ddc` need [elan](https://github.com/leanprover/elan) (it fetches Lean
+4.36.0), `make oracle` needs Rust (cargo). `make release` packs `build/leansol` into
 `build/release/` as a versioned tarball with SHA-256 sums.
 
 Within a few seconds you should see nodes pouring in. `ctrl-c` quits. `--cluster testnet` and `--cluster devnet` work the same way.
@@ -165,6 +165,7 @@ Other targets:
 ```sh
 make test         # compile and run the test suite with leanc
 make verify-seed  # optional: the compiler rebuilds itself from its source, byte for byte
+make ddc          # optional: the official Lean toolchain alone rebuilds the compiler, byte for byte
 make lean-check   # optional: type-check everything with the official Lean toolchain too
 ```
 
@@ -1024,7 +1025,7 @@ The official Lean compiler turns Lean into C and hands it to a C toolchain, whic
 - The compiler binary itself is **freestanding**: it is `leanc`'s own output, its Lean source compiled by itself, a static ELF with no libc and no dynamic linker that reaches the kernel through raw syscalls (reading and writing files, mapping memory, exiting).
 - Its output is **freestanding** too. There is no C runtime underneath compiled programs.
 - The runtime is **written in Lean** ([`rt/Rt.lean`](rt/Rt.lean)) and compiled along with your program: the allocator, growable arrays, strings, printing, panics.
-- **Building needs no C toolchain either.** A prebuilt `leanc` is checked in ([`bootstrap/`](bootstrap/)), so `make` goes from Lean source to executable with no compiler installed. It is the compiler's Lean source ([`leanc/Leanc`](leanc/Leanc)) compiled by itself: `make verify-seed` rebuilds it with itself and requires the same bytes, and `make ddc` rebuilds it with the official Lean toolchain alone, no seed involved, and requires the same bytes again. The C compiler it was ported from is still in `leanc/` until it is removed; `make verify-seed` also requires it to emit the same seed and the same client.
+- **Building needs no C toolchain either.** A prebuilt `leanc` is checked in ([`bootstrap/`](bootstrap/)), so `make` goes from Lean source to executable with no compiler installed. It is the compiler's Lean source ([`leanc/Leanc`](leanc/Leanc)) compiled by itself: `make verify-seed` rebuilds it with itself and requires the same bytes, and `make ddc` rebuilds it with the official Lean toolchain alone, no seed involved, and requires the same bytes again. Its own behaviour, every command line and every error it reports, is pinned by [`tests/compiler`](tests/compiler), which `make test` runs.
 
 Under the runtime sit a handful of **intrinsics** that `leanc` turns straight into instructions. In Lean they are ordinary `opaque` declarations:
 
@@ -1183,7 +1184,7 @@ The node table lives in the gossip tile. Other processes read it through a share
 
 Not supported: type classes, polymorphic or higher-order functions, lambdas, dependent types (but for the lengths of `Vector`s), tactics outside proofs, `List`, exceptions, and most of the standard library. Declarations `leanc` has no use for (`theorem`, `instance`, `deriving`) are parsed and skipped, so files can carry proofs and instances for the official toolchain.
 
-**Checks, and the proof that they cannot fire.** Compiled code guards every array access, every operation on `Nat` that could leave 64 bits, and the end of every `match`. [`leanc/prove.c`](leanc/prove.c) removes the guards it can prove are never needed, so that what is left out is left out on a proof and not on a hope. It walks each function the way it runs and keeps what is known on the path it is on as linear inequalities between values: an index was compared with a size, a loop counter is below its limit, an array that was only written to has kept its length. Loop invariants are found by trial (a counter only grows, an array does not shrink, a counter and an array's length keep their distance), and a guess the loop's body does not preserve is dropped. A check is proven when the facts together with its failure have no solution. With `--whole` the same is done between functions: what every caller passes, what a function returns, what every value of a structure keeps true of a field, each kept only if every call, every return and every place such a value is made upholds it.
+**Checks, and the proof that they cannot fire.** Compiled code guards every array access, every operation on `Nat` that could leave 64 bits, and the end of every `match`. [The prover](leanc/Leanc/Prove.lean) removes the guards it can prove are never needed, so that what is left out is left out on a proof and not on a hope. It walks each function the way it runs and keeps what is known on the path it is on as linear inequalities between values: an index was compared with a size, a loop counter is below its limit, an array that was only written to has kept its length. Loop invariants are found by trial (a counter only grows, an array does not shrink, a counter and an array's length keep their distance), and a guess the loop's body does not preserve is dropped. A check is proven when the facts together with its failure have no solution. With `--whole` the same is done between functions: what every caller passes, what a function returns, what every value of a structure keeps true of a field, each kept only if every call, every return and every place such a value is made upholds it.
 
 ```console
 $ make
@@ -1280,8 +1281,10 @@ Measured on one machine (Xeon Gold 5515+), single core unless noted. They are he
 
 | | |
 |---|---|
-| `leanc` source | about 9,900 lines of Lean, 2,500 of them the prover (the C it was ported from, about 8,000 lines, until it is removed) |
+| `leanc` source | about 9,900 lines of Lean, 2,500 of them the prover |
 | `leanc` binary | 792 KB, static, compiled by itself |
+| `leanc` compiling itself | 2.1 s, 31 MB |
+| `leanc` compiling the client (`make`: every check proven, across functions) | 105 s, 97 MB |
 | Runtime checks proven away | all of them: every array access (each by a proof Lean's kernel checks), every `Nat` operation, every match |
 | `leansol` binary | about 2 MB, static (December 2026) |
 | Ed25519 verification (Lean, compiled by `leanc`) | about 2,950 signatures/s per core |
@@ -1311,12 +1314,11 @@ bootstrap/leanc   the compiler, prebuilt: what `make` uses
 leanc/            the compiler
   Leanc/            its source, in Lean, which the seed is compiled from by itself; native/ and official/
                     hold its host for leanc and for the official toolchain (`make ddc`)
-  *.c leanc.h       the C compiler it was ported from (freestanding), until it is removed:
-  lex.c parse.c     Lean's grammar, including the column-sensitive parts
-  elab.c            type checker; inlining and constant folding
-  live.c            ownership analysis: which uses can move instead of copy
-  prove.c           which runtime checks can never fire, within functions and across them
-  gen.c             x86-64 encoder (with AVX-512 and SHA), registers, reference counting, ELF writer
+    Lex Parse         Lean's grammar, including the column-sensitive parts
+    Elab Inline       type checker; inlining and constant folding
+    Live              ownership analysis: which uses can move instead of copy
+    Prove Lin         which runtime checks can never fire, within functions and across them
+    Gen Enc Elf       x86-64 encoder (with AVX-512 and SHA), registers, reference counting, ELF writer
 rt/Rt.lean        the runtime, in Lean: allocator, arrays, strings, panics
 lib/
   Fast.lean         what the compiler does in a few instructions, defined in Lean: wide loads, vector
@@ -1347,6 +1349,7 @@ web/              the site leanclient.app: its pages and two small functions
 verify/           Lean Verify: the image in which solana-verify builds Lean programs (Solscan's "verified")
 deploy/           a systemd unit for a long-running node
 tests/            programs + outputs produced by official Lean
+  compiler/         the compiler's own command lines and the programs it must refuse, with what each prints
   blocks/           a block and a set of shreds from mainnet, as test input
   snapshots/        a snapshot written by Agave's test validator
   zstd/             files compressed by the reference zstd
@@ -1371,7 +1374,6 @@ Being straightforward about what this is:
 - **Gossip is listen-only.** It answers pings but does not serve pull requests or push records to others. (Shreds and repair are two-way: see [Verify blocks](#verify-blocks).)
 - **A simple store.** Records are remembered by hash, up to 400,000; when that fills (every several minutes on mainnet) the hash set is flushed and refilled rather than aged out record by record. The node table survives the flush.
 - **x86-64 Linux only.** The code generator and the syscall numbers are specific to it.
-- **The compiler is not self-hosted.** Its source is C. Nothing in the build uses a C toolchain, because a prebuilt compiler is checked in, but changing the compiler does.
 - **A subset of Lean.** No type classes or higher-order functions is a real restriction; the libraries here are written around it.
 - **`Nat` is 64 bits** (overflow traps rather than wraps; see above).
 - **Young code.** The compiler has been exercised by this repository's Lean and the test suite, not by years of users. The Ed25519 implementation is variable-time, which is fine for verifying public data and not what you want around long-lived secret keys.
@@ -1394,7 +1396,7 @@ Write them with [lean-svm](https://github.com/aeyakovenko/lean-svm), and run the
 Both. The client is written in Lean 4, the language of the theorem prover, and the result is also small: one static binary.
 
 **Is there really no C toolchain involved?**
-Not in building or running anything here: `make` uses the checked-in `leanc` binary, which compiles Lean straight to an ELF. The compiler's source is Lean too ([`leanc/Leanc`](leanc/Leanc)), and the checked-in binary is that source compiled by itself, so changing the compiler needs nothing but the repository (`make update-seed`; see [`bootstrap/`](bootstrap/)). The C compiler it was ported from stays in `leanc/` until it is removed.
+Not in building or running anything here: `make` uses the checked-in `leanc` binary, which compiles Lean straight to an ELF. The compiler's source is Lean too ([`leanc/Leanc`](leanc/Leanc)), and the checked-in binary is that source compiled by itself, so changing the compiler needs nothing but the repository (`make update-seed`; see [`bootstrap/`](bootstrap/)).
 
 **Does anything here use the official Lean compiler or its runtime?**
 No. `make` never touches them. The official toolchain is used only as an independent checker (`make lean-check`, `make ddc`), and is optional.

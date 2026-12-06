@@ -13,7 +13,7 @@ This file is also valid input for the official Lean toolchain (the
 intrinsics are plain `opaque` constants there), so it can be type-checked
 independently of leanc.
 
-Heap object layouts (must match `leanc/gen.c`):
+Heap object layouts (must match `leanc/Leanc/Gen.lean`):
 
     constructor object   [0] refcount  [8] tag    [16 + 8*i] field i
     Array                [0] refcount  [8] size   [16] capacity  [24 + 8*i] element i
@@ -74,7 +74,7 @@ namespace Rt
 /-- Address of a string object (borrowed). -/
 @[extern "leanc_ptr"] opaque strAddr (s : @& String) : UInt64
 
--- Fixed addresses inside the zero-initialised runtime page (BSS_BASE in leanc.h).
+-- Fixed addresses inside the zero-initialised runtime page (`Gen.bssBase` in leanc/Leanc/GenBase.lean).
 def bss : UInt64 := 0x20000000
 def heapCur : UInt64 := 0x20000008
 def heapEnd : UInt64 := 0x20000010

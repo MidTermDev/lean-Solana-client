@@ -4,14 +4,10 @@
 # (a 792 KB static binary: the compiler's Lean source in leanc/Leanc, compiled
 # by itself), and everything after that is leanc turning Lean into machine
 # code. `make verify-seed` checks that the seed reproduces itself from that
-# source, and that the C compiler, still in leanc/*.c until it is removed,
-# emits the same seed and the same client.
+# source; `make ddc` rebuilds it with the official Lean toolchain alone.
 
-CC      ?= cc
-CFLAGS  ?= -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
 LEANC   := build/leanc
 SEED    := bootstrap/leanc
-SRC     := $(wildcard leanc/*.c) leanc/leanc.h
 LEAN_SRC := $(wildcard rt/*.lean lib/*.lean lib/*/*.lean client/*.lean)
 INCLUDE := -I rt -I lib -I client
 # No code may be able to fail at run time: the build stops unless every check is proven away, and every
@@ -46,24 +42,7 @@ release: build/leansol
 
 test: $(LEANC)
 	tests/run.sh
-
-# ---- optional: the compiler from its C source ------------------------------
-
-# No libc, no dynamic linker: leanc itself is a static, freestanding binary.
-build/leanc-c: $(SRC)
-	@mkdir -p build
-	$(CC) -std=gnu11 $(CFLAGS) -ffreestanding -fno-stack-protector -fno-builtin -nostdlib -static \
-		-o $@ leanc/*.c
-
-# Use the compiler built from C instead of the seed.
-from-c: build/leanc-c
-	cp build/leanc-c $(LEANC)
-
-# Hosted build with sanitizers, for working on the compiler itself.
-build/leanc-debug: $(SRC)
-	@mkdir -p build
-	$(CC) -std=gnu11 -g -O0 -Wall -Wextra -Wno-unused-parameter -DLEANC_HOSTED -fsanitize=address,undefined \
-		-fno-builtin -o $@ leanc/*.c
+	tests/compiler/run.sh
 
 # ---- the compiler's own source (leanc/Leanc) and the seed ----------------------
 
@@ -73,13 +52,8 @@ SELF := -I rt -I leanc/native -I leanc
 build/leanc-self: $(SEED) $(LEANC_SRC)         # the checked-in compiler compiling its own source
 	@mkdir -p build
 	$(SEED) $(SELF) -o $@ leanc/native/LeancMain.lean
-verify-seed: build/leanc-self build/leanc-c
-	cmp build/leanc-self $(SEED)                       # the seed reproduces itself
-	build/leanc-c $(SELF) -o build/leanc-from-c leanc/native/LeancMain.lean
-	cmp build/leanc-from-c $(SEED)                     # the compiler built here from C emits the seed too
-	build/leanc-c $(INCLUDE) -o build/leansol.from-c client/Main.lean
-	$(SEED) $(INCLUDE) -o build/leansol.from-seed client/Main.lean
-	cmp build/leansol.from-c build/leansol.from-seed   # and both compile the client to the same bytes
+verify-seed: build/leanc-self                  # the checked-in compiler reproduces itself from its source
+	cmp build/leanc-self $(SEED)
 update-seed:                                   # after a change to leanc/ or rt/Rt.lean (bootstrap/README.md)
 	@mkdir -p build
 	$(SEED) $(SELF) -o build/g1 leanc/native/LeancMain.lean
@@ -173,4 +147,4 @@ lean-check: $(LEANC)
 clean:
 	rm -rf build
 
-.PHONY: all run release test from-c verify-seed update-seed update-seed-official ddc programs oracle conformance lean-check clean
+.PHONY: all run release test verify-seed update-seed update-seed-official ddc programs oracle conformance lean-check clean

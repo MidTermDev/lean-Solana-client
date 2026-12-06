@@ -1,0 +1,66 @@
+# The command lines that are not "compile this program": usage, the driver's own errors, option forms,
+# writing the output. One case a line: a name, then the arguments (shell words, run from the
+# repository root). @D is this directory, @OUT and @MAP the case's output and map, @REPO the
+# repository's absolute path. Directives before the arguments:
+#   @pre=ro444|rw600|running   the output path exists first: a file of that mode, or a running program
+#   @cwd                       run in an empty directory; the default output a.out there is the output
+#   @umask=NNN                 run under that umask
+# Inputs are files of this directory only; the runtime comes through -I rt.
+#
+# usage on stderr, exit 2
+noargs
+unknown-option     --bogus -I rt -o @OUT @D/checks.lean
+single-dash        - -I rt -o @OUT @D/checks.lean
+no-input           -I rt -o @OUT
+o-without-value    -I rt @D/checks.lean -o
+I-without-value    -o @OUT @D/checks.lean -I
+m-without-value    -I rt -o @OUT @D/checks.lean -m
+proven-without-value   -I rt -o @OUT @D/checks.lean --proven
+kernel-without-value   -I rt -o @OUT @D/checks.lean --kernel
+unproven-without-value -I rt -o @OUT @D/checks.lean --unproven
+seventeen-proven   -I rt -o @OUT --proven Chk.a --proven Chk.b --proven Chk.c --proven Chk.d --proven Chk.e --proven Chk.f --proven Chk.g --proven Chk.h --proven Chk.i --proven Chk.j --proven Chk.k --proven Chk.l --proven Chk.m --proven Chk.n --proven Chk.o --proven Chk.p --proven Chk.q @D/checks.lean
+seventeen-kernel   -I rt -o @OUT --kernel Chk.a --kernel Chk.b --kernel Chk.c --kernel Chk.d --kernel Chk.e --kernel Chk.f --kernel Chk.g --kernel Chk.h --kernel Chk.i --kernel Chk.j --kernel Chk.k --kernel Chk.l --kernel Chk.m --kernel Chk.n --kernel Chk.o --kernel Chk.p --kernel Chk.q @D/checks.lean
+help               --help
+v-joined           -vv -I rt -o @OUT @D/checks.lean
+# option forms that are accepted
+I-joined           -Irt -I@D/mod -o @OUT @D/second.lean
+I-order            -I @D/mod -I rt -o @OUT @D/second.lean
+options-after-input  @D/checks.lean -o @OUT -I rt -v
+last-input-wins    -I rt -o @OUT @D/second.lean @D/hello.lean
+last-o-wins        -I rt -o /nonexistent-dir/x -o @OUT @D/checks.lean
+sixteen-proven     -I rt -o @OUT --proven Chk.a --proven Chk.b --proven Chk.c --proven Chk.d --proven Chk.e --proven Chk.f --proven Chk.g --proven Chk.h --proven Chk.i --proven Chk.j --proven Chk.k --proven Chk.l --proven Chk.m --proven Chk.n --proven Chk.o --proven Chk.p @D/checks.lean
+unproven-prefix    -I rt -o @OUT --unproven Chk.c @D/checks.lean
+unproven-last-wins -I rt -o @OUT --unproven Chk.c --unproven Chk.s @D/checks.lean
+proven-prefix-fails  -I rt -o @OUT --proven Chk.s @D/checks.lean
+kernel-prefix-fails  -I rt -o @OUT --kernel Chk.g @D/checks.lean
+proven-and-kernel  -I rt -o @OUT --proven Chk. --kernel Chk. @D/checks.lean
+verbose-map        -v -m @MAP -I rt -o @OUT @D/checks.lean
+default-include    -o @OUT @D/fakert/Rt.lean
+absolute-input     -I rt -o @OUT @REPO/@D/hello.lean
+# the driver's errors: "leanc: error: ...", exit 1
+missing-input      -I rt -o @OUT @D/no-such-file.lean
+no-rt              -o @OUT @D/checks.lean
+no-rt-two-dirs     -I @D/mod -o @OUT @D/checks.lean
+missing-module     -I rt -o @OUT @D/neg/import_missing.lean
+unwritable-output  -I rt -o /nonexistent-dir/x @D/checks.lean
+unwritable-map     -I rt -o @OUT -m /nonexistent-dir/x @D/checks.lean
+thirty-includes    -I 1 -I 2 -I 3 -I 4 -I 5 -I 6 -I 7 -I 8 -I 9 -I 10 -I 11 -I 12 -I 13 -I 14 -I 15 -I 16 -I 17 -I 18 -I 19 -I 20 -I 21 -I 22 -I 23 -I 24 -I 25 -I 26 -I 27 -I 28 -I 29 -I 30 -o @OUT @D/checks.lean
+twentynine-includes  -I 1 -I 2 -I 3 -I 4 -I 5 -I 6 -I 7 -I 8 -I 9 -I 10 -I 11 -I 12 -I 13 -I 14 -I 15 -I 16 -I 17 -I 18 -I 19 -I 20 -I 21 -I 22 -I 23 -I 24 -I 25 -I 26 -I 27 -I 28 -I rt -o @OUT @D/checks.lean
+fake-rt-missing-function  -I @D/fakert -o @OUT @D/hello.lean
+# the -I limit is reported where the thirtieth is read, inside the option loop
+thirty-then-bogus  -I 1 -I 2 -I 3 -I 4 -I 5 -I 6 -I 7 -I 8 -I 9 -I 10 -I 11 -I 12 -I 13 -I 14 -I 15 -I 16 -I 17 -I 18 -I 19 -I 20 -I 21 -I 22 -I 23 -I 24 -I 25 -I 26 -I 27 -I 28 -I 29 -I 30 --bogus
+bogus-then-thirty  --bogus -I 1 -I 2 -I 3 -I 4 -I 5 -I 6 -I 7 -I 8 -I 9 -I 10 -I 11 -I 12 -I 13 -I 14 -I 15 -I 16 -I 17 -I 18 -I 19 -I 20 -I 21 -I 22 -I 23 -I 24 -I 25 -I 26 -I 27 -I 28 -I 29 -I 30
+thirty-no-input    -I 1 -I 2 -I 3 -I 4 -I 5 -I 6 -I 7 -I 8 -I 9 -I 10 -I 11 -I 12 -I 13 -I 14 -I 15 -I 16 -I 17 -I 18 -I 19 -I 20 -I 21 -I 22 -I 23 -I 24 -I 25 -I 26 -I 27 -I 28 -I 29 -I 30
+# an empty argument is an input: only a missing input is a usage error
+empty-input        -I rt -o @OUT ""
+# the default output is a.out in the working directory, mode 755
+default-output     @cwd -I @REPO/rt @REPO/@D/hello.lean
+# writing the output: unlink, then create with the mode, which the umask narrows
+overwrite-readonly @pre=ro444 -I rt -o @OUT @D/hello.lean
+overwrite-private  @pre=rw600 -I rt -o @OUT @D/hello.lean
+overwrite-running  @pre=running -I rt -o @OUT @D/hello.lean
+umask-077          @umask=077 -I rt -o @OUT -m @MAP @D/hello.lean
+# a directory named like a module counts as a module that is found and empty
+module-is-directory  -I rt -o @OUT @D/dirmod/E.lean
+# a program at the edge of what compiles: 1,000 variables in scope (the limit is 1,024)
+lets1000           -I rt -o @OUT @D/lets1000.lean

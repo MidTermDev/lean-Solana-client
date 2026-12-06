@@ -1,0 +1,558 @@
+== noargs  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== unknown-option  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== single-dash  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== no-input  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== o-without-value  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== I-without-value  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== m-without-value  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== proven-without-value  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== kernel-without-value  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== unproven-without-value  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== seventeen-proven  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== seventeen-kernel  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== help  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== v-joined  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== I-joined  exit 0  output 755
+== I-order  exit 0  output 755
+== options-after-input  exit 0  output 755
+| leanc: @OUT: N functions, N constants, N bytes
+| leanc: array accesses proven never to fail: N of N (by Lean's kernel: N)
+| leanc: Nat operations proven never to fail: N of N (by Lean's kernel: N)
+| leanc: Option.get! proven never to fail: N of N (by Lean's kernel: N)
+| leanc: matches proven never to fail: N of N (by Lean's kernel: N)
+| leanc: panic! proven never to fail: N of N (by Lean's kernel: N)
+== last-input-wins  exit 0  output 755
+== last-o-wins  exit 0  output 755
+== sixteen-proven  exit 1
+| tests/compiler/checks.lean:9: not proven: index within bounds (in Chk.get)
+| leanc: error: N checks that had to be proven are not
+== unproven-prefix  exit 0  output 755
+== unproven-last-wins  exit 0  output 755
+| tests/compiler/checks.lean:7: not proven: Nat within 64 bits (in Chk.sum)
+== proven-prefix-fails  exit 1
+| tests/compiler/checks.lean:7: not proven: Nat within 64 bits (in Chk.sum)
+| leanc: error: N checks that had to be proven are not
+== kernel-prefix-fails  exit 1
+| tests/compiler/checks.lean:9: not proven by Lean's kernel: index within bounds (in Chk.get)
+| leanc: error: N checks that had to be proven are not
+== proven-and-kernel  exit 1
+| tests/compiler/checks.lean:7: not proven by Lean's kernel: Nat within 64 bits (in Chk.sum)
+| tests/compiler/checks.lean:7: not proven: Nat within 64 bits (in Chk.sum)
+| tests/compiler/checks.lean:7: not proven by Lean's kernel: index within bounds (in Chk.sum)
+| tests/compiler/checks.lean:9: not proven by Lean's kernel: index within bounds (in Chk.get)
+| tests/compiler/checks.lean:9: not proven: index within bounds (in Chk.get)
+| leanc: error: N checks that had to be proven are not
+== verbose-map  exit 0  output 755  map 644
+| leanc: @OUT: N functions, N constants, N bytes
+| leanc: array accesses proven never to fail: N of N (by Lean's kernel: N)
+| leanc: Nat operations proven never to fail: N of N (by Lean's kernel: N)
+| leanc: Option.get! proven never to fail: N of N (by Lean's kernel: N)
+| leanc: matches proven never to fail: N of N (by Lean's kernel: N)
+| leanc: panic! proven never to fail: N of N (by Lean's kernel: N)
+== default-include  exit 1
+| tests/compiler/fakert/Rt.lean:4:0: error: duplicate definition 'Rt.nothing'
+== absolute-input  exit 0  output 755
+== missing-input  exit 1
+| leanc: error: cannot read 'tests/compiler/no-such-file.lean'
+== no-rt  exit 1
+| leanc: error: leanc: cannot find module 'Rt' (searched N include directories; add one with -I)
+== no-rt-two-dirs  exit 1
+| leanc: error: leanc: cannot find module 'Rt' (searched N include directories; add one with -I)
+== missing-module  exit 1
+| leanc: error: tests/compiler/neg/import_missing.lean: cannot find module 'Nope.Missing' (searched N include directories; add one with -I)
+== unwritable-output  exit 1
+| leanc: error: cannot write '/nonexistent-dir/x'
+== unwritable-map  exit 1  output 755
+| leanc: error: cannot write '/nonexistent-dir/x'
+== thirty-includes  exit 1
+| leanc: error: too many -I directories
+== twentynine-includes  exit 0  output 755
+== fake-rt-missing-function  exit 1
+| leanc: error: runtime function 'Rt.alloc' is missing (is rt/Rt.lean on the include path?)
+== thirty-then-bogus  exit 1
+| leanc: error: too many -I directories
+== bogus-then-thirty  exit 2
+| leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler
+| 
+| usage: leanc [options] Main.lean
+|   -o FILE   output executable (default: a.out)
+|   -I DIR    add a module search directory (the runtime Rt.lean must be on it)
+|   -v        print statistics
+|   -m FILE   write the address of every function to FILE (for reading a profile)
+|   --proven PREFIX    fail unless every runtime check in the functions so named is proven never to fire
+|   --unproven PREFIX  list the checks in the functions so named that are not ("" for all)
+|   --kernel PREFIX    fail unless every bounds check in the functions so named carries a proof (a[i], a[i]'h) for Lean's kernel
+|   --whole            prove across functions too: what callers pass and what is returned (slower)
+|   --keep-checks      emit the proven checks all the same: one that fires is a wrong proof
+== thirty-no-input  exit 1
+| leanc: error: too many -I directories
+== empty-input  exit 1
+| leanc: error: cannot read ''
+== default-output  exit 0  output 755
+== overwrite-readonly  exit 0  output 755
+== overwrite-private  exit 0  output 755
+== overwrite-running  exit 0  output 755
+== umask-077  exit 0  output 700  map 600
+== module-is-directory  exit 0  output 755
+== lets1000  exit 0  output 755
+== neg/ImportBack  exit 1
+| tests/compiler/neg/ImportBack.lean:3:0: error: duplicate definition 'fromBack'
+== neg/OrderBad  exit 1
+| tests/compiler/neg/OrderBad.lean:2:20: error: expected an expression (at ')')
+== neg/OrderDup  exit 1
+| leanc: error: tests/compiler/neg/OrderDup.lean: no 'main' definition (expected `def main : IO Unit`)
+== neg/cap_ctor_fields  exit 1
+| leanc: error: line N: constructors with more than N fields are not supported
+== neg/cap_function_too_large  exit 1
+| leanc: error: function too large
+== neg/cap_function_too_large.whole  exit 1
+| leanc: prover: N walks of N functions in N rounds
+| leanc: error: function too large
+== neg/cap_identifier_too_long  exit 1
+| tests/compiler/neg/cap_identifier_too_long.lean:1:33: error: identifier too long
+== neg/cap_inliner_bindings  exit 1
+| leanc: error: inliner: too many bindings
+== neg/cap_nested_variables  exit 1
+| tests/compiler/neg/cap_nested_variables.lean:1026:2: error: too many nested variables
+== neg/cap_too_many_arguments  exit 1
+| leanc: error: line N: too many arguments
+== neg/cap_too_many_constructors  exit 1
+| leanc: error: too many constructors
+== neg/cap_update_64_fields  exit 1
+| leanc: error: line N: structure update on a structure with more than N fields
+== neg/cap_update_too_many_fields  exit 1
+| leanc: error: too many fields in structure update
+== neg/cap_update_too_many_fields.whole  exit 1
+| leanc: error: too many fields in structure update
+== neg/elab_anon_ctor_no_type  exit 1
+| tests/compiler/neg/elab_anon_ctor_no_type.lean:2:11: error: anonymous constructor ⟨...⟩ needs a known expected type
+== neg/elab_anon_ctor_non_struct  exit 1
+| tests/compiler/neg/elab_anon_ctor_non_struct.lean:1:15: error: anonymous constructor used where Nat is expected
+== neg/elab_anon_pattern_non_struct  exit 1
+| tests/compiler/neg/elab_anon_pattern_non_struct.lean:2:4: error: anonymous constructor pattern needs a structure type, got Nat
+== neg/elab_append_wrong_type  exit 1
+| tests/compiler/neg/elab_append_wrong_type.lean:1:43: error: '++' is only supported on String and ByteArray, not Nat
+== neg/elab_array_empty_arity  exit 1
+| tests/compiler/neg/elab_array_empty_arity.lean:2:23: error: wrong number of arguments
+== neg/elab_array_replicate_arity  exit 1
+| tests/compiler/neg/elab_array_replicate_arity.lean:1:21: error: Array.replicate expects 2 arguments
+== neg/elab_assign_immutable  exit 1
+| tests/compiler/neg/elab_assign_immutable.lean:3:2: error: 'y' is not mutable; declare it with `let mut`
+== neg/elab_assign_io_without_arrow  exit 1
+| tests/compiler/neg/elab_assign_io_without_arrow.lean:4:2: error: this is an IO action; use `y ← ...`
+== neg/elab_assign_unknown_variable  exit 1
+| tests/compiler/neg/elab_assign_unknown_variable.lean:2:2: error: unknown variable 'y'
+== neg/elab_bool_applied  exit 1
+| tests/compiler/neg/elab_bool_applied.lean:1:33: error: Bool constant applied to arguments
+== neg/elab_break_outside_loop  exit 1
+| tests/compiler/neg/elab_break_outside_loop.lean:2:2: error: 'break' outside of a loop
+== neg/elab_builtin_arity  exit 1
+| tests/compiler/neg/elab_builtin_arity.lean:1:31: error: 'ByteArray.size' expects 1 arguments, got 3
+== neg/elab_cannot_index  exit 1
+| tests/compiler/neg/elab_cannot_index.lean:1:26: error: cannot index into Nat
+== neg/elab_cannot_infer_binding  exit 1
+| tests/compiler/neg/elab_cannot_infer_binding.lean:2:2: error: cannot infer the type of this binding
+== neg/elab_complement_nat  exit 1
+| tests/compiler/neg/elab_complement_nat.lean:1:25: error: '~~~' is not defined on Nat
+== neg/elab_const_applied  exit 1
+| tests/compiler/neg/elab_const_applied.lean:2:33: error: 'c' is a constant and cannot be applied
+== neg/elab_constant_cycle  exit 1
+| tests/compiler/neg/elab_constant_cycle.lean:1:0: error: constant 'a' is defined in terms of itself
+== neg/elab_continue_outside_loop  exit 1
+| tests/compiler/neg/elab_continue_outside_loop.lean:2:2: error: 'continue' outside of a loop
+== neg/elab_ctor_arg_count  exit 1
+| tests/compiler/neg/elab_ctor_arg_count.lean:4:13: error: constructor expects 2 arguments, got 1
+== neg/elab_ctor_as_method  exit 1
+| tests/compiler/neg/elab_ctor_as_method.lean:4:29: error: type Color has no field or method 'red'
+== neg/elab_ctor_pattern_arity  exit 1
+| tests/compiler/neg/elab_ctor_pattern_arity.lean:2:4: error: constructor pattern has 2 arguments, expected 1
+== neg/elab_ctor_takes_no_arguments  exit 1
+| tests/compiler/neg/elab_ctor_takes_no_arguments.lean:3:4: error: constructor pattern has 1 arguments, expected 0
+== neg/elab_discarded_value  exit 1
+| tests/compiler/neg/elab_discarded_value.lean:3:2: error: this statement produces a Nat that is discarded; bind it with `let _ ← ...`
+== neg/elab_dot_no_ctor  exit 1
+| tests/compiler/neg/elab_dot_no_ctor.lean:1:22: error: type Option Nat has no constructor or function 'nope'
+== neg/elab_dot_without_type  exit 1
+| tests/compiler/neg/elab_dot_without_type.lean:2:11: error: cannot resolve '.none' without an expected type
+== neg/elab_duplicate_const  exit 1
+| tests/compiler/neg/elab_duplicate_const.lean:2:0: error: duplicate definition 'c'
+== neg/elab_duplicate_def  exit 1
+| tests/compiler/neg/elab_duplicate_def.lean:2:0: error: duplicate definition 'f'
+== neg/elab_duplicate_type  exit 1
+| tests/compiler/neg/elab_duplicate_type.lean:3:0: error: duplicate type 'S'
+== neg/elab_empty_array_literal_no_type  exit 1
+| tests/compiler/neg/elab_empty_array_literal_no_type.lean:2:11: error: cannot infer the element type of #[]; add a type annotation
+== neg/elab_empty_array_no_type  exit 1
+| tests/compiler/neg/elab_empty_array_no_type.lean:2:11: error: cannot infer the element type of this empty array; add a type annotation
+== neg/elab_expression_applied  exit 1
+| tests/compiler/neg/elab_expression_applied.lean:1:33: error: this expression cannot be applied to arguments
+== neg/elab_field_not_function  exit 1
+| tests/compiler/neg/elab_field_not_function.lean:3:23: error: field 'x' is not a function
+== neg/elab_function_type  exit 1
+| tests/compiler/neg/elab_function_type.lean:1:15: error: function types are not supported by leanc (first-order code only)
+== neg/elab_index_not_integer  exit 1
+| tests/compiler/neg/elab_index_not_integer.lean:1:33: error: index must be a Nat or USize, got String
+== neg/elab_io_as_argument  exit 1
+| tests/compiler/neg/elab_io_as_argument.lean:3:35: error: an IO action cannot be passed as a value here; bind its result with ← first
+== neg/elab_io_in_data  exit 1
+| tests/compiler/neg/elab_io_in_data.lean:2:8: error: IO actions cannot be stored in data; IO is only allowed as a return type
+== neg/elab_io_not_bound  exit 1
+| tests/compiler/neg/elab_io_not_bound.lean:3:2: error: this is an IO action; use `let x ← ...` to run it and bind its result
+== neg/elab_io_receiver  exit 1
+| tests/compiler/neg/elab_io_receiver.lean:2:33: error: cannot use the result of an IO action directly; bind it with ← first
+== neg/elab_iterate_non_collection  exit 1
+| tests/compiler/neg/elab_iterate_non_collection.lean:2:11: error: cannot iterate over Nat (supported: ranges, Array, ByteArray)
+== neg/elab_let_without_body  exit 1
+| tests/compiler/neg/elab_let_without_body.lean:1:36: error: expected an expression (at ')')
+== neg/elab_literal_pattern_type  exit 1
+| tests/compiler/neg/elab_literal_pattern_type.lean:2:4: error: literal pattern used with type String
+== neg/elab_local_not_function  exit 1
+| tests/compiler/neg/elab_local_not_function.lean:1:25: error: 'a' is not a function
+== neg/elab_match_arm_count  exit 1
+| tests/compiler/neg/elab_match_arm_count.lean:2:4: error: match arm has 1 patterns but there are 2 scrutinees
+== neg/elab_minmax_non_integer  exit 1
+| tests/compiler/neg/elab_minmax_non_integer.lean:1:33: error: min/max need integer arguments
+== neg/elab_no_field_or_method  exit 1
+| tests/compiler/neg/elab_no_field_or_method.lean:1:25: error: type Nat has no field or method 'frobnicate'
+== neg/elab_no_string_conversion  exit 1
+| tests/compiler/neg/elab_no_string_conversion.lean:3:33: error: no string conversion for type S
+== neg/elab_no_such_ctor  exit 1
+| tests/compiler/neg/elab_no_such_ctor.lean:5:4: error: type Color has no constructor 'blue'
+== neg/elab_none_no_type  exit 1
+| tests/compiler/neg/elab_none_no_type.lean:2:11: error: cannot infer the type of 'none'; add a type annotation
+== neg/elab_not_on_string  exit 1
+| tests/compiler/neg/elab_not_on_string.lean:1:31: error: operator '~~~' needs an integer type
+== neg/elab_operator_needs_integer  exit 1
+| tests/compiler/neg/elab_operator_needs_integer.lean:1:37: error: operator '+' needs an integer type, got String
+== neg/elab_operator_on_type  exit 1
+| tests/compiler/neg/elab_operator_on_type.lean:1:37: error: operator '<' is not supported on type String
+== neg/elab_partial_application  exit 1
+| tests/compiler/neg/elab_partial_application.lean:2:33: error: 'add' expects 2 arguments, got 1 (partial application is not supported)
+== neg/elab_proof_as_value  exit 1
+| tests/compiler/neg/elab_proof_as_value.lean:1:15: error: a proof where a value is expected
+== neg/elab_ptr_needs_variable  exit 1
+| leanc: error: line N: leanc_ptr needs a variable (the object must outlive the pointer)
+== neg/elab_range_as_value  exit 1
+| tests/compiler/neg/elab_range_as_value.lean:2:11: error: ranges can only be used in `for x in [a:b]`
+== neg/elab_refutable_let  exit 1
+| tests/compiler/neg/elab_refutable_let.lean:2:2: error: this pattern can fail; use match instead
+== neg/elab_return_outside_do  exit 1
+| tests/compiler/neg/elab_return_outside_do.lean:1:25: error: expected an expression (at 'return')
+== neg/elab_struct_field_twice  exit 1
+| tests/compiler/neg/elab_struct_field_twice.lean:3:23: error: field 'x' given twice
+== neg/elab_struct_instance_unknown_type  exit 1
+| tests/compiler/neg/elab_struct_instance_unknown_type.lean:2:11: error: structure instance needs a known structure type
+== neg/elab_struct_missing_field  exit 1
+| tests/compiler/neg/elab_struct_missing_field.lean:4:13: error: missing field 'y' of structure P
+== neg/elab_struct_no_field  exit 1
+| tests/compiler/neg/elab_struct_no_field.lean:3:23: error: structure P has no field 'z'
+== neg/elab_too_few_arguments  exit 1
+| tests/compiler/neg/elab_too_few_arguments.lean:1:37: error: 'ByteArray.extract': too few arguments
+== neg/elab_tostring_arity  exit 1
+| tests/compiler/neg/elab_tostring_arity.lean:1:34: error: 'toString' expects 1 argument
+== neg/elab_tuple_pattern_non_tuple  exit 1
+| tests/compiler/neg/elab_tuple_pattern_non_tuple.lean:2:4: error: tuple pattern used with non-tuple type Nat
+== neg/elab_tuple_where_other  exit 1
+| tests/compiler/neg/elab_tuple_where_other.lean:1:15: error: tuple used where Nat is expected
+== neg/elab_two_arg_builtin_arity  exit 1
+| tests/compiler/neg/elab_two_arg_builtin_arity.lean:1:33: error: 'min' expects 2 arguments
+== neg/elab_type_mismatch  exit 1
+| tests/compiler/neg/elab_type_mismatch.lean:1:28: error: type mismatch: expected String, got Nat
+== neg/elab_type_mismatch_arg  exit 1
+| tests/compiler/neg/elab_type_mismatch_arg.lean:2:35: error: type mismatch: expected String, got Nat
+== neg/elab_unary_minus_nat  exit 1
+| tests/compiler/neg/elab_unary_minus_nat.lean:1:25: error: unary minus is not defined on Nat
+== neg/elab_unknown_ctor_dotted  exit 1
+| tests/compiler/neg/elab_unknown_ctor_dotted.lean:2:4: error: unknown constructor 'Foo.bar' for type Option Nat
+== neg/elab_unknown_extern  exit 1
+| tests/compiler/neg/elab_unknown_extern.lean:1:17: error: unknown extern "puts": leanc only links its own leanc_* intrinsics
+== neg/elab_unknown_function  exit 1
+| tests/compiler/neg/elab_unknown_function.lean:1:33: error: unknown identifier 'nope'
+== neg/elab_unknown_identifier  exit 1
+| tests/compiler/neg/elab_unknown_identifier.lean:1:33: error: unknown identifier 'nope'
+== neg/elab_unknown_tuple_projection  exit 1
+| tests/compiler/neg/elab_unknown_tuple_projection.lean:1:32: error: unknown tuple projection '.3'
+== neg/elab_unknown_type  exit 1
+| tests/compiler/neg/elab_unknown_type.lean:1:11: error: unknown type 'Widget'
+== neg/elab_unreached_error_is_not_reported  exit 0  output 755
+== neg/elab_unsupported_array_method  exit 1
+| tests/compiler/neg/elab_unsupported_array_method.lean:1:31: error: unsupported Array method 'foldl' (with 1 arguments)
+== neg/elab_unsupported_option_method  exit 1
+| tests/compiler/neg/elab_unsupported_option_method.lean:1:32: error: unsupported Option method 'getD'
+== neg/elab_unsupported_type_ctor  exit 1
+| tests/compiler/neg/elab_unsupported_type_ctor.lean:1:11: error: unsupported type constructor 'List'
+== neg/elab_vector_bytes_nonzero  exit 1
+| tests/compiler/neg/elab_vector_bytes_nonzero.lean:1:26: error: a Vector of bytes can only be made of zeros here
+== neg/gen_vector_operand_out_of_range  exit 1
+| leanc: error: line N: vector operand out of range
+== neg/gen_vector_operand_out_of_range.whole  exit 1
+| leanc: prover: N walks of N functions in N rounds
+| leanc: error: line N: vector operand out of range
+== neg/gen_vector_slot_not_literal  exit 1
+| leanc: error: line N: the slots of a vector operation must be literal numbers
+== neg/import_cycle_input  exit 1
+| tests/compiler/neg/import_cycle_input.lean:4:0: error: duplicate definition 'fromInput'
+== neg/import_missing  exit 1
+| leanc: error: tests/compiler/neg/import_missing.lean: cannot find module 'Nope.Missing' (searched N include directories; add one with -I)
+== neg/import_self  exit 1
+| tests/compiler/neg/import_self.lean:3:0: error: duplicate definition 'main'
+== neg/lex_bad_char_literal  exit 1
+| tests/compiler/neg/lex_bad_char_literal.lean:1:16: error: bad character literal
+== neg/lex_bad_u_escape_close  exit 1
+| tests/compiler/neg/lex_bad_u_escape_close.lean:1:40: error: bad \u escape
+== neg/lex_bad_u_escape_open  exit 1
+| tests/compiler/neg/lex_bad_u_escape_open.lean:1:37: error: bad \u escape
+== neg/lex_bad_x_escape  exit 1
+| tests/compiler/neg/lex_bad_x_escape.lean:1:37: error: bad \x escape
+== neg/lex_int_too_big  exit 1
+| tests/compiler/neg/lex_int_too_big.lean:1:17: error: integer literal does not fit in 64 bits
+== neg/lex_unexpected_character  exit 1
+| tests/compiler/neg/lex_unexpected_character.lean:1:33: error: unexpected character (byte 0x60)
+== neg/lex_unknown_escape  exit 1
+| tests/compiler/neg/lex_unknown_escape.lean:1:37: error: unknown escape '\q'
+== neg/lex_unterminated_comment  exit 1
+| tests/compiler/neg/lex_unterminated_comment.lean:2:0: error: unterminated comment
+== neg/lex_unterminated_interp  exit 1
+| tests/compiler/neg/lex_unterminated_interp.lean:1:33: error: unterminated string
+== neg/lex_unterminated_string  exit 1
+| tests/compiler/neg/lex_unterminated_string.lean:1:33: error: unterminated string
+== neg/main_missing  exit 1
+| leanc: error: tests/compiler/neg/main_missing.lean: no 'main' definition (expected `def main : IO Unit`)
+== neg/main_with_params  exit 1
+| leanc: error: tests/compiler/neg/main_with_params.lean: main must take no parameters (use Sys.args for the command line)
+== neg/order_callee_signature_at_call  exit 1
+| tests/compiler/neg/order_callee_signature_at_call.lean:3:11: error: unknown type 'Widget'
+== neg/order_duplicate_across_modules  exit 1
+| tests/compiler/neg/order_duplicate_across_modules.lean:3:0: error: duplicate definition 'shared'
+== neg/order_elab_follows_calls  exit 1
+| tests/compiler/neg/order_elab_follows_calls.lean:4:20: error: unknown identifier 'nopeSecond'
+== neg/order_import_error_before_elab  exit 1
+| tests/compiler/neg/OrderBad.lean:2:20: error: expected an expression (at ')')
+== neg/order_lex_before_parse  exit 1
+| tests/compiler/neg/order_lex_before_parse.lean:4:37: error: unknown escape '\q'
+== neg/order_main_body_before_callee_body  exit 1
+| tests/compiler/neg/order_main_body_before_callee_body.lean:6:13: error: unknown identifier 'nopeInMain'
+== neg/order_parse_main_before_import  exit 1
+| tests/compiler/neg/order_parse_main_before_import.lean:5:18: error: expected an expression (at ')')
+== neg/parse_break_as_expression  exit 1
+| tests/compiler/neg/parse_break_as_expression.lean:1:45: error: expected an expression (at 'break')
+== neg/parse_const_without_type  exit 1
+| tests/compiler/neg/parse_const_without_type.lean:1:0: error: definition 'c' needs an explicit return type
+== neg/parse_ctor_colon  exit 1
+| tests/compiler/neg/parse_ctor_colon.lean:2:6: error: use binder syntax for constructor fields: | ctor (x : T) (at ':')
+== neg/parse_def_without_return_type  exit 1
+| tests/compiler/neg/parse_def_without_return_type.lean:1:0: error: definition 'f' needs an explicit return type
+== neg/parse_end_without_namespace  exit 1
+| tests/compiler/neg/parse_end_without_namespace.lean:1:0: error: 'end' without matching namespace/section (at 'end')
+== neg/parse_expected_declaration  exit 1
+| tests/compiler/neg/parse_expected_declaration.lean:1:0: error: expected a declaration (at 'foo')
+== neg/parse_expected_expression  exit 1
+| tests/compiler/neg/parse_expected_expression.lean:1:15: error: expected an expression (at ')')
+== neg/parse_expected_identifier  exit 1
+| tests/compiler/neg/parse_expected_identifier.lean:1:10: error: expected identifier (at number)
+== neg/parse_expected_indented_block  exit 1
+| tests/compiler/neg/parse_expected_indented_block.lean:2:0: error: expected an indented block (at 'def')
+== neg/parse_expected_kw_then  exit 1
+| tests/compiler/neg/parse_expected_kw_then.lean:1:35: error: expected 'then' (at 'else')
+== neg/parse_expected_param_name  exit 1
+| tests/compiler/neg/parse_expected_param_name.lean:1:8: error: expected parameter name (at ':')
+== neg/parse_expected_statement  exit 1
+| tests/compiler/neg/parse_expected_statement.lean:2:0: error: expected an indented block (at end of file)
+== neg/parse_expected_sym  exit 1
+| tests/compiler/neg/parse_expected_sym.lean:1:15: error: expected ')' (at ':')
+== neg/parse_expected_type  exit 1
+| tests/compiler/neg/parse_expected_type.lean:1:11: error: expected a type (at number)
+== neg/parse_extends  exit 1
+| tests/compiler/neg/parse_extends.lean:3:12: error: 'extends' is not supported (at 'extends')
+== neg/parse_instance_binder  exit 1
+| tests/compiler/neg/parse_instance_binder.lean:1:6: error: implicit and instance binders are not supported by leanc (functions must be monomorphic) (at '[')
+== neg/parse_interp_extra_token  exit 1
+| tests/compiler/neg/parse_interp_extra_token.lean:1:37: error: unexpected token in interpolation (at ')')
+== neg/parse_interp_unbalanced  exit 1
+| tests/compiler/neg/parse_interp_unbalanced.lean:1:33: error: unterminated string
+== neg/parse_lambda  exit 1
+| tests/compiler/neg/parse_lambda.lean:1:26: error: lambdas are not supported by leanc yet (at 'fun')
+== neg/parse_list_literal  exit 1
+| tests/compiler/neg/parse_list_literal.lean:1:17: error: list literals are not supported; expected a range [a:b] (at ',')
+== neg/parse_match_no_arms  exit 1
+| tests/compiler/neg/parse_match_no_arms.lean:3:0: error: expected match alternatives (at 'def')
+== neg/parse_modifier_without_declaration  exit 1
+| tests/compiler/neg/parse_modifier_without_declaration.lean:1:8: error: expected a declaration after modifier (at number)
+== neg/parse_namespaces_too_deep  exit 1
+| tests/compiler/neg/parse_namespaces_too_deep.lean:65:0: error: namespaces nested too deeply (at 'namespace')
+== neg/parse_not_column_zero  exit 1
+| tests/compiler/neg/parse_not_column_zero.lean:2:2: error: expected a top-level command at column 0 (at 'def')
+== neg/parse_opaque_without_extern  exit 1
+| tests/compiler/neg/parse_opaque_without_extern.lean:1:0: error: opaque declaration 'f' needs @[extern "..."]
+== neg/parse_unsupported_command  exit 1
+| tests/compiler/neg/parse_unsupported_command.lean:1:0: error: unsupported top-level command (at 'class')
+== neg/parse_unterminated_attribute  exit 1
+| tests/compiler/neg/parse_unterminated_attribute.lean:3:0: error: unterminated attribute (at end of file)
