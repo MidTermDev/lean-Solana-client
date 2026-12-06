@@ -199,11 +199,13 @@ def inlineGlobal (p0 : Prog) (g : Nat) : IO Prog := do   -- C: elab.c 1955-1965
   let p := { p with vars := Array.empty }
   return p.setGlobal g { p.globals[g]! with init := b, vars := vs }
 
-def finishDecls (p0 : Prog) : IO Prog := do   -- C: elab.c 1967-1970
-  let mut p := p0
-  for i in [0:p0.work.size] do
+def finishDecls (p : Prog) : IO Prog := do   -- C: elab.c 1967-1970
+  let nw := p.work.size
+  let ng := p.gwork.size
+  let mut p := p
+  for i in [0:nw] do
     p ← inlineFunc p p.work[i]!
-  for i in [0:p0.gwork.size] do
+  for i in [0:ng] do
     p ← inlineGlobal p p.gwork[i]!
   return p
 

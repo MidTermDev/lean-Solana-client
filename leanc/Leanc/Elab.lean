@@ -1340,10 +1340,10 @@ partial def elabGlobal (p0 : Prog) (g : Nat) : IO Prog := do   -- C: elab.c 1782
 end
 
 /-- Elaborates the body of a queued function; what it calls joins `Prog.work`. -/
-def elabFunc (p0 : Prog) (f : Nat) : IO Prog := do   -- C: elab.c 1759-1780
-  if p0.funcs[f]!.compiled then
-    return p0
-  let p ← resolveSig (p0.setFunc f { p0.funcs[f]! with compiled := true }) f
+def elabFunc (p : Prog) (f : Nat) : IO Prog := do   -- C: elab.c 1759-1780
+  if p.funcs[f]!.compiled then
+    return p
+  let p ← resolveSig (p.setFunc f { p.funcs[f]! with compiled := true }) f
   let fr := p.funcs[f]!
   let (q, c) := p.enterCx fr.node
   let mut p := q

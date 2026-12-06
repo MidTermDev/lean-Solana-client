@@ -314,8 +314,8 @@ def addDef (p : Prog) (d : Nat) : IO Prog := do   -- C: elab.c 337-354
   return (p.pushFunc { noFunc with name := n.name, node := d, ext := n.ext }).putFunc n.name f
 
 /-- Enters a module's declarations, after those of every module it imports. -/
-def addModule (p0 : Prog) (m : Module) : IO Prog := do   -- C: elab.c 295-358
-  let mut p := p0
+def addModule (p : Prog) (m : Module) : IO Prog := do   -- C: elab.c 295-358
+  let mut p := p
   for d in m.decls do
     let k := p.nodes[d]!.kind
     if k == NK.structDecl || k == NK.indDecl then
@@ -394,11 +394,11 @@ def queue (p0 : Prog) (f : Nat) : IO Prog := do   -- C: elab.c 397-410
   return p.pushWork f
 
 /-- Finds a function the generator calls by name and puts it in the work queue. -/
-def require (p0 : Prog) (name : ByteArray) : IO (Prog × Nat) := do   -- C: elab.c 412-417
-  let f := findFunc p0 name
+def require (p : Prog) (name : ByteArray) : IO (Prog × Nat) := do   -- C: elab.c 412-417
+  let f := findFunc p name
   if f == 0 then
     fatal ("runtime function '".toUTF8 ++ name ++ "' is missing (is rt/Rt.lean on the include path?)".toUTF8)
-  let p ← queue p0 f
+  let p ← queue p f
   return (p, f)
 
 end Leanc
