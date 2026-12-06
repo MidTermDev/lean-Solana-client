@@ -1,10 +1,11 @@
 # lean-solana-client build.
 #
 # No C toolchain is involved: the compiler is the prebuilt bootstrap/leanc
-# (a 240 KB static binary), and everything after that is leanc turning Lean
-# into machine code. `make from-c` rebuilds the compiler from its C source
-# for those who want to; `make verify-seed` checks that both compilers emit
-# the same bytes.
+# (a 792 KB static binary: the compiler's Lean source in leanc/Leanc, compiled
+# by itself), and everything after that is leanc turning Lean into machine
+# code. `make verify-seed` checks that the seed reproduces itself from that
+# source, and that the C compiler, still in leanc/*.c until it is removed,
+# emits the same seed and the same client.
 
 CC      ?= cc
 CFLAGS  ?= -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
@@ -58,43 +59,46 @@ build/leanc-c: $(SRC)
 from-c: build/leanc-c
 	cp build/leanc-c $(LEANC)
 
-# The seed's machine code depends on which C compiler built it; what must not
-# depend on anything is its output. Compile the client with the seed and with
-# a compiler built here from C, and require identical bytes.
-verify-seed: build/leanc-c
-	build/leanc-c $(INCLUDE) -o build/leansol.from-c client/Main.lean
-	$(SEED) $(INCLUDE) -o build/leansol.from-seed client/Main.lean
-	cmp build/leansol.from-c build/leansol.from-seed
-	@echo "seed and source agree: identical client binary ($$(sha256sum < build/leansol.from-seed | cut -c1-16)...)"
-
-# After changing leanc/*.c: refresh the seed.
-update-seed: build/leanc-c
-	cp build/leanc-c $(SEED)
-
 # Hosted build with sanitizers, for working on the compiler itself.
 build/leanc-debug: $(SRC)
 	@mkdir -p build
 	$(CC) -std=gnu11 -g -O0 -Wall -Wextra -Wno-unused-parameter -DLEANC_HOSTED -fsanitize=address,undefined \
 		-fno-builtin -o $@ leanc/*.c
 
-# ---- the compiler in Lean (leanc/Leanc: a port in progress, checked against the C compiler) ----
+# ---- the compiler's own source (leanc/Leanc) and the seed ----------------------
 
 LEANC_SRC := $(wildcard leanc/Leanc/*.lean leanc/native/*.lean) rt/Rt.lean
 SELF := -I rt -I leanc/native -I leanc
 
-# The Lean compiler, compiled by the checked-in (C) compiler; then by itself.
-build/leanc-l1: $(SEED) $(LEANC_SRC)
+build/leanc-self: $(SEED) $(LEANC_SRC)         # the checked-in compiler compiling its own source
 	@mkdir -p build
 	$(SEED) $(SELF) -o $@ leanc/native/LeancMain.lean
-build/leanc-l2: build/leanc-l1
-	build/leanc-l1 $(SELF) -o $@ leanc/native/LeancMain.lean
-
-# Once it compiles itself: it reproduces itself, and it compiles the client to the seed's bytes.
-verify-lean: build/leanc-l2
-	cmp build/leanc-l1 build/leanc-l2
-	build/leanc-l1 $(INCLUDE) -o build/leansol.from-lean client/Main.lean
+verify-seed: build/leanc-self build/leanc-c
+	cmp build/leanc-self $(SEED)                       # the seed reproduces itself
+	build/leanc-c $(SELF) -o build/leanc-from-c leanc/native/LeancMain.lean
+	cmp build/leanc-from-c $(SEED)                     # the compiler built here from C emits the seed too
+	build/leanc-c $(INCLUDE) -o build/leansol.from-c client/Main.lean
 	$(SEED) $(INCLUDE) -o build/leansol.from-seed client/Main.lean
-	cmp build/leansol.from-lean build/leansol.from-seed
+	cmp build/leansol.from-c build/leansol.from-seed   # and both compile the client to the same bytes
+update-seed:                                   # after a change to leanc/ or rt/Rt.lean (bootstrap/README.md)
+	@mkdir -p build
+	$(SEED) $(SELF) -o build/g1 leanc/native/LeancMain.lean
+	build/g1 $(SELF) -o build/g2 leanc/native/LeancMain.lean
+	build/g2 $(SELF) -o build/g3 leanc/native/LeancMain.lean
+	cmp build/g2 build/g3
+	cp build/g2 $(SEED)
+update-seed-official:                          # when the old seed cannot build the new compiler
+	@mkdir -p build
+	lake build leanc-official
+	.lake/build/bin/leanc-official $(SELF) -o build/g2 leanc/native/LeancMain.lean
+	build/g2 $(SELF) -o build/g3 leanc/native/LeancMain.lean
+	cmp build/g2 build/g3
+	cp build/g2 $(SEED)
+ddc:                                           # needs the official toolchain: the seed, rebuilt without the seed
+	@mkdir -p build
+	lake build leanc-official
+	.lake/build/bin/leanc-official $(SELF) -o build/leanc-ddc leanc/native/LeancMain.lean
+	cmp build/leanc-ddc $(SEED)
 
 # ---- optional: on-chain programs --------------------------------------------
 #
@@ -169,4 +173,4 @@ lean-check: $(LEANC)
 clean:
 	rm -rf build
 
-.PHONY: all run release test from-c verify-seed update-seed verify-lean programs oracle conformance lean-check clean
+.PHONY: all run release test from-c verify-seed update-seed update-seed-official ddc programs oracle conformance lean-check clean

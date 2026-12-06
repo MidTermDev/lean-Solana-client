@@ -28,7 +28,7 @@ jobs:
         run: |
           file build/leanc build/leansol
           ./build/leansol --help
-      - name: the checked-in compiler matches its source
+      - name: the checked-in compiler reproduces itself, and the C compiler emits it too
         run: |
           make verify-seed
           ! nm build/leanc-c | grep ' U '
@@ -52,6 +52,7 @@ jobs:
           restore-keys: lake-${{ hashFiles('lean-toolchain') }}-
       - run: make
       - run: make lean-check
+      - run: make ddc
 
   oracle:
     name: Agave agrees

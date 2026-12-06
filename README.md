@@ -164,7 +164,7 @@ Other targets:
 
 ```sh
 make test         # compile and run the test suite with leanc
-make verify-seed  # optional: rebuild the compiler from its C source and compare outputs
+make verify-seed  # optional: the compiler rebuilds itself from its source, byte for byte
 make lean-check   # optional: type-check everything with the official Lean toolchain too
 ```
 
@@ -1021,10 +1021,10 @@ The official Lean compiler turns Lean into C and hands it to a C toolchain, whic
 
 **"No dependencies" is meant literally:**
 
-- The compiler binary itself is **freestanding**: built with `-nostdlib -ffreestanding -static`, it has zero undefined symbols and reaches the kernel through seven raw syscalls (`read`, `write`, `open`, `close`, `unlink`, `mmap`, `exit_group`).
+- The compiler binary itself is **freestanding**: it is `leanc`'s own output, its Lean source compiled by itself, a static ELF with no libc and no dynamic linker that reaches the kernel through raw syscalls (reading and writing files, mapping memory, exiting).
 - Its output is **freestanding** too. There is no C runtime underneath compiled programs.
 - The runtime is **written in Lean** ([`rt/Rt.lean`](rt/Rt.lean)) and compiled along with your program: the allocator, growable arrays, strings, printing, panics.
-- **Building needs no C toolchain either.** A prebuilt `leanc` is checked in ([`bootstrap/`](bootstrap/)), so `make` goes from Lean source to executable with no compiler installed. The compiler's own source is C; `make verify-seed` rebuilds it with whatever C compiler you have and requires byte-identical output, which holds for gcc and clang, as C99, C11 or C23.
+- **Building needs no C toolchain either.** A prebuilt `leanc` is checked in ([`bootstrap/`](bootstrap/)), so `make` goes from Lean source to executable with no compiler installed. It is the compiler's Lean source ([`leanc/Leanc`](leanc/Leanc)) compiled by itself: `make verify-seed` rebuilds it with itself and requires the same bytes, and `make ddc` rebuilds it with the official Lean toolchain alone, no seed involved, and requires the same bytes again. The C compiler it was ported from is still in `leanc/` until it is removed; `make verify-seed` also requires it to emit the same seed and the same client.
 
 Under the runtime sit a handful of **intrinsics** that `leanc` turns straight into instructions. In Lean they are ordinary `opaque` declarations:
 
@@ -1280,8 +1280,8 @@ Measured on one machine (Xeon Gold 5515+), single core unless noted. They are he
 
 | | |
 |---|---|
-| `leanc` source | about 8,000 lines of C, 1,420 of them the prover |
-| `leanc` binary | 240 KB, static, zero undefined symbols |
+| `leanc` source | about 9,900 lines of Lean, 2,500 of them the prover (the C it was ported from, about 8,000 lines, until it is removed) |
+| `leanc` binary | 792 KB, static, compiled by itself |
 | Runtime checks proven away | all of them: every array access (each by a proof Lean's kernel checks), every `Nat` operation, every match |
 | `leansol` binary | about 2 MB, static (December 2026) |
 | Ed25519 verification (Lean, compiled by `leanc`) | about 2,950 signatures/s per core |
@@ -1308,7 +1308,10 @@ Measured on one machine (Xeon Gold 5515+), single core unless noted. They are he
 
 ```
 bootstrap/leanc   the compiler, prebuilt: what `make` uses
-leanc/            the compiler's source (C, freestanding)
+leanc/            the compiler
+  Leanc/            its source, in Lean, which the seed is compiled from by itself; native/ and official/
+                    hold its host for leanc and for the official toolchain (`make ddc`)
+  *.c leanc.h       the C compiler it was ported from (freestanding), until it is removed:
   lex.c parse.c     Lean's grammar, including the column-sensitive parts
   elab.c            type checker; inlining and constant folding
   live.c            ownership analysis: which uses can move instead of copy
@@ -1391,10 +1394,10 @@ Write them with [lean-svm](https://github.com/aeyakovenko/lean-svm), and run the
 Both. The client is written in Lean 4, the language of the theorem prover, and the result is also small: one static binary.
 
 **Is there really no C toolchain involved?**
-Not in building or running anything here: `make` uses the checked-in `leanc` binary, which compiles Lean straight to an ELF. The compiler's *source* is C, so changing the compiler itself needs a C compiler (`make from-c`). A rewrite of `leanc` in Lean, so that it compiles itself, is in progress.
+Not in building or running anything here: `make` uses the checked-in `leanc` binary, which compiles Lean straight to an ELF. The compiler's source is Lean too ([`leanc/Leanc`](leanc/Leanc)), and the checked-in binary is that source compiled by itself, so changing the compiler needs nothing but the repository (`make update-seed`; see [`bootstrap/`](bootstrap/)). The C compiler it was ported from stays in `leanc/` until it is removed.
 
 **Does anything here use the official Lean compiler or its runtime?**
-No. `make` never touches them. The official toolchain is used only as an independent checker (`make lean-check`), and is optional.
+No. `make` never touches them. The official toolchain is used only as an independent checker (`make lean-check`, `make ddc`), and is optional.
 
 **Are there proofs?**
 Yes. Every array access in the validator's source is proven in bounds, and the voting rules carry theorems: see [What is proven about it](#what-is-proven-about-it). The rest is tested, not proven.
