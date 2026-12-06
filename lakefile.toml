@@ -6,7 +6,7 @@
 # leanc alone. This exists so every line of Lean in the repo can be checked
 # by the reference implementation.
 name = "lean-solana-client"
-defaultTargets = ["Rt", "Lib", "Client", "Proofs", "Conformance", "Leanc", "LeancHost"]
+defaultTargets = ["Rt", "Lib", "Client", "Proofs", "LeancProofs", "Conformance", "Leanc", "LeancHost"]
 
 [[lean_lib]]
 name = "Rt"
@@ -29,6 +29,14 @@ globs = ["Layout", "Directory", "Parallel", "NetTiles", "VerifyTile", "GossipTil
 name = "Proofs"
 srcDir = "proofs"
 globs = ["Proofs.+"]
+
+# Theorems about the compiler (leanc/Leanc): its signed numbers, the prover's linear arithmetic, the
+# encoders. Their modules share the prefix `Leanc` with the compiler's: build them as a library,
+# `lake build LeancProofs`, not by module name.
+[[lean_lib]]
+name = "LeancProofs"
+srcDir = "proofs"
+roots = ["Leanc.Signed", "Leanc.Linear", "Leanc.Decode"]
 
 [[lean_lib]]
 name = "Conformance"
