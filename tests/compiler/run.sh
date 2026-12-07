@@ -1,7 +1,9 @@
 #!/bin/bash
-# The compiler's own behaviour: the command lines of cli.txt, and every program of neg/, which must be
-# refused. For each case the exit status, standard output and error, and whether an output and a map
-# were written and with which mode, must be what expected.txt says. Never a size or a byte: those are
+# The compiler's own behaviour: the command lines of cli.txt, every program of neg/, which must be
+# refused, and every program of prover/, compiled in four modes and run (a check the prover erased
+# wrongly shows as a missing bounds panic, or under --keep-checks as a panic of its own). For each case
+# the exit status, standard output and error, and whether an output and a map were written and with
+# which mode, must be what expected.txt says. Never a size or a byte: those are
 # the rest of the suite's business. In lines that begin "leanc: " (statistics, counts) numbers are
 # compared as N, since they count the runtime too.
 #
@@ -26,13 +28,20 @@ WHOLE="cap_function_too_large gen_vector_operand_out_of_range cap_update_too_man
     n=$(basename "$f" .lean)
     echo "neg/$n  -I rt -I lib -o @OUT @D/neg/$n.lean"
     case " $WHOLE " in *" $n "*) echo "neg/$n.whole  -v --whole -I rt -I lib -o @OUT @D/neg/$n.lean" ;; esac
+  done
+  for f in $D/prover/*.lean; do
+    n=$(basename "$f" .lean)
+    for m in "" .whole .keep .whole.keep; do
+      o=${m//.whole/ --whole}; o=${o//.keep/ --keep-checks}
+      echo "prover/$n$m  @run$o -I rt -o @OUT @D/prover/$n.lean"
+    done
   done; } > "$W/cases"
 
 lit() { awk -v a="$1" -v b="$2" '{ while ((i = index($0, a)) > 0) $0 = substr($0, 1, i - 1) b substr($0, i + length(a)); print }'; }
 norm() { lit "$W/out" @OUT | lit "$W/map" @MAP | lit "$REPO" @REPO | awk -v p="$1" '/^leanc: / { gsub(/[0-9]+/, "N") } { print p $0 }'; }
 
 while read -r name args; do
-  out=$W/out map=$W/map cwd=$REPO mask= pid=
+  out=$W/out map=$W/map cwd=$REPO mask= pid= run=
   rm -rf "$out" "$map" "$W/cwd"
   args=${args//@OUT/"$qout"}; args=${args//@MAP/"$qmap"}; args=${args//@REPO/"$qrepo"}; args=${args//@D/$D}
   eval "set -- $args"
@@ -44,6 +53,7 @@ while read -r name args; do
         for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(readlink /proc/$pid/exe)" = "$out" ] && break; sleep 0.05; done ;;
       @cwd) cwd=$W/cwd; mkdir -p "$cwd" ;;
       @umask=*) mask=${1#@umask=} ;;
+      @run) run=1 ;;
       *) break ;;
     esac
     shift
@@ -59,6 +69,12 @@ while read -r name args; do
   echo "== $name  exit $code$files"
   norm '> ' < "$W/stdout"
   norm '| ' < "$W/stderr"
+  if [ -n "$run" ] && [ -e "$out" ]; then
+    timeout 60 "$out" > "$W/stdout" 2> "$W/stderr" < /dev/null
+    echo "-- run  exit $?"
+    norm '> ' < "$W/stdout"
+    norm '| ' < "$W/stderr"
+  fi
 done < "$W/cases" > "$W/actual.txt"
 
 n=$(wc -l < "$W/cases")
