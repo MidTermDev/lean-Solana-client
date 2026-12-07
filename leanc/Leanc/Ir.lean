@@ -187,6 +187,9 @@ structure Prog where
   vars : Array Var
   block : Nat
   loopDepth : Nat
+  doVars : Nat               -- the variables of the do block in hand start here
+  action : Nat               -- inside a nested action `(← ...)` (outside any do block of its own): the loop
+                             -- depth at its start, + 1; 0 outside
   deriving Inhabited
 
 structure LiveOut where
@@ -338,7 +341,7 @@ def Prog.init : Prog :=
      ⟨.unit, 0, 0, 0, 0, 0⟩, ⟨.str, 0, 0, 0, 0, 0⟩, ⟨.bytes, 0, 0, 0, 0, 0⟩, ⟨.never, 0, 0, 0, 0, 0⟩],
    #[noDecl], #[noFunc], #[noGlobal], #[noExpr], #[noPat], ByteArray.empty.push 0, Array.empty, Array.empty,
    Array.empty, 0, Array.empty, Array.empty, Array.empty, Array.empty, Array.empty, Array.empty, Array.empty,
-   Array.empty, Array.empty, 0, Array.empty, Array.empty, 0, Array.empty, 0, 0⟩
+   Array.empty, Array.empty, 0, Array.empty, Array.empty, 0, Array.empty, 0, 0, 0, 0⟩
 
 -- ---------------------------------------------------------------- names
 def Prog.intern (p : Prog) (b : ByteArray) : Prog × Nat :=

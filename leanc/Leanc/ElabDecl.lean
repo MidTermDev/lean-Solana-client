@@ -103,6 +103,14 @@ def findLocal (p : Prog) (name : Name) : Nat := Id.run do   -- C: elab.c 154-158
       return p.scopeVar[i]! + 1
   return 0
 
+/-- As in Lean, a binding of a do block may not shadow a mutable variable of the same block: the names
+bound from scope entry `mark` on are checked. -/
+def noMutShadow (p : Prog) (mark : Nat) (pos : Nat) : IO Unit := do
+  for i in [mark:p.nscope] do
+    let v := findLocal { p with nscope := mark } p.scopeName[i]!
+    if v > p.doVars && p.vars[v - 1]!.isMut then
+      errorAt p pos ("mutable variable '".toUTF8 ++ p.name p.scopeName[i]! ++ "' cannot be shadowed".toUTF8)
+
 -- ---------------------------------------------------------------- lookup by name
 /-- C's try_ref: what a full name is, in C's order of precedence. -/
 def tryRef (p : Prog) (full : ByteArray) : Ref :=   -- C: elab.c 627-641

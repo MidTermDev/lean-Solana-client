@@ -1,7 +1,8 @@
 #!/bin/bash
 # The compiler's own behaviour: the command lines of cli.txt, every program of neg/, which must be
-# refused, and every program of prover/, compiled in four modes and run (a check the prover erased
-# wrongly shows as a missing bounds panic, or under --keep-checks as a panic of its own). For each case
+# refused, every program of prover/, compiled in four modes and run (a check the prover erased
+# wrongly shows as a missing bounds panic, or under --keep-checks as a panic of its own), and every
+# program of lang/, compiled and run, where leanc must do what official Lean does. For each case
 # the exit status, standard output and error, and whether an output and a map were written and with
 # which mode, must be what expected.txt says. Never a size or a byte: those are
 # the rest of the suite's business. In lines that begin "leanc: " (statistics, counts) numbers are
@@ -35,6 +36,10 @@ WHOLE="cap_function_too_large gen_vector_operand_out_of_range cap_update_too_man
       o=${m//.whole/ --whole}; o=${o//.keep/ --keep-checks}
       echo "prover/$n$m  @run$o -I rt -o @OUT @D/prover/$n.lean"
     done
+  done
+  for f in $D/lang/*.lean; do
+    n=$(basename "$f" .lean)
+    echo "lang/$n  @run -I rt -o @OUT @D/lang/$n.lean"
   done; } > "$W/cases"
 
 lit() { awk -v a="$1" -v b="$2" '{ while ((i = index($0, a)) > 0) $0 = substr($0, 1, i - 1) b substr($0, i + length(a)); print }'; }

@@ -16,7 +16,7 @@ structure Ps where
   pos : Nat
   file : Name
   ns : Name              -- the namespace, 1 (the empty name) at the top
-  opens : Array Name     -- the namespaces opened so far
+  opens : Array Name     -- the namespaces open here
   deriving Inhabited
 
 structure Pcx where
@@ -58,6 +58,14 @@ def Ps.intern (s : Ps) (b : ByteArray) : Ps × Nat :=
 def Ps.addOpen (s : Ps) (o : Name) : Ps :=
   let ⟨nodes, names, pos, file, ns, opens⟩ := s
   ⟨nodes, names, pos, file, ns, opens.push o⟩
+
+/-- The opens back to the first `n`. -/
+def Ps.dropOpens (s : Ps) (n : Nat) : Ps := Id.run do
+  let ⟨nodes, names, pos, file, ns, opens0⟩ := s
+  let mut opens := opens0
+  while opens.size > n do
+    opens := opens.pop
+  return ⟨nodes, names, pos, file, ns, opens⟩
 
 def Ps.text (s : Ps) (id : Name) (b : ByteArray) : Bool := s.names.eqAt id b
 
@@ -289,7 +297,7 @@ partial def parseInterp (s0 : Ps) (t : Token) : IO (Ps × Nat) := do   -- C: par
       i := i + 1
   return s.push { s.node .interp t with list := parts }
 
-partial def parseMatch (s0 : Ps) (cx : Pcx) (inDo : Bool) : IO (Ps × Nat) := do   -- C: parse.c 252-288
+partial def parseMatch (s0 : Ps) (cx : Pcx) (inDo elem : Bool) : IO (Ps × Nat) := do   -- C: parse.c 252-288
   let t := s0.peek cx
   let mut s ← s0.expectKw cx K.match_
   let mut scr : Array Nat := Array.empty
@@ -302,7 +310,8 @@ partial def parseMatch (s0 : Ps) (cx : Pcx) (inDo : Bool) : IO (Ps × Nat) := do
     s := s.next cx
   s ← s.expectKw cx K.with_
   let mut arms : Array Nat := Array.empty
-  while s.isSym cx K.bar do   -- C fault: no column test, so a dedented arm joins the innermost match
+  let col := (s.peek cx).col   -- as in Lean, an arm left of the first one ends the match
+  while s.isSym cx K.bar && (s.peek cx).col >= col do
     let mut alts : Array Nat := Array.empty   -- each alternative an arm with only its patterns
     while s.isSym cx K.bar do
       s := s.next cx
@@ -328,7 +337,7 @@ partial def parseMatch (s0 : Ps) (cx : Pcx) (inDo : Bool) : IO (Ps × Nat) := do
       s := q
       body := b
     else
-      let (q, b) ← parseExpr s cx 0
+      let (q, b) ← parseTerm s cx elem
       s := q
       body := b
     for arm in alts do
@@ -339,7 +348,7 @@ partial def parseMatch (s0 : Ps) (cx : Pcx) (inDo : Bool) : IO (Ps × Nat) := do
   return s.push { s.node .mtch t with list := scr, list2 := arms }
 
 /-- `let [mut] (name | pattern) [: T] (:= | ←) value`; the body is the caller's. -/
-partial def parseLetHead (s0 : Ps) (cx0 : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 291-312
+partial def parseLetHead (s0 : Ps) (cx0 : Pcx) (stmt : Bool) : IO (Ps × Nat) := do   -- C: parse.c 291-312
   let t := s0.peek cx0
   let cx := { cx0 with lim := t.col + 1 }
   let mut s ← s0.expectKw cx0 K.let_
@@ -359,12 +368,13 @@ partial def parseLetHead (s0 : Ps) (cx0 : Pcx) : IO (Ps × Nat) := do   -- C: pa
     let (q, ty) ← parseType (s.next cx) cx
     s := q
     x := { x with ty := ty }
-  if s.isSym cx K.uLarrow || s.isSym cx K.larrow then
+  let arrow := s.isSym cx K.uLarrow || s.isSym cx K.larrow
+  if arrow then
     s := s.next cx
     x := { x with flag := x.flag + 2 }
   else
     s ← s.expectSym cx K.assign
-  let (q, b) ← parseExpr s cx 0
+  let (q, b) ← parseTerm s cx (arrow && stmt)   -- a term `let y ← do ...` (leanc's own) keeps its block
   return q.push { x with b := b }
 
 /-- `have …` and then the term it is for: no node of its own. -/
@@ -374,17 +384,34 @@ partial def parseHave (s0 : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do   
   let r ← parseExpr s cx 0
   return r
 
-partial def parseIfTerm (s0 : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 399-409
+partial def parseIfTerm (s0 : Ps) (cx : Pcx) (t : Token) (elem : Bool) : IO (Ps × Nat) := do   -- C: parse.c 399-409
   let s := skipFactName (s0.next cx) cx
   let (s, a) ← parseExpr s cx 0
   let s ← s.expectKw cx K.then_
-  let (s, b) ← parseExpr s cx 0
+  let (s, b) ← parseTerm s cx elem
   let s ← s.expectKw cx K.else_
-  let (s, c) ← parseExpr s cx 0
+  let (s, c) ← parseTerm s cx elem
   return s.push { s.node .ite t with a := a, b := b, c := c }
 
+/-- A term; with `elem`, the right of `←` (or a branch or arm of an `if` or `match` there), where, as in
+Lean, a `do` belongs to the enclosing do block (flag 1: its `return`, `break` and `continue` are that block's,
+and its bindings may not shadow that block's mutable variables), and so do a `match`'s patterns (flag 2). -/
+partial def parseTerm (s : Ps) (cx : Pcx) (elem : Bool) : IO (Ps × Nat) := do
+  let t := s.peek cx
+  if elem && s.isKw cx K.do_ then
+    let (q, b) ← parseBlock (s.next cx) cx t
+    return (q.set b { q.nodes[b]! with flag := 1 }, b)
+  if elem && s.isKw cx K.if_ then
+    let r ← parseIfTerm s cx t true
+    return r
+  if elem && s.isKw cx K.match_ then
+    let (q, m) ← parseMatch s cx false true
+    return (q.set m { q.nodes[m]! with flag := 2 }, m)
+  let r ← parseExpr s cx 0
+  return r
+
 partial def parseLetTerm (s0 : Ps) (cx : Pcx) : IO (Ps × Nat) := do   -- C: parse.c 411-416
-  let (s, n) ← parseLetHead s0 cx
+  let (s, n) ← parseLetHead s0 cx false
   let s := if s.isSym cx K.semi then s.next cx else s
   let (s, c) ← parseExpr s cx 0
   return (s.set n { s.nodes[n]! with c := c }, n)
@@ -396,7 +423,7 @@ partial def parseParen (s0 : Ps) (cx0 : Pcx) (t : Token) : IO (Ps × Nat) := do 
     let x := s.node .unit t
     return (s.next cx).push x
   if s.isSym cx K.uLarrow || s.isSym cx K.larrow then
-    let (s, a) ← parseExpr (s.next cx) cx 0
+    let (s, a) ← parseTerm (s.next cx) cx true
     let s ← s.expectSym cx K.rparen
     return s.push { s.node .nested t with a := a }
   let (s, e) ← parseExpr s cx 0
@@ -514,10 +541,10 @@ partial def parsePrimary (s : Ps) (cx : Pcx) : IO (Ps × Nat) := do   -- C: pars
       let r ← parseHave s cx t
       return r
     if o == K.if_ then
-      let r ← parseIfTerm s cx t
+      let r ← parseIfTerm s cx t false
       return r
     if o == K.match_ then
-      let r ← parseMatch s cx false
+      let r ← parseMatch s cx false false
       return r
     if o == K.let_ then
       let r ← parseLetTerm s cx
@@ -752,7 +779,7 @@ partial def parseLoop (s0 : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do   
 partial def parseStmtKw (s : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do   -- C: parse.c 773-821
   let o := t.text
   if o == K.let_ then
-    let r ← parseLetHead s cx
+    let r ← parseLetHead s cx true
     return r
   if o == K.for_ || o == K.while_ || o == K.unless_ then
     let r ← parseLoop s cx t
@@ -764,7 +791,7 @@ partial def parseStmtKw (s : Ps) (cx : Pcx) (t : Token) : IO (Ps × Nat) := do  
     let r ← parseDoIf s cx t.col
     return r
   if o == K.match_ then
-    let (q, n) ← parseMatch s cx true
+    let (q, n) ← parseMatch s cx true false
     return (q.set n { q.nodes[n]! with flag := 1 }, n)
   if o == K.return_ then
     let q := s.next cx
@@ -795,8 +822,9 @@ partial def parseStmt (s0 : Ps) (cx0 : Pcx) : IO (Ps × Nat) := do   -- C: parse
     n := x
   else if t.kind == Tok.ident && (tokIs u .sym K.assign || tokIs u .sym K.uLarrow || tokIs u .sym K.larrow) then
     let q := (s.next cx).next cx
-    let (q2, a) ← parseExpr q cx 0
-    let (q3, x) := q2.push { q2.node .assign t with name := t.text, a := a, flag := (if tokIs u .sym K.assign then 0 else 2) }
+    let arrow := !tokIs u .sym K.assign
+    let (q2, a) ← parseTerm q cx arrow
+    let (q3, x) := q2.push { q2.node .assign t with name := t.text, a := a, flag := (if arrow then 2 else 0) }
     s := q3
     n := x
   if n == 0 then
@@ -972,10 +1000,16 @@ def parseCommands (s0 : Ps) (cx : Pcx) : IO (Ps × Module) := do   -- C: parse.c
   let mut decls : Array Nat := Array.empty
   let mut imports : Array Name := Array.empty
   let mut nsStack : Array Name := Array.empty
+  let mut opStack : Array Nat := Array.empty   -- the number of opens when each scope began
+  let mut inOpen := 0   -- after `open ... in`: the number of opens to go back to after the next command, + 1
+  let mut inKeep := 0   -- and the number after the first such `open`, which alone lasts through a section
   let mut ext : Name := 0
   let mut afterAttr := false
   let mut inl := false
   while (s.peek cx).kind != Tok.eof do
+    if inOpen != 0 && !afterAttr then
+      s := s.dropOpens (inOpen - 1)
+      inOpen := 0
     let t0 := s.peek cx
     if t0.col != 0 && !afterAttr then
       s.err t0 "expected a top-level command at column 0".toUTF8
@@ -1015,9 +1049,16 @@ def parseCommands (s0 : Ps) (cx : Pcx) : IO (Ps × Module) := do   -- C: parse.c
       imports := imports.push nm
     else if kw == K.namespace_ || kw == K.section_ || kw == K.mutual_ then
       s := s.next cx
+      let named := kw == K.namespace_ || (kw == K.section_ && (s.peek cx).kind == Tok.ident && (s.peek cx).col != 0)
+      if named && inOpen != 0 then   -- Lean ends the `in` before `end Q` can
+        s.err t "'open ... in' cannot precede a namespace or a named section".toUTF8
       if nsStack.size == 64 then
         s.err t "namespaces nested too deeply".toUTF8
       nsStack := nsStack.push s.ns
+      opStack := opStack.push (if inOpen != 0 then inOpen - 1 else s.opens.size)   -- `open ... in` lasts to its `end`
+      if kw == K.section_ && inOpen != 0 then   -- `open A in open B in section` is Lean's `section open A
+        s := s.dropOpens inKeep               -- section open B section end`: only A lasts
+      inOpen := 0
       if kw == K.namespace_ then
         let (q, nm) ← s.expectIdent cx
         if q.ns == 1 then
@@ -1033,15 +1074,21 @@ def parseCommands (s0 : Ps) (cx : Pcx) : IO (Ps × Module) := do   -- C: parse.c
         s := s.next cx
       if nsStack.size == 0 then
         s.err t "'end' without matching namespace/section".toUTF8
-      s := { s with ns := nsStack[nsStack.size - 1]! }   -- C fault: the opens stay
+      s := { s.dropOpens opStack[opStack.size - 1]! with ns := nsStack[nsStack.size - 1]! }
       nsStack := nsStack.pop
+      opStack := opStack.pop
     else if kw == K.open_ then
+      let n := s.opens.size
       s := s.next cx
       while (s.peek cx).kind == Tok.ident && (s.peek cx).col != 0 do
         let o := (s.peek cx).text
         s := (s.next cx).addOpen o
-      if s.isKw cx K.in_ then
+      if s.isKw cx K.in_ then   -- for the next command only, which may follow on the same line
         s := s.next cx
+        if inOpen == 0 then
+          inOpen := n + 1
+          inKeep := s.opens.size
+        afterAttr := true
     else if kw == K.def_ || kw == K.abbrev_ || kw == K.opaque_ then
       let (q, d) ← parseDef s cx t ext inl
       s := q
@@ -1063,12 +1110,32 @@ def parseCommands (s0 : Ps) (cx : Pcx) : IO (Ps × Module) := do   -- C: parse.c
       s.err t "unsupported top-level command".toUTF8
   return (s, ⟨decls, imports⟩)
 
+/-- `termination_by` and `decreasing_by` are for the official toolchain: each clause is dropped up to the
+next line's first token at or left of the clause's column, or a `where`, which the parser then refuses. -/
+def dropTermination (s : Ps) (toks : Array Token) : Array Token := Id.run do
+  let a := s.names.find "termination_by".toUTF8
+  let b := s.names.find "decreasing_by".toUTF8
+  if a == 0 && b == 0 then
+    return toks
+  let mut out : Array Token := Array.empty
+  let mut skip := false
+  let mut col := 0
+  for t in toks do
+    if t.kind == Tok.ident && (t.text == a || t.text == b) then
+      skip := true
+      col := t.col
+    else if t.col <= col || t.kind == Tok.eof || (t.kind == Tok.kw && t.text == K.where_) then
+      skip := false
+    if !skip then
+      out := out.push t
+  return out
+
 def parseModule (p : Prog) (file : Name) (src : ByteArray) : IO (Prog × Module) := do   -- C: parse.c 898-901
   let nodes := p.nodes
   let names := p.names
   let p := { p with nodes := Array.empty, names := ⟨ByteArray.empty, Array.empty, Array.empty⟩ }
   let (s, toks) ← Ps.lexAt ⟨nodes, names, 0, file, 1, Array.empty⟩ src 0 src.size 1 0
-  let (s, m) ← parseCommands s ⟨toks, 1, false⟩
+  let (s, m) ← parseCommands s ⟨dropTermination s toks, 1, false⟩
   let ⟨nodes, names, _pos, _file, _ns, _opens⟩ := s
   return ({ p with nodes := nodes, names := names }, m)
 

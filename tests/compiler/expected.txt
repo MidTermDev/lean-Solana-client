@@ -312,6 +312,8 @@
 | tests/compiler/neg/elab_assign_unknown_variable.lean:2:2: error: unknown variable 'y'
 == neg/elab_bool_applied  exit 1
 | tests/compiler/neg/elab_bool_applied.lean:1:33: error: Bool constant applied to arguments
+== neg/elab_break_in_nested_action  exit 1
+| tests/compiler/neg/elab_break_in_nested_action.lean:6:21: error: leanc does not support 'break' inside a nested action `(← ...)`
 == neg/elab_break_outside_loop  exit 1
 | tests/compiler/neg/elab_break_outside_loop.lean:2:2: error: 'break' outside of a loop
 == neg/elab_builtin_arity  exit 1
@@ -326,6 +328,8 @@
 | tests/compiler/neg/elab_const_applied.lean:2:33: error: 'c' is a constant and cannot be applied
 == neg/elab_constant_cycle  exit 1
 | tests/compiler/neg/elab_constant_cycle.lean:1:0: error: constant 'a' is defined in terms of itself
+== neg/elab_continue_in_let_term  exit 1
+| tests/compiler/neg/elab_continue_in_let_term.lean:7:27: error: 'continue' outside of a loop
 == neg/elab_continue_outside_loop  exit 1
 | tests/compiler/neg/elab_continue_outside_loop.lean:2:2: error: 'continue' outside of a loop
 == neg/elab_ctor_arg_count  exit 1
@@ -404,6 +408,8 @@
 | tests/compiler/neg/elab_range_as_value.lean:2:11: error: ranges can only be used in `for x in [a:b]`
 == neg/elab_refutable_let  exit 1
 | tests/compiler/neg/elab_refutable_let.lean:2:2: error: this pattern can fail; use match instead
+== neg/elab_return_in_nested_action  exit 1
+| tests/compiler/neg/elab_return_in_nested_action.lean:4:17: error: leanc does not support 'return' inside a nested action `(← ...)`
 == neg/elab_return_outside_do  exit 1
 | tests/compiler/neg/elab_return_outside_do.lean:1:25: error: expected an expression (at 'return')
 == neg/elab_struct_field_twice  exit 1
@@ -552,6 +558,14 @@
 | tests/compiler/neg/parse_not_column_zero.lean:2:2: error: expected a top-level command at column 0 (at 'def')
 == neg/parse_opaque_without_extern  exit 1
 | tests/compiler/neg/parse_opaque_without_extern.lean:1:0: error: opaque declaration 'f' needs @[extern "..."]
+== neg/parse_open_in_namespace  exit 1
+| tests/compiler/neg/parse_open_in_namespace.lean:6:0: error: 'open ... in' cannot precede a namespace or a named section (at 'namespace')
+== neg/parse_open_in_section_named  exit 1
+| tests/compiler/neg/parse_open_in_section_named.lean:6:0: error: 'open ... in' cannot precede a namespace or a named section (at 'section')
+== neg/parse_termination_indented  exit 1
+| tests/compiler/neg/parse_termination_indented.lean:6:2: error: expected a top-level command at column 0 (at 'def')
+== neg/parse_termination_where  exit 1
+| tests/compiler/neg/parse_termination_where.lean:6:2: error: expected a top-level command at column 0 (at 'where')
 == neg/parse_unsupported_command  exit 1
 | tests/compiler/neg/parse_unsupported_command.lean:1:0: error: unsupported top-level command (at 'class')
 == neg/parse_unterminated_attribute  exit 1
@@ -604,3 +618,25 @@
 == prover/product_bound_unknown.whole.keep  exit 0  output 755
 -- run  exit 101
 | leanc panic: index out of bounds (line 8)
+== lang/do_element  exit 0  output 755
+-- run  exit 0
+> +a!+b!. +a!+b! 4 999
+== lang/loop_in_nested_action  exit 0  output 755
+-- run  exit 0
+> 24 52
+== lang/match_dedent  exit 0  output 755
+-- run  exit 0
+> 10 11 20
+== lang/mut_shadowed  exit 1
+| tests/compiler/lang/mut_shadowed.lean:18:4: error: mutable variable 'x' cannot be shadowed
+== lang/open_in_chain  exit 0  output 755
+-- run  exit 0
+> 7 30 6
+== lang/open_scope  exit 0  output 755
+-- run  exit 0
+> 1 2 1 11 1 6 1 2
+== lang/set_index_first  exit 1
+| tests/compiler/lang/set_index_first.lean:4:14: error: unknown identifier 'first'
+== lang/termination  exit 0  output 755
+-- run  exit 0
+> 55 6

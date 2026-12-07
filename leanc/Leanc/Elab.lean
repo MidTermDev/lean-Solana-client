@@ -620,9 +620,8 @@ partial def arrayMethod (p0 : Prog) (recv : Nat) (t : Nat) (name : ByteArray) (a
     let (p, i) ← elabArg p0 args[0]! T.nat
     return p.mkOp .arrGet elem pos 2 recv i 0
   if (name == "set!".toUTF8 && nargs == 2) || (name == "set".toUTF8 && (nargs == 2 || nargs == 3)) then
-    -- C order: the value, then the index (gcc evaluates the arguments of mk_op right to left)
-    let (p, v) ← elabArg p0 args[1]! elem
-    let (p, i) ← elabArg p args[0]! T.nat
+    let (p, i) ← elabArg p0 args[0]! T.nat
+    let (p, v) ← elabArg p args[1]! elem
     let (p, e) := p.mkOp .arrSet t pos 3 recv i v
     -- `set` carries a proof (given, or found by the official toolchain)
     return (if name == "set".toUTF8 then p.setKernel e 1 else p, e)
@@ -840,6 +839,8 @@ partial def elabMatchCore (p0 : Prog) (pos : Nat) (scruts : Array Nat) (arms : A
       let (q, pt) ← elabPat p ar.list[i]! p.exprs[scruts[i]!]!.ty
       p := q
       pats := pats.push pt
+    if stmt || p.nodes[pos]!.flag == 2 then
+      noMutShadow p mark an
     let (q, body) ← if stmt && p.nodes[ar.a]!.kind == NK.do_ then
         elabStmts p p.nodes[ar.a]!.list 0 result tail ar.a
       else elabExpr p ar.a result
@@ -894,6 +895,8 @@ partial def elabLetPat (p0 : Prog) (n : Nat) (init : Nat) (rest : Array Nat) (st
   let (p, pt) ← elabPat p0 p0.nodes[n]!.a p0.exprs[init]!.ty
   if !patIrrefutable p pt then
     errorAt p n "this pattern can fail; use match instead".toUTF8
+  if termBody == 0 then
+    noMutShadow p mark n
   let (p, body) ← if termBody != 0 then elabExpr p termBody expected else elabStmts p rest start expected tail n
   let p := { p with nscope := mark }
   let (p, hv) := p.addVar 0 p.exprs[init]!.ty false
@@ -914,6 +917,7 @@ partial def elabForRange (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do   -- C: 
   let (p, vstep) := if hasStep then p.addVar 0 T.nat false else (p, 0)
   let (p, v) := p.addVar x.name T.nat false
   let p ← bindVar p v n
+  noMutShadow p (p.nscope - 1) n
   let bd := p.nodes[x.b]!
   let (p, body) ← elabStmts p bd.list 0 T.unit false x.b
   let (p, l1) := p.mkLocal vi n
@@ -945,6 +949,7 @@ partial def elabForIn (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do   -- C: ela
   let (p, vn) := p.addVar 0 T.nat false
   let (p, v) := p.addVar x.name et false
   let p ← bindVar p v n
+  noMutShadow p (p.nscope - 1) n
   let bd := p.nodes[x.b]!
   let (p, body) ← elabStmts p bd.list 0 T.unit false x.b
   let (p, l1) := p.mkLocal vi n
@@ -1050,6 +1055,8 @@ partial def elabReturn (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do   -- C: el
   let blk := p0.block
   if blk == 0 then
     errorAt p0 n "'return' outside of a do block".toUTF8
+  if p0.action != 0 then
+    errorAt p0 n "leanc does not support 'return' inside a nested action `(← ...)`".toUTF8
   let x := p0.nodes[n]!
   let (p, a) ← if x.a != 0 then elabExpr p0 x.a p0.exprs[blk]!.ty else pure (p0.mkUnit n)
   let bx := p.exprs[blk]!
@@ -1062,6 +1069,9 @@ partial def elabBreak (p : Prog) (n : Nat) : IO (Prog × Nat) := do   -- C: elab
   let brk := p.nodes[n]!.kind == NK.brk
   if p.loopDepth == 0 then
     errorAt p n ("'".toUTF8 ++ (if brk then "break".toUTF8 else "continue".toUTF8) ++ "' outside of a loop".toUTF8)
+  if p.loopDepth < p.action then   -- a loop outside the action
+    errorAt p n ("leanc does not support '".toUTF8 ++ (if brk then "break".toUTF8 else "continue".toUTF8) ++
+      "' inside a nested action `(← ...)`".toUTF8)
   return p.addExpr (mkE p (if brk then .brk else .cont) T.never n)
 
 /-- One statement that is not a `let` (those scope over the rest of the block). -/
@@ -1090,6 +1100,7 @@ partial def elabStmtsLet (p0 : Prog) (list : Array Nat) (start : Nat) (expected 
   let mark := p.nscope
   let (p, v) := p.addVar x.name p.exprs[init]!.ty ((x.flag &&& 1) != 0)
   let p ← if p.is x.name "_".toUTF8 then pure p else bindVar p v s
+  noMutShadow p mark s
   let (p, body) ← elabStmts p list (start + 1) expected tail s
   let p := { p with nscope := mark }
   return p.mkLet v init body s
@@ -1119,9 +1130,10 @@ partial def elabDo (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := 
   let (p, blk) := p0.addExpr (mkE p0 .block bt n)
   let saveBlock := p.block
   let saveDepth := p.loopDepth
+  let saveVars := p.doVars
   let mark := p.nscope
   let list := p.nodes[n]!.list
-  let (p, a) ← elabStmts { p with block := blk, loopDepth := 0 } list 0 bt true n
+  let (p, a) ← elabStmts { p with block := blk, loopDepth := 0, doVars := p.vars.size, action := 0 } list 0 bt true n
   let mut ty := p.exprs[blk]!.ty
   if ty == 0 then
     ty := p.tyStrip p.exprs[a]!.ty
@@ -1130,7 +1142,7 @@ partial def elabDo (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := 
   if p.tys[ty]!.kind == TK.never then
     ty := T.unit
   let p := p.setExpr blk { p.exprs[blk]! with ty := ty, a := a }
-  return ({ p with block := saveBlock, loopDepth := saveDepth, nscope := mark }, blk)
+  return ({ p with block := saveBlock, loopDepth := saveDepth, doVars := saveVars, action := p0.action, nscope := mark }, blk)
 
 -- ---- expressions
 partial def elabNum (p : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do   -- C: elab.c 1617-1621
@@ -1272,7 +1284,8 @@ partial def elabAscribe (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do   -- C: e
   return (p, e)
 
 partial def elabNested (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do   -- C: elab.c 1742-1748
-  let (p, e) ← elabExpr p0 p0.nodes[n]!.a expected
+  let (p, e) ← elabExpr { p0 with action := p0.loopDepth + 1 } p0.nodes[n]!.a expected
+  let p := { p with action := p0.action }
   if !p.isIo p.exprs[e]!.ty then
     return (p, e)
   -- running the action here yields its plain result
@@ -1303,7 +1316,7 @@ partial def elabExpr (p : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) :=
   | .ite => elabIf p n expected
   | .mtch => elabMatchExpr p n expected
   | .let_ => elabLet p n expected
-  | .do_ => elabDo p n expected
+  | .do_ => if x.flag == 1 then elabBlockSeq p n expected true else elabDo p n expected
   | .struct_ => elabStruct p n expected
   | .anon => elabAnon p n expected
   | .tuple => elabTuple p x.list 0 expected n
