@@ -1282,9 +1282,9 @@ Measured on one machine (Xeon Gold 5515+), single core unless noted. They are he
 | | |
 |---|---|
 | `leanc` source | about 9,900 lines of Lean, 2,500 of them the prover |
-| `leanc` binary | 792 KB, static, compiled by itself |
-| `leanc` compiling itself | 2.1 s, 31 MB |
-| `leanc` compiling the client (`make`: every check proven, across functions) | 105 s, 97 MB |
+| `leanc` binary | 805 KB, static, compiled by itself |
+| `leanc` compiling itself | 1.2 s, 32 MB |
+| `leanc` compiling the client (`make`: every check proven, across functions) | 55 s, 97 MB |
 | Runtime checks proven away | all of them: every array access (each by a proof Lean's kernel checks), every `Nat` operation, every match |
 | `leansol` binary | about 2 MB, static (December 2026) |
 | Ed25519 verification (Lean, compiled by `leanc`) | about 2,950 signatures/s per core |

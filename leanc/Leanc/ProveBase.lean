@@ -54,9 +54,10 @@ structure Pv where
   nfacts : Nat
   links : Array UInt64     -- 8 words a fact: for each of its atoms, the next older fact with it + 1
   dead : Nat               -- index + 1 of a fact that cannot hold; 0 none
-  r0 : Array UInt64        -- the elimination's two buffers
-  r1 : Array UInt64
+  r0 : Array UInt64        -- the elimination's rows
+  r1 : Array UInt64        -- and its scratch
   stamp : Array UInt64     -- gather: the call that last took each fact
+  taken : Array UInt64     -- gather: the call that last took each atom
   now : UInt64
   asp : Nat                -- the units used, for the limit
   cur : Array UInt64       -- the value of every variable of the body, a form each
@@ -89,8 +90,8 @@ structure Pv where
 
 def Pv.init (nexprs nfuncs : Nat) (whole : Bool) : Pv :=
   ⟨Array.empty, Array.replicate 4096 (0 : UInt64), Array.empty, Array.empty, Array.empty, Array.empty, 0,
-   Array.empty, 0, Array.replicate Lin.bufWords (0 : UInt64), Array.replicate Lin.bufWords (0 : UInt64),
-   Array.empty, 0, 0, Array.empty, Array.empty, false, false, Live.zeros nexprs, 0, 0, 0, 0, Array.empty, 0,
+   Array.empty, 0, Array.replicate Lin.rowWords (0 : UInt64), Array.replicate Lin.bufWords (0 : UInt64),
+   Array.empty, Array.empty, 0, 0, Array.empty, Array.empty, false, false, Live.zeros nexprs, 0, 0, 0, 0, Array.empty, 0,
    Array.empty, 0, whole, false, 0, 0, Array.empty, Array.empty,
    Array.replicate 8 (0 : UInt64), Array.replicate 1024 (0 : UInt64), Array.replicate (nfuncs * 15) (0 : UInt64),
    Array.empty, Array.empty, Array.empty⟩
@@ -341,16 +342,21 @@ are related to; the number of rows. -/
 def Pv.gather (pv0 : Pv) (seed : Array UInt64) (n0 : Nat) : Pv × Nat := Id.run do
   let rows0 := pv0.r0
   let st0 := pv0.stamp
-  let pv := { pv0 with r0 := Array.empty, stamp := Array.empty, now := pv0.now + 1 }
+  let tk0 := pv0.taken
+  let pv := { pv0 with r0 := Array.empty, stamp := Array.empty, taken := Array.empty, now := pv0.now + 1 }
   let now := pv.now
   let mut st := st0
   while st.size < pv.nfacts do
     st := st.push (0 : UInt64)
+  let mut tk := tk0
+  while tk.size < pv.terms.size / 12 do
+    tk := tk.push (0 : UInt64)
   let mut rows := rows0
   let mut n := n0
   let mut atoms : Array UInt64 := Array.empty
   for j in [0:Lin.len seed 0] do
     atoms := atoms.push seed[2 + j]!
+    tk := tk.set! seed[2 + j]!.toNat now
   let mut done := 0
   for _ in [0:6] do
     let stop := atoms.size
@@ -392,13 +398,9 @@ def Pv.gather (pv0 : Pv) (seed : Array UInt64) (n0 : Nat) : Pv × Nat := Id.run 
           n := n + 1
           for j in [0:Lin.len tab (li * 18)] do
             let x := tab[li * 18 + 2 + j]!
-            let mut seen := false
-            for y in atoms do
-              if y == x then
-                seen := true
-                break
-            if !seen && atoms.size < 64 then
+            if tk[x.toNat]! != now && atoms.size < 64 then
               atoms := atoms.push x
+              tk := tk.set! x.toNat now
       done := done + 1
   while done < atoms.size && n < 100 do
     let a := atoms[done]!
@@ -406,7 +408,7 @@ def Pv.gather (pv0 : Pv) (seed : Array UInt64) (n0 : Nat) : Pv × Nat := Id.run 
     rows := rows.set! (n * 18 + 10) 1
     n := n + 1
     done := done + 1
-  return ({ pv with r0 := rows, stamp := st }, n)
+  return ({ pv with r0 := rows, stamp := st, taken := tk }, n)
 
 /-- `refute` of the `n` rows of `r0`. -/
 def Pv.refute (pv0 : Pv) (n : Nat) : Pv × Bool :=
@@ -428,8 +430,9 @@ def Pv.prove (pv0 : Pv) (goal : Array UInt64) : Pv × Bool := Id.run do
     let r := pv.r0
     pv := { pv with r0 := Array.empty }
     let r2 := Lin.addTo r 0 goal 0 0xffffffffffffffff (Lin.const 0xffffffffffffffff) 0 1
+    let made := r2[1]! <= 8   -- read before r2 goes back, which must leave it unshared for gather
     pv := { pv with r0 := r2 }
-    if r2[1]! <= 8 then
+    if made then
       let (q, n) := pv.gather goal 1
       let (q2, ok) := q.refute n
       pv := q2

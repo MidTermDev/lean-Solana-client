@@ -90,17 +90,17 @@ def unhex (s : ByteArray) : ByteArray := Id.run do
   return b
 
 -- ---------------------------------------------------------------- signed 64-bit numbers, as UInt64 in two's complement
-def I64.isNeg (a : UInt64) : Bool := a >= 0x8000000000000000
-def I64.lt (a b : UInt64) : Bool := (a ^^^ 0x8000000000000000) < (b ^^^ 0x8000000000000000)
-def I64.le (a b : UInt64) : Bool := (a ^^^ 0x8000000000000000) <= (b ^^^ 0x8000000000000000)
-def I64.neg (a : UInt64) : UInt64 := 0 - a
-def I64.abs (a : UInt64) : UInt64 := if I64.isNeg a then 0 - a else a
+@[inline] def I64.isNeg (a : UInt64) : Bool := a >= 0x8000000000000000
+@[inline] def I64.lt (a b : UInt64) : Bool := (a ^^^ 0x8000000000000000) < (b ^^^ 0x8000000000000000)
+@[inline] def I64.le (a b : UInt64) : Bool := (a ^^^ 0x8000000000000000) <= (b ^^^ 0x8000000000000000)
+@[inline] def I64.neg (a : UInt64) : UInt64 := 0 - a
+@[inline] def I64.abs (a : UInt64) : UInt64 := if I64.isNeg a then 0 - a else a
 
 /-- `a + b` stays in 64 signed bits. -/
-def I64.addOk (a b : UInt64) : Bool := ((a ^^^ (a + b)) &&& (b ^^^ (a + b))) < 0x8000000000000000
+@[inline] def I64.addOk (a b : UInt64) : Bool := ((a ^^^ (a + b)) &&& (b ^^^ (a + b))) < 0x8000000000000000
 
 /-- `a * b` stays in 64 signed bits. -/
-def I64.mulOk (a b : UInt64) : Bool :=
+@[inline] def I64.mulOk (a b : UInt64) : Bool :=
   let x := I64.abs a
   let y := I64.abs b
   if x < 0x80000000 && y < 0x80000000 then true
@@ -109,12 +109,12 @@ def I64.mulOk (a b : UInt64) : Bool :=
   else x * y < 0x8000000000000000
 
 /-- `a / b`, towards zero. By zero: 0. -/
-def I64.div (a b : UInt64) : UInt64 :=
+@[inline] def I64.div (a b : UInt64) : UInt64 :=
   let q := I64.abs a / I64.abs b
   if I64.isNeg a != I64.isNeg b then 0 - q else q
 
 /-- `a % b`, of the sign of `a`. By zero: `a`. -/
-def I64.mod (a b : UInt64) : UInt64 :=
+@[inline] def I64.mod (a b : UInt64) : UInt64 :=
   let r := I64.abs a % I64.abs b
   if I64.isNeg a then 0 - r else r
 

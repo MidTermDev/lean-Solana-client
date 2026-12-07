@@ -7,13 +7,15 @@ says that the value is `>= 0`. Signed numbers are `UInt64` in two's complement (
 could not be made has `n = 9`. An atom is 12 words of the prover's table `terms`, its upper bound at 6
 and its lower bound at 7.
 
-The elimination works on two buffers of `Lin.bufWords` words, swapped every round: 168 rows, then the
-round's own scratch (`ids pos neg ip in kp kn`). -/
+The elimination keeps its rows in `r`, of `Lin.rowWords` words: the rows it is given, then those each
+round makes (at most 160 a round, for 48 rounds). Its scratch `o`, of `Lin.bufWords` words, lists the
+rows of a round (two lists of 168, used in turn), then holds the round's own tables. -/
 namespace Leanc
 
 def Lin.inf : UInt64 := 0x7fffffffffffffff   -- an upper bound not known
 def Lin.big : UInt64 := 0x4000000000000000
-def Lin.bufWords : Nat := 3952               -- 168 · 18 rows, then 96 · 3 + 160 · 4 words of scratch
+def Lin.rowWords : Nat := 141264             -- (168 + 48 · 160) · 18
+def Lin.bufWords : Nat := 1955               -- 2 · 168 + 2 · 96 + 4 · 160 + 18 + 256 + 512 + 1
 
 def Lin.const (c : UInt64) : Array UInt64 := (Array.replicate 18 (0 : UInt64)).set! 0 c
 
@@ -24,7 +26,7 @@ def Lin.atom (a : UInt64) : Array UInt64 :=
 def Lin.ok (l : Array UInt64) (i : Nat) : Bool := l[i + 1]! <= 8
 
 /-- The number of atoms of the form at `i`; 0 for one that could not be made. -/
-def Lin.len (l : Array UInt64) (i : Nat) : Nat :=
+@[inline] def Lin.len (l : Array UInt64) (i : Nat) : Nat :=
   let n := l[i + 1]!
   if n > 8 then 0 else n.toNat
 
@@ -160,103 +162,149 @@ def Lin.norm (o0 : Array UInt64) (d : Nat) : Array UInt64 := Id.run do
     return o.set! d (I64.div c g)
   return o.set! d (0 - I64.div (0 - c + g - 1) g)
 
-/-- One round of `refute` over the `n` rows of `r`, into `o`: 0 when the rows have no solution, 1 when
-nothing more can be told, `m + 2` when the next round has `m` rows in `o`. -/
-def Lin.round (r : Array UInt64) (o0 : Array UInt64) (n : Nat) : Nat × Array UInt64 := Id.run do
-  let mut o := o0   -- scratch: ids 3024, pos 3120, neg 3216, ip 3312, in 3472, kp 3632, kn 3792
-  let mut na := 0
+/-- In the table of rows at 1442 of `o` (512 slots, `gen · 2^16 + row` for this round's, a row of `r`):
+512 when a row there equals the form at `d` of `q`, else the free slot for it. -/
+def Lin.slot (o : Array UInt64) (gen : UInt64) (r : Array UInt64) (q : Array UInt64) (d : Nat) : Nat := Id.run do
+  let mut h := q[d]! * 0x9E3779B97F4A7C15 + q[d + 1]!
+  for j in [0:Lin.len q d] do
+    h := (h ^^^ q[d + 2 + j]!) * 0x9E3779B97F4A7C15 + q[d + 10 + j]!
+  let mut s := (h >>> 55).toNat
+  for _ in [0:512] do
+    let v := o[1442 + s]!
+    if v >>> 16 != gen then
+      return s
+    if Lin.eq r ((v &&& 65535).toNat * 18) q d then
+      return 512
+    s := (s + 1) % 512
+  return 512
+
+/-- One round of `refute` over the `n` rows of `r` listed at `cur` of `o`: 0 when the rows have no
+solution, 1 when nothing more can be told, `m + 2` when the next round has the `m` rows listed at
+`168 - cur`. The new rows go to `r` from row `top`, which is given back. -/
+def Lin.round (r0 : Array UInt64) (o0 : Array UInt64) (n : Nat) (cur : Nat) (top0 : Nat) :
+    Nat × Nat × Array UInt64 × Array UInt64 := Id.run do
+  let mut r := r0
+  let mut o := o0   -- scratch: atoms 336, their slots 432, ip 528, in 688, kp 848, kn 1008, a new row 1168
+  let nxt := 168 - cur
+  let gen := o[1954]! + 1   -- the slots of the tables at 1186 and 1442 that hold an older `gen` are free
+  o := o.set! 1954 gen
+  let mut na := 0   -- an atom's slot holds `gen · 2^24 + pos · 2^16 + neg · 2^8 + id`, pos and neg its counts
   for i in [0:n] do
-    let rn := r[i * 18 + 1]!.toNat
-    if rn == 0 && I64.isNeg r[i * 18]! then
-      return (0, o)
+    let ri := o[cur + i]!.toNat * 18
+    let rn := r[ri + 1]!.toNat
+    if rn == 0 && I64.isNeg r[ri]! then
+      return (0, top0, r, o)
     for j in [0:rn] do
-      let x := r[i * 18 + 2 + j]!
-      let mut a := na
-      for b in [0:na] do
-        if o[3024 + b]! == x then
-          a := b
+      let x := r[ri + 2 + j]!
+      let mut s := (x &&& 255).toNat   -- open addressing: an empty slot is met within 97 probes
+      let mut v : UInt64 := 0
+      for _ in [0:97] do
+        v := o[1186 + s]!
+        if v >>> 24 != gen || o[336 + (v &&& 255).toNat]! == x then
           break
-      if a < 96 then
-        if a == na then
-          o := o.set! (3024 + a) x
-          o := o.set! (3120 + a) 0
-          o := o.set! (3216 + a) 0
-          na := na + 1
-        if I64.lt 0 r[i * 18 + 10 + j]! then
-          o := o.set! (3120 + a) (o[3120 + a]! + 1)
-        else
-          o := o.set! (3216 + a) (o[3216 + a]! + 1)
+        s := (s + 1) % 256
+      if v >>> 24 != gen && na < 96 then
+        v := (gen <<< 24) ||| na.toUInt64
+        o := o.set! (336 + na) x
+        o := o.set! (432 + na) s.toUInt64
+        na := na + 1
+      if v >>> 24 == gen then
+        o := o.set! (1186 + s) (v + if I64.lt 0 r[ri + 10 + j]! then 65536 else 256)
   if na == 0 then
-    return (1, o)
+    return (1, top0, r, o)
   let mut best := 0
-  for a in [1:na] do
-    let p := o[3120 + a]!
-    let q := o[3216 + a]!
-    let pb := o[3120 + best]!
-    let qb := o[3216 + best]!
-    if I64.lt (p * q - p - q) (pb * qb - pb - qb) then
+  let mut bc : UInt64 := 0
+  for a in [0:na] do
+    let v := o[1186 + o[432 + a]!.toNat]!
+    let p := (v >>> 16) &&& 255
+    let q := (v >>> 8) &&& 255
+    if a == 0 || I64.lt (p * q - p - q) bc then
       best := a
-  let x := o[3024 + best]!
+      bc := p * q - p - q
+  let x := o[336 + best]!
   let mut m := 0
   let mut np := 0
   let mut nn := 0
   for i in [0:n] do
+    let ri := o[cur + i]!.toNat * 18
     let mut k : UInt64 := 0
-    for j in [0:r[i * 18 + 1]!.toNat] do
-      if r[i * 18 + 2 + j]! == x then
-        k := r[i * 18 + 10 + j]!
+    for j in [0:r[ri + 1]!.toNat] do
+      if r[ri + 2 + j]! == x then
+        k := r[ri + 10 + j]!
     if k == 0 then
-      o := Lin.copy o (m * 18) r (i * 18)
+      o := o.set! (nxt + m) o[cur + i]!
       m := m + 1
     else if I64.lt 0 k then
-      o := o.set! (3312 + np) i.toUInt64
-      o := o.set! (3632 + np) k
+      o := o.set! (528 + np) ri.toUInt64
+      o := o.set! (848 + np) k
       np := np + 1
     else
-      o := o.set! (3472 + nn) i.toUInt64
-      o := o.set! (3792 + nn) (0 - k)
+      o := o.set! (688 + nn) ri.toUInt64
+      o := o.set! (1008 + nn) (0 - k)
       nn := nn + 1
+  let hashed := np * nn >= 16   -- many pairs: their rows are looked up in the table, not compared with each
+  if hashed then
+    for i in [0:m] do
+      let sl := Lin.slot o gen r r (o[nxt + i]!.toNat * 18)
+      if sl < 512 then
+        o := o.set! (1442 + sl) ((gen <<< 16) ||| o[nxt + i]!)
+  let mut top := top0
   for p in [0:np] do
     for q in [0:nn] do
-      let kp := o[3632 + p]!
-      let kq := o[3792 + q]!
+      let kp := o[848 + p]!
+      let kq := o[1008 + q]!
       let g0 := Lin.gcd kq kp
-      let ip := o[3312 + p]!.toNat * 18
-      let iq := o[3472 + q]!.toNat * 18
-      let d := m * 18   -- the new row is made in the first free row
-      o := Lin.addTo o d r ip (I64.div kq g0) r iq (I64.div kp g0)
-      if o[d + 1]! <= 8 then
-        o := Lin.norm o d
-        if o[d + 1]! == 0 then
-          if I64.isNeg o[d]! then
-            return (0, o)
+      let ip := o[528 + p]!.toNat
+      let iq := o[688 + q]!.toNat
+      o := Lin.addTo o 1168 r ip (I64.div kq g0) r iq (I64.div kp g0)
+      if o[1169]! <= 8 then
+        o := Lin.norm o 1168
+        if o[1169]! == 0 then
+          if I64.isNeg o[1168]! then
+            return (0, top, r, o)
         else
           let mut dup := false
-          let c := o[d]!
-          let tn := o[d + 1]!
-          for i in [0:m] do
-            if o[i * 18]! == c && o[i * 18 + 1]! == tn && Lin.eq o (i * 18) o d then
-              dup := true
-              break
+          let mut sl := 0
+          if hashed then
+            sl := Lin.slot o gen r o 1168
+            dup := sl == 512
+          else
+            let c := o[1168]!
+            for i in [0:m] do
+              let ri := o[nxt + i]!.toNat * 18
+              if r[ri]! == c && Lin.eq r ri o 1168 then
+                dup := true
+                break
           if !dup then
             if m >= 160 then
-              return (1, o)
+              return (1, top, r, o)
+            r := Lin.copy r (top * 18) o 1168
+            o := o.set! (nxt + m) top.toUInt64
+            if hashed then
+              o := o.set! (1442 + sl) ((gen <<< 16) ||| top.toUInt64)
+            top := top + 1
             m := m + 1
-  return (m + 2, o)
+  return (m + 2, top, r, o)
 
-/-- Whether the `n` rows of `r` (each `>= 0`) have no solution: Fourier-Motzkin elimination, at most 48
-rounds. Gives back both buffers, in either order. -/
+/-- Whether the `n` rows at the start of `r` (each `>= 0`) have no solution: Fourier-Motzkin
+elimination, at most 48 rounds. Gives back `r` and the scratch `o`. -/
 def Lin.refute (r0 : Array UInt64) (o0 : Array UInt64) (n0 : Nat) : Bool × Array UInt64 × Array UInt64 := Id.run do
   let mut r := r0
   let mut o := o0
+  for i in [0:n0] do
+    o := o.set! i i.toUInt64
   let mut n := n0
+  let mut cur := 0
+  let mut top := n0
   for _ in [0:48] do
-    let (k, o1) := Lin.round r o n
+    let (k, t, r1, o1) := Lin.round r o n cur top
+    r := r1
+    o := o1
     if k < 2 then
-      return (k == 0, r, o1)
+      return (k == 0, r, o)
     n := k - 2
-    o := r
-    r := o1
+    cur := 168 - cur
+    top := t
   return (false, r, o)
 
 end Leanc

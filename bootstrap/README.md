@@ -6,7 +6,7 @@ sources into executables.
 
 It is the compiler's Lean source (`../leanc/Leanc`, with the runtime
 `../rt/Rt.lean` and the host `../leanc/native`) compiled by itself: a
-792,527-byte static x86-64 Linux binary with no dynamic dependencies. Every
+805,295-byte static x86-64 Linux binary with no dynamic dependencies. Every
 build of the compiler uses one recipe, from the repository root:
 
     COMPILER -I rt -I leanc/native -I leanc -o OUT leanc/native/LeancMain.lean

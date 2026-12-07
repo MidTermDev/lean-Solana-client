@@ -1,7 +1,7 @@
 # lean-solana-client build.
 #
 # No C toolchain is involved: the compiler is the prebuilt bootstrap/leanc
-# (a 792 KB static binary: the compiler's Lean source in leanc/Leanc, compiled
+# (an 805 KB static binary: the compiler's Lean source in leanc/Leanc, compiled
 # by itself), and everything after that is leanc turning Lean into machine
 # code. `make verify-seed` checks that the seed reproduces itself from that
 # source; `make ddc` rebuilds it with the official Lean toolchain alone.
