@@ -1,11 +1,10 @@
 import Leanc.Syntax
-/-! The lexer (C: lex.c). Pure: it returns at its first error and its callers raise it. It reads the
-buffer in place through `Bytes.get0`, so a window sees the bytes after it as C's does (0 past the end).
-The keyword and symbol tables are the first names of `Names.init`: keywords are ids `K.def_ .. K.by_`,
-symbols `K.shl .. K.amp`, in C's table order. -/
+/-! The lexer. Pure: it returns at its first error and its callers raise it. It reads the buffer in
+place through `Bytes.get0`, so a window sees the bytes after it (0 past the end). The keyword and symbol
+tables are the first names of `Names.init`: keywords are ids `K.def_ .. K.by_`, symbols `K.shl .. K.amp`. -/
 namespace Leanc
 
-/-- Where the lexer stands; the first error stops it. `space` of C stays a local of `lex`. -/
+/-- Where the lexer stands; the first error stops it. -/
 structure Lx where
   pos : Nat
   line : Nat
@@ -15,12 +14,12 @@ structure Lx where
   errCol : Nat
   deriving Inhabited
 
-def Lex.isIdStart (c : UInt64) : Bool := (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95   -- C: lex.c 19-21
-def Lex.isDigit (c : UInt64) : Bool := c >= 48 && c <= 57   -- C: lex.c 22
-def Lex.isIdChar (c : UInt64) : Bool := Lex.isIdStart c || Lex.isDigit c || c == 39   -- C: lex.c 23
+def Lex.isIdStart (c : UInt64) : Bool := (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95
+def Lex.isDigit (c : UInt64) : Bool := c >= 48 && c <= 57
+def Lex.isIdChar (c : UInt64) : Bool := Lex.isIdStart c || Lex.isDigit c || c == 39
 
 /-- The first symbol of the table whose bytes stand at `pos` and end by `stop`, or 0. -/
-def Lex.symAt (nm : Names) (buf : ByteArray) (pos stop : Nat) : Nat := Id.run do   -- C: lex.c 29-32, 336-345
+def Lex.symAt (nm : Names) (buf : ByteArray) (pos stop : Nat) : Nat := Id.run do
   for id in [K.shl:K.count] do
     let lo := nm.offs[id]!
     let n := nm.offs[id + 1]! - lo
@@ -33,10 +32,10 @@ def Lex.symAt (nm : Names) (buf : ByteArray) (pos stop : Nat) : Nat := Id.run do
         return id
   return 0
 
-def Lex.isUnicodeLetter (nm : Names) (buf : ByteArray) (pos stop : Nat) : Bool :=   -- C: lex.c 27-34
+def Lex.isUnicodeLetter (nm : Names) (buf : ByteArray) (pos stop : Nat) : Bool :=
   Bytes.get0 buf pos >= 0x80 && Lex.symAt nm buf pos stop == 0
 
-def Lex.advance (s0 : Lx) (buf : ByteArray) (n : Nat) : Lx := Id.run do   -- C: lex.c 44-54
+def Lex.advance (s0 : Lx) (buf : ByteArray) (n : Nat) : Lx := Id.run do
   let mut s := s0
   for _i in [0:n] do
     let c := Bytes.get0 buf s.pos
@@ -52,8 +51,8 @@ def Lex.advance (s0 : Lx) (buf : ByteArray) (n : Nat) : Lx := Id.run do   -- C: 
 def Lex.fail (s : Lx) (line col : Nat) (msg : ByteArray) : Lx :=
   if s.err.size != 0 then s else { s with err := msg, errLine := line, errCol := col }
 
-/-- The value of a hexadecimal digit; 16 for any other byte (C: -1). -/
-def Lex.hexval (c : UInt64) : UInt64 :=   -- C: lex.c 73-78
+/-- The value of a hexadecimal digit; 16 for any other byte. -/
+def Lex.hexval (c : UInt64) : UInt64 :=
   if c >= 48 && c <= 57 then c - 48
   else if c >= 97 && c <= 102 then c - 87
   else if c >= 65 && c <= 70 then c - 55
@@ -62,14 +61,14 @@ def Lex.hexval (c : UInt64) : UInt64 :=   -- C: lex.c 73-78
 /-- A continuation byte: six bits of `v` under `10`. -/
 def Lex.cont (b : ByteArray) (v : UInt32) : ByteArray := b.push ((v &&& 0x3F) ||| 0x80).toUInt8
 
-def Lex.putUtf8 (b : ByteArray) (cp : UInt32) : ByteArray :=   -- C: lex.c 80-96
+def Lex.putUtf8 (b : ByteArray) (cp : UInt32) : ByteArray :=
   if cp < 0x80 then b.push cp.toUInt8
   else if cp < 0x800 then Lex.cont (b.push ((cp >>> 6) ||| 0xC0).toUInt8) cp
   else if cp < 0x10000 then Lex.cont (Lex.cont (b.push ((cp >>> 12) ||| 0xE0).toUInt8) (cp >>> 6)) cp
   else Lex.cont (Lex.cont (Lex.cont (b.push ((cp >>> 18) ||| 0xF0).toUInt8) (cp >>> 12)) (cp >>> 6)) cp
 
 /-- `\x` and `\u{…}`, after the letter. -/
-def Lex.readHexEscape (s0 : Lx) (buf : ByteArray) (u : Bool) : Lx × UInt32 := Id.run do   -- C: lex.c 111-127
+def Lex.readHexEscape (s0 : Lx) (buf : ByteArray) (u : Bool) : Lx × UInt32 := Id.run do
   let mut s := s0
   if !u then
     let a := Lex.hexval (Bytes.get0 buf s.pos)
@@ -89,7 +88,7 @@ def Lex.readHexEscape (s0 : Lx) (buf : ByteArray) (u : Bool) : Lx × UInt32 := I
   return (Lex.advance s buf 1, v)
 
 /-- One escape, after the backslash: a code point. -/
-def Lex.readEscape (s0 : Lx) (buf : ByteArray) : Lx × UInt32 :=   -- C: lex.c 98-131
+def Lex.readEscape (s0 : Lx) (buf : ByteArray) : Lx × UInt32 :=
   let c := Bytes.get0 buf s0.pos
   let s := Lex.advance s0 buf 1
   if c == 110 then (s, 10)
@@ -104,7 +103,7 @@ def Lex.readEscape (s0 : Lx) (buf : ByteArray) : Lx × UInt32 :=   -- C: lex.c 9
   else if c == 117 then Lex.readHexEscape s buf true
   else (Lex.fail s s.line s.col ((("unknown escape '\\".toUTF8).push c.toUInt8).push 39), 0)
 
-def Lex.readCodepoint (s : Lx) (buf : ByteArray) : Lx × UInt32 := Id.run do   -- C: lex.c 133-140
+def Lex.readCodepoint (s : Lx) (buf : ByteArray) : Lx × UInt32 := Id.run do
   let c := Bytes.get0 buf s.pos
   let n : Nat := if c < 0x80 then 1 else if c < 0xE0 then 2 else if c < 0xF0 then 3 else 4
   let mut cp : UInt32 := if n == 1 then c.toUInt32 else c.toUInt32 &&& (0xFF >>> (n + 1).toUInt32)
@@ -112,7 +111,7 @@ def Lex.readCodepoint (s : Lx) (buf : ByteArray) : Lx × UInt32 := Id.run do   -
     cp := (cp <<< 6) ||| (Bytes.get0 buf (s.pos + i) &&& 0x3F).toUInt32
   return (Lex.advance s buf n, cp)
 
-def Lex.blockComment (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx := Id.run do   -- C: lex.c 159-176
+def Lex.blockComment (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx := Id.run do
   let mut s := s0
   let mut depth : Nat := 0
   repeat
@@ -132,8 +131,8 @@ def Lex.blockComment (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx := Id.run do 
       break
   return s
 
-/-- `s!"…"` from its `s`: the raw body. The brace depth is signed (C: int), so it is two's complement. -/
-def Lex.interp (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × ByteArray := Id.run do   -- C: lex.c 180-197
+/-- `s!"…"` from its `s`: the raw body. The brace depth is signed, so it is two's complement. -/
+def Lex.interp (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × ByteArray := Id.run do
   let mut s := Lex.advance s0 buf 3
   let start := s.pos
   let mut depth : UInt64 := 0
@@ -151,15 +150,20 @@ def Lex.interp (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × ByteArray := Id.
   let body := buf.extract start s.pos
   return (Lex.advance s buf 1, body)
 
+/-- Past one `!` or `?` that ends a name (not one of `!=`, `?=`). -/
+def Lex.bang (s : Lx) (buf : ByteArray) (stop : Nat) : Lx :=
+  let c := Bytes.get0 buf s.pos
+  if s.pos < stop && (c == 33 || c == 63) && !(s.pos + 1 < stop && Bytes.get0 buf (s.pos + 1) == 61) then
+    Lex.advance s buf 1
+  else s
+
 /-- An identifier, dotted components and one `!` or `?` each included; its text is `buf[s0.pos:result.pos]`. -/
-def Lex.ident (nm : Names) (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx := Id.run do   -- C: lex.c 199-224
+def Lex.ident (nm : Names) (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx := Id.run do
   let mut s := s0
   repeat
     while s.pos < stop && (Lex.isIdChar (Bytes.get0 buf s.pos) || Lex.isUnicodeLetter nm buf s.pos stop) do
       s := Lex.advance s buf 1
-    let c := Bytes.get0 buf s.pos
-    if s.pos < stop && (c == 33 || c == 63) && !(s.pos + 1 < stop && Bytes.get0 buf (s.pos + 1) == 61) then
-      s := Lex.advance s buf 1
+    s := Lex.bang s buf stop
     let d := Bytes.get0 buf (s.pos + 1)
     if s.pos + 1 < stop && Bytes.get0 buf s.pos == 46 && (Lex.isIdStart d || Lex.isUnicodeLetter nm buf (s.pos + 1) stop) then
       s := Lex.advance s buf 1
@@ -167,7 +171,7 @@ def Lex.ident (nm : Names) (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx := Id.r
       break
   return s
 
-def Lex.number (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × UInt64 := Id.run do   -- C: lex.c 226-254
+def Lex.number (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × UInt64 := Id.run do
   let c1 := if s0.pos + 1 < stop then Bytes.get0 buf (s0.pos + 1) else 0
   let zero := Bytes.get0 buf s0.pos == 48
   let mut s := s0
@@ -195,7 +199,7 @@ def Lex.number (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × UInt64 := Id.run
   return (s, v)
 
 /-- A string literal from its quote: the unescaped bytes. -/
-def Lex.string (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × ByteArray := Id.run do   -- C: lex.c 256-280
+def Lex.string (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × ByteArray := Id.run do
   let mut s := Lex.advance s0 buf 1
   let mut b := ByteArray.empty
   while s.pos < stop && Bytes.get0 buf s.pos != 34 && s.err.size == 0 do
@@ -217,7 +221,7 @@ def Lex.string (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × ByteArray := Id.
   return (Lex.advance s buf 1, b)
 
 /-- A character literal from its quote: the code point. -/
-def Lex.char (s0 : Lx) (buf : ByteArray) : Lx × UInt32 := Id.run do   -- C: lex.c 289-304
+def Lex.char (s0 : Lx) (buf : ByteArray) : Lx × UInt32 := Id.run do
   let mut s := Lex.advance s0 buf 1
   let mut cp : UInt32 := 0
   if Bytes.get0 buf s.pos == 92 then
@@ -233,16 +237,13 @@ def Lex.char (s0 : Lx) (buf : ByteArray) : Lx × UInt32 := Id.run do   -- C: lex
   return (Lex.advance s buf 1, cp)
 
 /-- `.name` from its dot: one component, ASCII only; its text is `buf[s0.pos + 1:result.pos]`. -/
-def Lex.dotIdent (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx := Id.run do   -- C: lex.c 307-321
+def Lex.dotIdent (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx := Id.run do
   let mut s := Lex.advance s0 buf 1
   while s.pos < stop && Lex.isIdChar (Bytes.get0 buf s.pos) do
     s := Lex.advance s buf 1
-  let c := Bytes.get0 buf s.pos
-  if s.pos < stop && (c == 33 || c == 63) && !(s.pos + 1 < stop && Bytes.get0 buf (s.pos + 1) == 61) then
-    s := Lex.advance s buf 1
-  return s
+  return Lex.bang s buf stop
 
-def Lex.dotNumber (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × UInt64 := Id.run do   -- C: lex.c 322-333
+def Lex.dotNumber (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × UInt64 := Id.run do
   let mut s := Lex.advance s0 buf 1
   let mut v : UInt64 := 0
   while s.pos < stop && Lex.isDigit (Bytes.get0 buf s.pos) do
@@ -251,7 +252,7 @@ def Lex.dotNumber (s0 : Lx) (buf : ByteArray) (stop : Nat) : Lx × UInt64 := Id.
   return (s, v)
 
 /-- The tokens of `buf[start:stop]`, read in place; `line0`, `col0`: where its first byte stands. -/
-def lex (nm : Names) (file : Name) (buf : ByteArray) (start stop line0 col0 : Nat) : LexOut := Id.run do   -- C: lex.c 142-352
+def lex (nm : Names) (file : Name) (buf : ByteArray) (start stop line0 col0 : Nat) : LexOut := Id.run do
   let mut names := nm
   let mut s : Lx := ⟨start, line0, col0, ByteArray.empty, 0, 0⟩
   let mut toks : Array Token := Array.empty

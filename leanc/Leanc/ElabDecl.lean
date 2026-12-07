@@ -1,18 +1,17 @@
 import Leanc.Parse
 import Leanc.Builtins
-/-! Declarations, lazy types and signatures, lookup, the work queue (C: elab.c 102-417), and the small
+/-! Declarations, lazy types and signatures, lookup, the work queue, and the small
 constructors of expressions every later part of the elaborator uses. -/
 namespace Leanc
 
 -- ---------------------------------------------------------------- what a name resolves to
--- C's R_*.
 def R.none : Nat := 0
 def R.func : Nat := 1
 def R.global : Nat := 2
 def R.ctor : Nat := 3
 def R.builtin : Nat := 4
 
-/-- C's Ref, and the answer of every lookup by name: `kind` R.*, `id` the function, constant, type
+/-- The answer of every lookup by name: `kind` R.*, `id` the function, constant, type
 declaration (R.ctor and the type lookups) or alias node, `tag` a constructor's, `bi` a builtin. -/
 structure Ref where
   kind : Nat
@@ -23,7 +22,7 @@ structure Ref where
 
 def noRef : Ref := ⟨0, 0, 0, noBuiltin⟩
 
-/-- C's Ctx: the body in hand, taken out of `Prog` while another one is elaborated. -/
+/-- The body in hand, taken out of `Prog` while another one is elaborated. -/
 structure Cx where
   decl : Nat
   scopeName : Array Name
@@ -46,14 +45,14 @@ def Prog.leaveCx (p : Prog) (c : Cx) : Prog × Array Var :=
   ({ p with cxDecl := c.decl, scopeName := c.scopeName, scopeVar := c.scopeVar, nscope := c.nscope, vars := c.vars,
             block := c.block, loopDepth := c.loopDepth }, vs)
 
--- ---------------------------------------------------------------- expressions (C: elab.c 102-172)
+-- ---------------------------------------------------------------- expressions
 /-- A new expression row: its id. -/
 def Prog.addExpr (p : Prog) (x : Expr) : Prog × Nat :=
   let id := p.exprs.size
   (p.pushExpr x, id)
 
 /-- A new variable of the body in hand: its id. -/
-def Prog.addVar (p : Prog) (name : Name) (ty : Nat) (isMut : Bool) : Prog × Nat :=   -- C: elab.c 130-146
+def Prog.addVar (p : Prog) (name : Name) (ty : Nat) (isMut : Bool) : Prog × Nat :=
   let id := p.vars.size
   (p.newVar name ty isMut, id)
 
@@ -64,38 +63,38 @@ def Prog.exprTy (p : Prog) (e : Nat) : Nat := p.exprs[e]!.ty
 def Prog.eKind (p : Prog) (e : Nat) : TK := p.kindOf p.exprs[e]!.ty
 def Prog.is (p : Prog) (n : Name) (s : ByteArray) : Bool := p.names.eqAt n s
 
-def mkE (p : Prog) (kind : EK) (ty : Nat) (pos : Nat) : Expr :=   -- C: elab.c 102-108
+def mkE (p : Prog) (kind : EK) (ty : Nat) (pos : Nat) : Expr :=
   { noExpr with kind := kind, ty := ty, line := p.nodes[pos]!.line }
 
-def Prog.mkInt (p : Prog) (v : UInt64) (t : Nat) (pos : Nat) : Prog × Nat :=   -- C: elab.c 110-115
+def Prog.mkInt (p : Prog) (v : UInt64) (t : Nat) (pos : Nat) : Prog × Nat :=
   let bits := p.tyBits t
   let x := mkE p .int t pos
   p.addExpr { x with num := if bits >= 64 then v else v &&& ((1 <<< bits.toUInt64) - 1) }
 
-def Prog.mkUnit (p : Prog) (pos : Nat) : Prog × Nat := p.addExpr (mkE p .unit T.unit pos)   -- C: elab.c 117
+def Prog.mkUnit (p : Prog) (pos : Nat) : Prog × Nat := p.addExpr (mkE p .unit T.unit pos)
 
 /-- An operation with `n` of the operands `a`, `b`, `c`. -/
-def Prog.mkOp (p : Prog) (op : Op) (t : Nat) (pos : Nat) (n : Nat) (a b c : Nat) : Prog × Nat :=   -- C: elab.c 119-128
+def Prog.mkOp (p : Prog) (op : Op) (t : Nat) (pos : Nat) (n : Nat) (a b c : Nat) : Prog × Nat :=
   let args := if n == 1 then #[a] else if n == 2 then #[a, b] else #[a, b, c]
   let x := mkE p .op t pos
   p.addExpr { x with op := op, args := args }
 
-def Prog.mkLocal (p : Prog) (v : Nat) (pos : Nat) : Prog × Nat :=   -- C: elab.c 160-164
+def Prog.mkLocal (p : Prog) (v : Nat) (pos : Nat) : Prog × Nat :=
   let x := mkE p .loc p.vars[v]!.ty pos
   p.addExpr { x with var := v }
 
-def Prog.mkLet (p : Prog) (v : Nat) (init body : Nat) (pos : Nat) : Prog × Nat :=   -- C: elab.c 166-172
+def Prog.mkLet (p : Prog) (v : Nat) (init body : Nat) (pos : Nat) : Prog × Nat :=
   let x := mkE p .let_ p.exprs[body]!.ty pos
   p.addExpr { x with var := v, a := init, b := body }
 
 /-- Puts a variable of the body in hand in scope. -/
-def bindVar (p : Prog) (v : Nat) (pos : Nat) : IO Prog := do   -- C: elab.c 148-152
+def bindVar (p : Prog) (v : Nat) (pos : Nat) : IO Prog := do
   if p.nscope == 1024 then
     errorAt p pos "too many nested variables".toUTF8
   return p.bind p.vars[v]!.name v
 
 /-- The innermost variable in scope of that name: its id + 1, or 0. -/
-def findLocal (p : Prog) (name : Name) : Nat := Id.run do   -- C: elab.c 154-158
+def findLocal (p : Prog) (name : Name) : Nat := Id.run do
   let mut i := p.nscope
   while i > 0 do
     i := i - 1
@@ -112,8 +111,8 @@ def noMutShadow (p : Prog) (mark : Nat) (pos : Nat) : IO Unit := do
       errorAt p pos ("mutable variable '".toUTF8 ++ p.name p.scopeName[i]! ++ "' cannot be shadowed".toUTF8)
 
 -- ---------------------------------------------------------------- lookup by name
-/-- C's try_ref: what a full name is, in C's order of precedence. -/
-def tryRef (p : Prog) (full : ByteArray) : Ref :=   -- C: elab.c 627-641
+/-- What a full name is; the first kind that has it wins. -/
+def tryRef (p : Prog) (full : ByteArray) : Ref :=
   let nm := p.names.find full
   let over := builtinRow full
   if over != 0 && builtins[over - 1]!.over then ⟨R.builtin, 0, 0, builtins[over - 1]!⟩
@@ -124,8 +123,8 @@ def tryRef (p : Prog) (full : ByteArray) : Ref :=   -- C: elab.c 627-641
     let b := lookupBuiltin full
     if b.kind != 0 then ⟨R.builtin, 0, 0, b⟩ else noRef
 
-/-- One candidate of resolveScoped: `what` 0 a type declaration, 1 an alias, 2 a value (try_ref). -/
-def tryFull (p : Prog) (what : Nat) (full : ByteArray) : Ref :=   -- C: elab.c 232-233, 627-641
+/-- One candidate of resolveScoped: `what` 0 a type declaration, 1 an alias, 2 a value (tryRef). -/
+def tryFull (p : Prog) (what : Nat) (full : ByteArray) : Ref :=
   if what == 2 then tryRef p full
   else
     let r := mapGet (if what == 0 then p.declOf else p.aliasOf) (p.names.find full)
@@ -133,7 +132,7 @@ def tryFull (p : Prog) (what : Nat) (full : ByteArray) : Ref :=   -- C: elab.c 2
 
 /-- What `name` is, seen from declaration `ctx`: its namespaces innermost first, the name itself, then
 the namespaces opened, the last first. -/
-def resolveScoped (p : Prog) (name : ByteArray) (ctx : Nat) (what : Nat) : Ref := Id.run do   -- C: elab.c 214-230
+def resolveScoped (p : Prog) (name : ByteArray) (ctx : Nat) (what : Nat) : Ref := Id.run do
   let d := p.nodes[ctx]!
   let nsName := p.name d.ns
   if ctx != 0 && nsName.size > 0 then
@@ -158,17 +157,12 @@ def resolveScoped (p : Prog) (name : ByteArray) (ctx : Nat) (what : Nat) : Ref :
         return r
   return noRef
 
-def resolveRef (p : Prog) (name : ByteArray) (ctx : Nat) : Ref := resolveScoped p name ctx 2   -- C: elab.c 643-647
+def resolveRef (p : Prog) (name : ByteArray) (ctx : Nat) : Ref := resolveScoped p name ctx 2
 
-def builtinType (p : Prog) (name : Name) : Nat :=   -- C: elab.c 237-250
-  if p.is name "Nat".toUTF8 then T.nat
-  else if p.is name "UInt8".toUTF8 then T.u8
-  else if p.is name "UInt16".toUTF8 then T.u16
-  else if p.is name "UInt32".toUTF8 then T.u32
-  else if p.is name "UInt64".toUTF8 then T.u64
-  else if p.is name "USize".toUTF8 then T.usize
+def builtinType (p : Prog) (name : Name) : Nat :=
+  let t := intTypeNamed (p.name name)
+  if t != 0 then t
   else if p.is name "Bool".toUTF8 then T.bool
-  else if p.is name "Char".toUTF8 then T.chr
   else if p.is name "Unit".toUTF8 then T.unit
   else if p.is name "String".toUTF8 then T.str
   else if p.is name "ByteArray".toUTF8 then T.bytes
@@ -177,7 +171,7 @@ def builtinType (p : Prog) (name : Name) : Nat :=   -- C: elab.c 237-250
 -- ---------------------------------------------------------------- types
 mutual
 /-- The constructors of a declared type, its field types resolved, once. -/
-partial def resolveDecl (p0 : Prog) (td : Nat) : IO Prog := do   -- C: elab.c 178-205
+partial def resolveDecl (p0 : Prog) (td : Nat) : IO Prog := do
   let d0 := p0.decls[td]!
   if d0.resolved || d0.resolving then
     return p0
@@ -205,10 +199,10 @@ partial def resolveDecl (p0 : Prog) (td : Nat) : IO Prog := do   -- C: elab.c 17
   return p.setDecl td { p.decls[td]! with ctors := ctors, resolved := true }
 
 /-- The type a type expression names, seen from declaration `ctx`. -/
-partial def resolveType (p0 : Prog) (n : Nat) (ctx : Nat) (allowIo : Bool) : IO (Prog × Nat) := do   -- C: elab.c 252-273
+partial def resolveType (p0 : Prog) (n : Nat) (ctx : Nat) (allowIo : Bool) : IO (Prog × Nat) := do
   let x := p0.nodes[n]!
   if x.kind == NK.tyProd then
-    -- C order: the right side first (gcc evaluates the arguments of ty_prod right to left)
+    -- order: the right side first
     let (p, b) ← resolveType p0 x.b ctx false
     let (p, a) ← resolveType p x.a ctx false
     return p.tyProd a b
@@ -231,7 +225,7 @@ partial def resolveType (p0 : Prog) (n : Nat) (ctx : Nat) (allowIo : Bool) : IO 
   return (p0, t)
 
 /-- A type constructor applied to one type: Vector, Array, Option, IO. -/
-partial def resolveTypeApp (p0 : Prog) (n : Nat) (ctx : Nat) (allowIo : Bool) : IO (Prog × Nat) := do   -- C: elab.c 255-265
+partial def resolveTypeApp (p0 : Prog) (n : Nat) (ctx : Nat) (allowIo : Bool) : IO (Prog × Nat) := do
   let x := p0.nodes[n]!
   let mut p := p0
   if p.is x.name "Vector".toUTF8 then
@@ -256,12 +250,12 @@ partial def resolveTypeApp (p0 : Prog) (n : Nat) (ctx : Nat) (allowIo : Bool) : 
 end
 
 /-- The type of a declaration, its constructors resolved. -/
-def declType (p0 : Prog) (td : Nat) : IO (Prog × Nat) := do   -- C: elab.c 207-210
+def declType (p0 : Prog) (td : Nat) : IO (Prog × Nat) := do
   let p ← resolveDecl p0 td
   return (p, p.decls[td]!.ty)
 
 /-- The namespace of a type's methods. -/
-def typeNs (p : Prog) (t0 : Nat) : ByteArray :=   -- C: elab.c 275-284
+def typeNs (p : Prog) (t0 : Nat) : ByteArray :=
   let t := p.tyStrip t0
   match p.tys[t]!.kind with
   | .struct_ | .ind | .enum => p.name p.decls[p.tys[t]!.decl]!.name
@@ -270,9 +264,9 @@ def typeNs (p : Prog) (t0 : Nat) : ByteArray :=   -- C: elab.c 275-284
   | .prod => "Prod".toUTF8
   | _ => p.tyName t
 
-def tyEq (p : Prog) (a b : Nat) : Bool := p.tyStrip a == p.tyStrip b   -- C: elab.c 286
+def tyEq (p : Prog) (a b : Nat) : Bool := p.tyStrip a == p.tyStrip b
 
-def checkType (p : Prog) (e : Nat) (expected : Nat) (pos : Nat) : IO Unit := do   -- C: elab.c 288-292
+def checkType (p : Prog) (e : Nat) (expected : Nat) (pos : Nat) : IO Unit := do
   if expected == 0 || p.eKind e == TK.never then
     return
   if !tyEq p p.exprs[e]!.ty expected then
@@ -281,7 +275,7 @@ def checkType (p : Prog) (e : Nat) (expected : Nat) (pos : Nat) : IO Unit := do 
 
 -- ---------------------------------------------------------------- declarations
 /-- A structure or an inductive type. -/
-def addTypeDecl (p0 : Prog) (d : Nat) : IO Prog := do   -- C: elab.c 299-330
+def addTypeDecl (p0 : Prog) (d : Nat) : IO Prog := do
   let n := p0.nodes[d]!
   if mapGet p0.declOf n.name != 0 then
     errorAt p0 d ("duplicate type '".toUTF8 ++ p0.name n.name ++ "'".toUTF8)
@@ -308,7 +302,7 @@ def addTypeDecl (p0 : Prog) (d : Nat) : IO Prog := do   -- C: elab.c 299-330
   return p.putDecl n.name td
 
 /-- A function, or a constant (no parameters, not extern, not IO). -/
-def addDef (p : Prog) (d : Nat) : IO Prog := do   -- C: elab.c 337-354
+def addDef (p : Prog) (d : Nat) : IO Prog := do
   let n := p.nodes[d]!
   let io := n.ty != 0 && p.nodes[n.ty]!.kind == NK.tyName && p.is p.nodes[n.ty]!.name "IO".toUTF8
   if n.list.size == 0 && n.ext == 0 && !io then
@@ -322,7 +316,7 @@ def addDef (p : Prog) (d : Nat) : IO Prog := do   -- C: elab.c 337-354
   return (p.pushFunc { noFunc with name := n.name, node := d, ext := n.ext }).putFunc n.name f
 
 /-- Enters a module's declarations, after those of every module it imports. -/
-def addModule (p : Prog) (m : Module) : IO Prog := do   -- C: elab.c 295-358
+def addModule (p : Prog) (m : Module) : IO Prog := do
   let mut p := p
   for d in m.decls do
     let k := p.nodes[d]!.kind
@@ -336,7 +330,7 @@ def addModule (p : Prog) (m : Module) : IO Prog := do   -- C: elab.c 295-358
 
 -- ---------------------------------------------------------------- signatures and the work queue
 /-- The intrinsic an extern symbol names, or 0. -/
-def intrinsicOf (s : ByteArray) : UInt64 :=   -- C: elab.c 360-373
+def intrinsicOf (s : ByteArray) : UInt64 :=
   if s == "leanc_syscall".toUTF8 then IN.syscall
   else if s == "leanc_load8".toUTF8 then IN.load8
   else if s == "leanc_load16".toUTF8 then IN.load16
@@ -366,7 +360,7 @@ def intrinsicOf (s : ByteArray) : UInt64 :=   -- C: elab.c 360-373
   else 0
 
 /-- Parameter and result types of a function, once. -/
-def resolveSig (p0 : Prog) (f : Nat) : IO Prog := do   -- C: elab.c 375-393
+def resolveSig (p0 : Prog) (f : Nat) : IO Prog := do
   let f0 := p0.funcs[f]!
   if f0.sigDone then
     return p0
@@ -389,11 +383,11 @@ def resolveSig (p0 : Prog) (f : Nat) : IO Prog := do   -- C: elab.c 375-393
   return p.setFunc f { p.funcs[f]! with ptypes := ptypes, pnames := pnames, ret := ret, intrin := intrin }
 
 /-- The function of that name, or 0. -/
-def findFunc (p : Prog) (name : ByteArray) : Nat :=   -- C: elab.c 395
+def findFunc (p : Prog) (name : ByteArray) : Nat :=
   mapGet p.funcOf (p.names.find name)
 
 /-- Puts a function in the work queue, once (an intrinsic has no body to compile). -/
-def queue (p0 : Prog) (f : Nat) : IO Prog := do   -- C: elab.c 397-410
+def queue (p0 : Prog) (f : Nat) : IO Prog := do
   if p0.funcs[f]!.queued then
     return p0
   let p ← resolveSig (p0.setFunc f { p0.funcs[f]! with queued := true }) f
@@ -402,7 +396,7 @@ def queue (p0 : Prog) (f : Nat) : IO Prog := do   -- C: elab.c 397-410
   return p.pushWork f
 
 /-- Finds a function the generator calls by name and puts it in the work queue. -/
-def require (p : Prog) (name : ByteArray) : IO (Prog × Nat) := do   -- C: elab.c 412-417
+def require (p : Prog) (name : ByteArray) : IO (Prog × Nat) := do
   let f := findFunc p name
   if f == 0 then
     fatal ("runtime function '".toUTF8 ++ name ++ "' is missing (is rt/Rt.lean on the include path?)".toUTF8)

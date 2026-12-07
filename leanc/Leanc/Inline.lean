@@ -1,11 +1,11 @@
 import Leanc.Elab
-/-! Constant folding and inlining of `@[inline]` helpers (C: elab.c 1813-1970). The last pass that
+/-! Constant folding and inlining of `@[inline]` helpers. The last pass that
 changes `Prog`: bodies are rewritten in place, in `work` order then `gwork` order, so a call to an
 inline function earlier in `work` clones its body already rewritten, one later its body as elaborated. -/
 namespace Leanc
 
 /-- The value of an operation on two constants, and whether it is folded at all. -/
-def foldOp (op : Op) (nat : Bool) (bits a b : UInt64) : Bool × UInt64 :=   -- C: elab.c 1827-1854
+def foldOp (op : Op) (nat : Bool) (bits a b : UInt64) : Bool × UInt64 :=
   match op with
   | .add => if nat && a + b < a then (false, 0) else (true, a + b)
   | .sub => (true, if nat then (if a >= b then a - b else 0) else a - b)
@@ -27,7 +27,7 @@ def allInt (p : Prog) (args : Array Nat) : Bool := Id.run do
   return true
 
 /-- An operation with one or two constant operands as a constant. -/
-def fold (p : Prog) (e : Nat) : Prog × Nat :=   -- C: elab.c 1819-1860
+def fold (p : Prog) (e : Nat) : Prog × Nat :=
   let x := p.exprs[e]!
   if x.kind != EK.op || x.args.size < 1 || x.args.size > 2 || !allInt p x.args then (p, e)
   else
@@ -47,7 +47,7 @@ def inlineKind (k : EK) : Bool :=
   | _ => false
 
 /-- A body made only of expressions (no block, match, loop, assignment, sequence, update, return). -/
-partial def inlineOk (p : Prog) (e : Nat) : Bool := Id.run do   -- C: elab.c 1867-1878
+partial def inlineOk (p : Prog) (e : Nat) : Bool := Id.run do
   if e == 0 then
     return true
   let x := p.exprs[e]!
@@ -68,7 +68,7 @@ def lastIndex (xs : Array Nat) (v : Nat) : Nat := Id.run do
     i := i - 1
   return 0
 
-/-- A copy of row `src` with its kernel byte (C copies the whole expression). -/
+/-- A copy of row `src` with its kernel byte. -/
 def Prog.copyRow (p0 : Prog) (src : Nat) (x : Expr) : Prog × Nat :=
   let k := p0.kernel[src]!
   let id := p0.exprs.size
@@ -77,7 +77,7 @@ def Prog.copyRow (p0 : Prog) (src : Nat) (x : Expr) : Prog × Nat :=
 
 /-- A copy of a callee's body: variable `subFrom[i]` of the callee (`fv` its variables) becomes a copy
 of `subTo[i]`, searched from the top; each `let` gets a new variable of the body in hand. -/
-partial def clone (p0 : Prog) (fv : Array Var) (e : Nat) (subFrom subTo : Array Nat) : IO (Prog × Nat) := do   -- C: elab.c 1880-1913
+partial def clone (p0 : Prog) (fv : Array Var) (e : Nat) (subFrom subTo : Array Nat) : IO (Prog × Nat) := do
   if e == 0 then
     return (p0, 0)
   let x := p0.exprs[e]!
@@ -111,7 +111,7 @@ mutual
 /-- A call of an `@[inline]` function with a body made of expressions, at depth below 6 and with at most
 32 parameters: the callee's body, its parameters bound to the arguments (literals and scalar locals
 are copied where they are used, other arguments go to temporaries bound in order). -/
-partial def inlineCall (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Prog × Nat) := do   -- C: elab.c 1923-1952
+partial def inlineCall (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Prog × Nat) := do
   let x := p0.exprs[e]!
   let f := x.fn
   let fr := p0.funcs[f]!
@@ -153,7 +153,7 @@ partial def inlineCall (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Pro
   return (p, body)
 
 /-- Folds and inlines inside out, rewriting the expressions in place. -/
-partial def inlineExpr (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Prog × Nat) := do   -- C: elab.c 1915-1953
+partial def inlineExpr (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Prog × Nat) := do
   if e == 0 then
     return (p0, 0)
   let x0 := p0.exprs[e]!
@@ -179,7 +179,7 @@ partial def inlineExpr (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Pro
 end
 
 /-- One function's body, its new variables appended to its own. -/
-def inlineFunc (p0 : Prog) (f : Nat) : IO Prog := do   -- C: elab.c 1955-1965
+def inlineFunc (p0 : Prog) (f : Nat) : IO Prog := do
   let fr := p0.funcs[f]!
   let body := fr.body
   let vs := fr.vars
@@ -189,7 +189,7 @@ def inlineFunc (p0 : Prog) (f : Nat) : IO Prog := do   -- C: elab.c 1955-1965
   let p := { p with vars := Array.empty }
   return p.setFunc f { p.funcs[f]! with body := b, vars := vs }
 
-def inlineGlobal (p0 : Prog) (g : Nat) : IO Prog := do   -- C: elab.c 1955-1965
+def inlineGlobal (p0 : Prog) (g : Nat) : IO Prog := do
   let gr := p0.globals[g]!
   let init := gr.init
   let vs := gr.vars
@@ -199,7 +199,7 @@ def inlineGlobal (p0 : Prog) (g : Nat) : IO Prog := do   -- C: elab.c 1955-1965
   let p := { p with vars := Array.empty }
   return p.setGlobal g { p.globals[g]! with init := b, vars := vs }
 
-def finishDecls (p : Prog) : IO Prog := do   -- C: elab.c 1967-1970
+def finishDecls (p : Prog) : IO Prog := do
   let nw := p.work.size
   let ng := p.gwork.size
   let mut p := p

@@ -1,19 +1,18 @@
 import Leanc.Lin
 import Leanc.Live
-/-! The prover's state and what the walk asks of it (C: prove.c 38-80, 149-255, 328-424, 594-806):
+/-! The prover's state and what the walk asks of it:
 atoms, facts, `gather` and `prove`, conditions, measures, arithmetic, fields and patterns, the loop
 candidates, `scan`. Pure: each function takes the state `Pv` and gives it back.
 
-`Pv` is C's statics as flat tables (plan 4.5). An atom is 12 words of `terms` (`kind num ptr nargs args
+`Pv` is flat tables. An atom is 12 words of `terms` (`kind num ptr nargs args
 lin ub lb def ndef head next`, row 0 unused). A form is 18 words (`Lin.lean`): an array of its own when
 it is a value, at `18 · i` of `lins`, `defs`, `facts`, `cur`. A form with `n = 10` (`Lin.no`) is no form:
 a walk that does not come out, a value with no measure, a variable that two arms of a `match` leave with
-two values (C: `n = -1`). C's `Term.ptr` is a type id, a constant's id + 2^32 or an expression's id +
-2^33. C's arena is only counted (`asp`, in its units of 112 bytes), for its limit; what C keeps there is
-an array of its own here. -/
+two values. An atom's `ptr` is a type id, a constant's id + 2^32 or an expression's id + 2^33. The
+prover's memory is counted (`asp`, in units of 112 bytes) only for its limit. -/
 namespace Leanc
 
-def A.fresh : UInt64 := 1   -- C: A_FRESH … A_ITE, the kinds of atom
+def A.fresh : UInt64 := 1   -- the kinds of atom
 def A.lin : UInt64 := 2
 def A.glob : UInt64 := 3
 def A.str : UInt64 := 4
@@ -25,7 +24,7 @@ def A.arrlit : UInt64 := 9
 def A.op : UInt64 := 10
 def A.ite : UInt64 := 11
 
-/-- C's `OP_*` number, as an A_OP atom keeps it. -/
+/-- The number of an operation, as an `A.op` atom keeps it. -/
 def Op.n (o : Op) : UInt64 := (Op.code o).toUInt64
 
 def Lin.no : Array UInt64 := (Lin.const 0).set! 1 10
@@ -44,22 +43,22 @@ def Lin.put (a0 : Array UInt64) (i : Nat) (l : Array UInt64) : Array UInt64 := I
     a := a.push (0 : UInt64)
   return Lin.copy a (i * 18) l 0
 
-/-- The prover's state (C: the statics of prove.c). -/
+/-- The prover's state. -/
 structure Pv where
   terms : Array UInt64     -- 12 words an atom: kind num ptr nargs args lin ub lb def ndef head next
-  buckets : Array UInt64   -- 4096 chains through `next` of the atoms that are looked up (not A_FRESH)
+  buckets : Array UInt64   -- 4096 chains through `next` of the atoms that are looked up (not `A.fresh`)
   pool : Array UInt64      -- the atoms' arguments
-  lins : Array UInt64      -- the forms of the A_LIN atoms
+  lins : Array UInt64      -- the forms of the `A.lin` atoms
   defs : Array UInt64      -- rows that hold of an atom wherever it is met
   facts : Array UInt64     -- the rows true on the path walked; the first `nfacts` hold
   nfacts : Nat
   links : Array UInt64     -- 8 words a fact: for each of its atoms, the next older fact with it + 1
   dead : Nat               -- index + 1 of a fact that cannot hold; 0 none
-  r0 : Array UInt64        -- the elimination's two buffers (C: rows)
+  r0 : Array UInt64        -- the elimination's two buffers
   r1 : Array UInt64
   stamp : Array UInt64     -- gather: the call that last took each fact
   now : UInt64
-  asp : Nat                -- what C's arena holds, in its units
+  asp : Nat                -- the units used, for the limit
   cur : Array UInt64       -- the value of every variable of the body, a form each
   vars : Array Var         -- the body's variables (read only)
   recording : Bool         -- marks are written
@@ -73,8 +72,8 @@ structure Pv where
   nlp : Nat
   cands : Array UInt64     -- 25 words a candidate: kind v u+1 live exits konst raised, then its base
   ncand : Nat
-  whole : Bool             -- the whole-program prover (C: opt_whole); the fields below are its own
-  strict : Bool            -- every claim is held to every caller and return (C: strict)
+  whole : Bool             -- the whole-program prover; the fields below are its own
+  strict : Bool            -- every claim is held to every caller and return
   bumps : UInt64           -- claims changed so far
   walkId : UInt64          -- walks so far, of functions and constants
   pm : Array UInt64        -- the parameters' measures, then the result's: a form each
@@ -155,10 +154,10 @@ def Pv.lset (pv0 : Pv) (fr : Nat) (w : Nat) (v : Nat) : Pv :=
   { pv with lps := a.set! (fr * 5 + w) v }
 
 -- ---------------------------------------------------------------- the debug build's trace (EXPORT.md 6)
--- ---------------------------------------------------------------- atoms (prove.c 149-231)
-/-- The atom of this key: the one made before or a new one (`created`); an A_FRESH atom is always new.
-`lin`: the form of an A_LIN atom, empty for any other kind. -/
-def Pv.term (pv0 : Pv) (kind num ptr : UInt64) (args : Array UInt64) (lin : Array UInt64) (ub : UInt64) : Pv × UInt64 := Id.run do   -- C: prove.c 150-181
+-- ---------------------------------------------------------------- atoms
+/-- The atom of this key: the one made before or a new one (`created`); an `A.fresh` atom is always new.
+`lin`: the form of an `A.lin` atom, empty for any other kind. -/
+def Pv.term (pv0 : Pv) (kind num ptr : UInt64) (args : Array UInt64) (lin : Array UInt64) (ub : UInt64) : Pv × UInt64 := Id.run do
   let mut h : UInt64 := ((kind * 0x9E3779B97F4A7C15) ^^^ (num * 0xC2B2AE3D27D4EB4F)) ^^^ ptr
   for a in args do
     h := h * 1000003 + a
@@ -216,18 +215,18 @@ def Pv.term (pv0 : Pv) (kind num ptr : UInt64) (args : Array UInt64) (lin : Arra
   return (pv, id)
 
 /-- A row that holds of the atom just made, wherever it is met. -/
-def Pv.addDef (pv0 : Pv) (t : UInt64) (row : Array UInt64) : Pv :=   -- C: prove.c 183-187
+def Pv.addDef (pv0 : Pv) (t : UInt64) (row : Array UInt64) : Pv :=
   let ds := pv0.defs
   let pv := { pv0 with defs := Array.empty }
   let pv := { pv with defs := Lin.put ds (ds.size / 18) row }
   pv.tset t 9 (pv.tw t 9 + 1)
 
 /-- `a <= b + c` of atom `t`, when it can be written. -/
-def Pv.defLe (pv : Pv) (t : UInt64) (a b : Array UInt64) (c : UInt64) : Pv :=   -- C: prove.c 188-191
+def Pv.defLe (pv : Pv) (t : UInt64) (a b : Array UInt64) (c : UInt64) : Pv :=
   let r := Lin.sub b a c
   if Lin.ok r 0 then pv.addDef t r else pv
 
-def Pv.typeUb (p : Prog) (t0 : Nat) : UInt64 :=   -- C: prove.c 193-198
+def Pv.typeUb (p : Prog) (t0 : Nat) : UInt64 :=
   let t := p.tyStrip t0
   let k := p.tys[t]!.kind
   if k.isPtr || k == TK.nat || k == TK.enum then Lin.inf
@@ -235,20 +234,20 @@ def Pv.typeUb (p : Prog) (t0 : Nat) : UInt64 :=   -- C: prove.c 193-198
     let b := p.tyBits t
     if b >= 63 then Lin.inf else ((1 : UInt64) <<< b.toUInt64) - 1
 
-def Pv.fresh (pv : Pv) (p : Prog) (t : Nat) : Pv × UInt64 :=   -- C: prove.c 199
+def Pv.fresh (pv : Pv) (p : Prog) (t : Nat) : Pv × UInt64 :=
   pv.term A.fresh 0 0 Array.empty Array.empty (Pv.typeUb p t)
 
-def Pv.linOf (pv : Pv) (a : UInt64) : Array UInt64 :=   -- C: prove.c 200
+def Pv.linOf (pv : Pv) (a : UInt64) : Array UInt64 :=
   if pv.tw a 0 == A.lin then Lin.get pv.lins (pv.tw a 5).toNat else Lin.atom a
 
-def Pv.atomOf (pv0 : Pv) (l : Array UInt64) : Pv × UInt64 :=   -- C: prove.c 201-206
+def Pv.atomOf (pv0 : Pv) (l : Array UInt64) : Pv × UInt64 :=
   if Lin.plain l then (pv0, l[2]!)
   else
     let ub := Lin.ub pv0.terms l 0
     let (pv, t) := pv0.term A.lin 0 0 Array.empty l ub
     if pv.created then ((pv.defLe t (Lin.atom t) l 0).defLe t l (Lin.atom t) 0, t) else (pv, t)
 
-def Pv.opTerm (pv : Pv) (p : Prog) (op : UInt64) (t : Nat) (args : Array UInt64) : Pv × UInt64 :=   -- C: prove.c 207-210
+def Pv.opTerm (pv : Pv) (p : Prog) (op : UInt64) (t : Nat) (args : Array UInt64) : Pv × UInt64 :=
   pv.term A.op op (p.tyStrip t).toUInt64 args Array.empty (Pv.typeUb p t)
 
 /-- The element count of the array a constant holds when its initialiser is an array literal; else 0. -/
@@ -257,7 +256,7 @@ def Pv.globLit (p : Prog) (ptr : UInt64) : Nat :=
   if init != 0 && p.exprs[init]!.kind == EK.arrLit then p.exprs[init]!.args.size + 1 else 0
 
 /-- The size of the array atom `a` stands for. -/
-partial def Pv.sizeOf (pv0 : Pv) (p : Prog) (a : UInt64) : Pv × Array UInt64 :=   -- C: prove.c 212-231
+partial def Pv.sizeOf (pv0 : Pv) (p : Prog) (a : UInt64) : Pv × Array UInt64 :=
   let kind := pv0.tw a 0
   let num := pv0.tw a 1
   let a0 := pv0.arg a 0
@@ -277,8 +276,8 @@ partial def Pv.sizeOf (pv0 : Pv) (p : Prog) (a : UInt64) : Pv × Array UInt64 :=
     let (pv, s) := pv0.term A.size 0 0 #[a] Array.empty 0x800000000000   -- nothing larger fits in memory
     (pv, Lin.atom s)
 
--- ---------------------------------------------------------------- facts (prove.c 233-255)
-def Pv.fact (pv0 : Pv) (l : Array UInt64) : Pv := Id.run do   -- C: prove.c 234-244
+-- ---------------------------------------------------------------- facts
+def Pv.fact (pv0 : Pv) (l : Array UInt64) : Pv := Id.run do
   let n := Lin.len l 0
   let mut pv := pv0
   if n == 0 then
@@ -303,11 +302,11 @@ def Pv.fact (pv0 : Pv) (l : Array UInt64) : Pv := Id.run do   -- C: prove.c 234-
   return pv
 
 /-- `a <= b + c`, when it can be written. -/
-def Pv.factLe (pv : Pv) (a b : Array UInt64) (c : UInt64) : Pv :=   -- C: prove.c 245-248
+def Pv.factLe (pv : Pv) (a b : Array UInt64) (c : UInt64) : Pv :=
   let r := Lin.sub b a c
   if Lin.ok r 0 then pv.fact r else pv
 
-def Pv.pop (pv0 : Pv) (upto : Nat) : Pv := Id.run do   -- C: prove.c 249-255
+def Pv.pop (pv0 : Pv) (upto : Nat) : Pv := Id.run do
   let ts0 := pv0.terms
   let mut pv := { pv0 with terms := Array.empty }
   let mut ts := ts0
@@ -323,23 +322,23 @@ def Pv.pop (pv0 : Pv) (upto : Nat) : Pv := Id.run do   -- C: prove.c 249-255
     pv := { pv with dead := 0 }
   return pv
 
-/-- The facts from `from0` on, set aside (C: segment, without the arena). -/
-def Pv.segment (pv : Pv) (from0 : Nat) : Array UInt64 := Id.run do   -- C: prove.c 605-610
+/-- The facts from `from0` on, set aside. -/
+def Pv.segment (pv : Pv) (from0 : Nat) : Array UInt64 := Id.run do
   let mut s : Array UInt64 := Array.empty
   for i in [from0:pv.nfacts] do
     s := Lin.put s (i - from0) (Lin.get pv.facts i)
   return s
 
-def Pv.again (pv0 : Pv) (s : Array UInt64) : Pv := Id.run do   -- C: prove.c 611-613
+def Pv.again (pv0 : Pv) (s : Array UInt64) : Pv := Id.run do
   let mut pv := pv0
   for i in [0:s.size / 18] do
     pv := pv.fact (Lin.get s i)
   return pv
 
--- ---------------------------------------------------------------- gather, prove (prove.c 328-382)
+-- ---------------------------------------------------------------- gather, prove
 /-- Fills the rows of `r0` from `n0` on with what is known of the atoms of `seed` and of the atoms those
 are related to; the number of rows. -/
-def Pv.gather (pv0 : Pv) (seed : Array UInt64) (n0 : Nat) : Pv × Nat := Id.run do   -- C: prove.c 329-362
+def Pv.gather (pv0 : Pv) (seed : Array UInt64) (n0 : Nat) : Pv × Nat := Id.run do
   let rows0 := pv0.r0
   let st0 := pv0.stamp
   let pv := { pv0 with r0 := Array.empty, stamp := Array.empty, now := pv0.now + 1 }
@@ -418,7 +417,7 @@ def Pv.refute (pv0 : Pv) (n : Nat) : Pv × Bool :=
   ({ pv with r0 := x, r1 := y }, ok)
 
 /-- Whether `goal >= 0` on every path that reaches here. -/
-def Pv.prove (pv0 : Pv) (goal : Array UInt64) : Pv × Bool := Id.run do   -- C: prove.c 365-371
+def Pv.prove (pv0 : Pv) (goal : Array UInt64) : Pv × Bool := Id.run do
   let mut pv := pv0
   let mut v := false
   if pv.dead != 0 then
@@ -438,12 +437,12 @@ def Pv.prove (pv0 : Pv) (goal : Array UInt64) : Pv × Bool := Id.run do   -- C: 
   return (pv, v)
 
 /-- `a <= b + c` on every path that reaches here. -/
-def Pv.proveLe (pv : Pv) (a b : Array UInt64) (c : UInt64) : Pv × Bool :=   -- C: prove.c 372-375
+def Pv.proveLe (pv : Pv) (a b : Array UInt64) (c : UInt64) : Pv × Bool :=
   let r := Lin.sub b a c
   if Lin.ok r 0 then pv.prove r else (pv, false)
 
 /-- Whether no path reaches here: the newest facts contradict what else is known. -/
-def Pv.unreachable (pv0 : Pv) : Pv × Bool := Id.run do   -- C: prove.c 377-382
+def Pv.unreachable (pv0 : Pv) : Pv × Bool := Id.run do
   if pv0.dead != 0 then
     return (pv0, true)
   let mut pv := pv0
@@ -457,9 +456,9 @@ def Pv.unreachable (pv0 : Pv) : Pv × Bool := Id.run do   -- C: prove.c 377-382
         return (pv, true)
   return (pv, false)
 
--- ---------------------------------------------------------------- conditions (prove.c 384-424)
+-- ---------------------------------------------------------------- conditions
 /-- `x` is `a - b` cut off at zero: once it is known to be at least 1, it is `a - b`. -/
-def Pv.exactSub (pv0 : Pv) (x : Array UInt64) : Pv :=   -- C: prove.c 385-392
+def Pv.exactSub (pv0 : Pv) (x : Array UInt64) : Pv :=
   if !Lin.plain x then pv0
   else
     let t := x[2]!
@@ -476,7 +475,7 @@ def Pv.flip (op : UInt64) : UInt64 :=
   else if op == Op.n .eq then Op.n .ne else if op == Op.n .ne then Op.n .eq else 0
 
 /-- What a condition's being true (or false) says. -/
-partial def Pv.assume (pv0 : Pv) (v : Array UInt64) (truth : Bool) : Pv :=   -- C: prove.c 395-424
+partial def Pv.assume (pv0 : Pv) (v : Array UInt64) (truth : Bool) : Pv :=
   if v[1]! == 0 then
     if (v[0]! != 0) != truth then pv0.fact (Lin.const 0xffffffffffffffff) else pv0
   else if !Lin.plain v then pv0
@@ -492,7 +491,7 @@ partial def Pv.assume (pv0 : Pv) (v : Array UInt64) (truth : Bool) : Pv :=   -- 
       else pv0
     else if kind != A.op then pv0
     else
-      let a := if pv0.tw t 3 > 0 then pv0.linOf (pv0.arg t 0) else Lin.const 0   -- C reads past its arguments
+      let a := if pv0.tw t 3 > 0 then pv0.linOf (pv0.arg t 0) else Lin.const 0   -- 0 past its arguments
       let b := if pv0.tw t 3 > 1 then pv0.linOf (pv0.arg t 1) else Lin.const 0
       let op0 := pv0.tw t 1
       if op0 == Op.n .lnot then pv0.assume a (!truth)
@@ -510,34 +509,34 @@ partial def Pv.assume (pv0 : Pv) (v : Array UInt64) (truth : Bool) : Pv :=   -- 
           else pv0
         if op != 0 then (pv.exactSub a).exactSub b else pv
 
--- ---------------------------------------------------------------- measures, marks (prove.c 615-627)
-def Pv.isArr (p : Prog) (t : Nat) : Bool :=   -- C: prove.c 616
+-- ---------------------------------------------------------------- measures, marks
+def Pv.isArr (p : Prog) (t : Nat) : Bool :=
   let k := p.tys[p.tyStrip t]!.kind
   k == TK.array || k == TK.bytes
 
 /-- What is compared of a value where two paths meet: the number, or an array's size; `Lin.no` for
 any other value. -/
-def Pv.measure (pv0 : Pv) (p : Prog) (t : Nat) (v : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 618-623
+def Pv.measure (pv0 : Pv) (p : Prog) (t : Nat) (v : Array UInt64) : Pv × Array UInt64 :=
   if Pv.isArr p t then
     let (pv, a) := pv0.atomOf v
     pv.sizeOf p a
   else if !p.tyIsPtr t then (pv0, v)
   else (pv0, Lin.no)
 
-def Pv.mark (pv : Pv) (p : Prog) (e : Nat) (ok : Bool) : Pv :=   -- C: prove.c 625-627
+def Pv.mark (pv : Pv) (p : Prog) (e : Nat) (ok : Bool) : Pv :=
   if !pv.recording then pv
   else
     let v : UInt8 := if !ok then 2 else if pv.safe[e]! == 2 then 2 else 1
     let pv := pv.setSafe e v
     pv
 
--- ---------------------------------------------------------------- contracts, kept fields (prove.c 426-591)
-def Cl.rel : UInt64 := 1      -- C: K_REL … K_HI, the kinds of claim
+-- ---------------------------------------------------------------- contracts, kept fields
+def Cl.rel : UInt64 := 1      -- the kinds of claim
 def Cl.ladder : UInt64 := 2
 def Cl.lo : UInt64 := 3
 def Cl.hi : UInt64 := 4
 
-/-- The rungs of a ladder claim (C: ladder). -/
+/-- The rungs of a ladder claim. -/
 def Cl.rung (i : UInt64) : UInt64 :=
   if i == 0 then 15 else if i == 1 then 255 else if i == 2 then 65535 else if i == 3 then 0xffffffff else 0x1000000000000
 
@@ -555,7 +554,7 @@ def Pv.putClaim (pv0 : Pv) (i : Nat) (kind n s0 s1 s2 k0 k1 k2 c : UInt64) : Pv 
   return { pv with cl := a.set! (o + 12) 0 }
 
 /-- The row claim `i` says of the measures `m`; no form when it says nothing yet. -/
-def Pv.claimRow (pv : Pv) (i : Nat) (m : Array UInt64) : Array UInt64 := Id.run do   -- C: prove.c 466-472
+def Pv.claimRow (pv : Pv) (i : Nat) (m : Array UInt64) : Array UInt64 := Id.run do
   let kind := pv.clw i 0
   if pv.clw i 9 == 0 || ((kind == Cl.lo || kind == Cl.hi) && pv.clw i 10 == 0) then
     return Lin.no
@@ -571,8 +570,8 @@ def Pv.provable (pv : Pv) (lo : Bool) (v : Array UInt64) (b : UInt64) : Pv × Bo
   if lo then pv.proveLe (Lin.const b) v 0 else pv.proveLe v (Lin.const b) 0
 
 /-- An unset size claim `i` of `v`: the best bound that can be shown, by halving; true when the
-search stops at once, with nothing changed (C: the `break` of prove.c 492). -/
-def Pv.halve (pv0 : Pv) (i : Nat) (v : Array UInt64) : Pv × Bool := Id.run do   -- C: prove.c 488-500
+search stops at once, with nothing changed. -/
+def Pv.halve (pv0 : Pv) (i : Nat) (v : Array UInt64) : Pv × Bool := Id.run do
   let lo := pv0.clw i 0 == Cl.lo
   let mut yes : UInt64 := if lo then 1 else 0x1000000
   let mut no : UInt64 := if lo then 0x1000000 else 0xffffffffffffffff
@@ -593,8 +592,8 @@ def Pv.halve (pv0 : Pv) (i : Nat) (v : Array UInt64) : Pv × Bool := Id.run do  
   return ((pv.clset i 8 yes).clset i 10 1, false)
 
 /-- Holds claims `at ..` to the measures `m`: one that cannot be shown is weakened or dropped. The
-number of changes (C adds them to `*ver`). -/
-def Pv.claimsCheck (pv0 : Pv) (at0 n : Nat) (m : Array UInt64) : Pv × UInt64 := Id.run do   -- C: prove.c 474-507
+number of changes. -/
+def Pv.claimsCheck (pv0 : Pv) (at0 n : Nat) (m : Array UInt64) : Pv × UInt64 := Id.run do
   let mut pv := pv0
   let mut cnt : UInt64 := 0
   for i in [at0:at0 + n] do
@@ -637,7 +636,7 @@ def Pv.claimsCheck (pv0 : Pv) (at0 n : Nat) (m : Array UInt64) : Pv × UInt64 :=
   return (pv, cnt)
 
 /-- Relies on claims `at ..` of the measures `m`; while sizes are being found, only on size bounds. -/
-def Pv.claimsAssume (pv0 : Pv) (at0 n : Nat) (m : Array UInt64) : Pv := Id.run do   -- C: prove.c 511-526
+def Pv.claimsAssume (pv0 : Pv) (at0 n : Nat) (m : Array UInt64) : Pv := Id.run do
   let mut pv := pv0
   for i in [at0:at0 + n] do
     let kind := pv.clw i 0
@@ -660,7 +659,7 @@ def Pv.claimsAssume (pv0 : Pv) (at0 n : Nat) (m : Array UInt64) : Pv := Id.run d
 
 /-- The kept row of field `field` of constructor `tag` of type `t` (tag -1: `t` is a constant, its id
 + 2^32); 0 without `--whole`, where nothing is kept. The function walked now depends on it. -/
-def Pv.fieldClaims (pv0 : Pv) (p : Prog) (t0 tag field : UInt64) (ft : Nat) : Pv × Nat := Id.run do   -- C: prove.c 540-561
+def Pv.fieldClaims (pv0 : Pv) (p : Prog) (t0 tag field : UInt64) (ft : Nat) : Pv × Nat := Id.run do
   if !pv0.whole then
     return (pv0, 0)
   let t := if tag != 0xffffffffffffffff then (p.tyStrip t0.toNat).toUInt64 else t0
@@ -703,7 +702,7 @@ def Pv.fieldClaims (pv0 : Pv) (p : Prog) (t0 tag field : UInt64) (ft : Nat) : Pv
   return (pv, f)
 
 /-- Values of type `t` also come from outside the program: nothing is claimed of their fields. -/
-partial def Pv.openType (pv0 : Pv) (p : Prog) (t0 : Nat) : Pv := Id.run do   -- C: prove.c 563-577
+partial def Pv.openType (pv0 : Pv) (p : Prog) (t0 : Nat) : Pv := Id.run do
   let t := p.tyStrip t0
   let x := p.tys[t]!
   if !pv0.whole || !x.kind.isPtr || x.kind == TK.str || x.kind == TK.bytes || pv0.opened.size == 512 then
@@ -727,7 +726,7 @@ partial def Pv.openType (pv0 : Pv) (p : Prog) (t0 : Nat) : Pv := Id.run do   -- 
   return pv
 
 /-- A value of the structure is made with `v` in the field. -/
-def Pv.fieldCheck (pv0 : Pv) (p : Prog) (t tag field : UInt64) (ft : Nat) (v : Array UInt64) : Pv :=   -- C: prove.c 579-583
+def Pv.fieldCheck (pv0 : Pv) (p : Prog) (t tag field : UInt64) (ft : Nat) (v : Array UInt64) : Pv :=
   let (pv, f) := pv0.fieldClaims p t tag field ft
   if pv.kw f 3 == 0 then pv
   else
@@ -738,7 +737,7 @@ def Pv.fieldCheck (pv0 : Pv) (p : Prog) (t tag field : UInt64) (ft : Nat) (v : A
       q2.kset f 4 (q2.kw f 4 + cnt)
 
 /-- The body returns `v`. -/
-def Pv.leave (pv0 : Pv) (p : Prog) (v : Array UInt64) : Pv :=   -- C: prove.c 586-591
+def Pv.leave (pv0 : Pv) (p : Prog) (v : Array UInt64) : Pv :=
   let g := pv0.curg
   let pv := if g != 0 then pv0.fieldCheck p (g + 0x100000000).toUInt64 0xffffffffffffffff 0 p.globals[g]!.ty v else pv0
   let f := pv.curf
@@ -754,7 +753,7 @@ def Pv.leave (pv0 : Pv) (p : Prog) (v : Array UInt64) : Pv :=   -- C: prove.c 58
       q2.ctset f 6 (q2.ctw f 6 + cnt)
 
 /-- The atom `x` just made is a field (or a constant) of which kept row `f` is kept true. -/
-def Pv.keep (pv0 : Pv) (p : Prog) (x : UInt64) (f : Nat) : Pv := Id.run do   -- C: prove.c 689-697
+def Pv.keep (pv0 : Pv) (p : Prog) (x : UInt64) (f : Nat) : Pv := Id.run do
   let n := pv0.kw f 3
   let c0 := (pv0.kw f 7).toNat
   let mut pv := pv0
@@ -773,10 +772,10 @@ def Pv.keep (pv0 : Pv) (p : Prog) (x : UInt64) (f : Nat) : Pv := Id.run do   -- 
     pv := pv.tset s 7 (pv.clw c0 8)
   return pv
 
--- ---------------------------------------------------------------- fields, patterns (prove.c 688-730)
+-- ---------------------------------------------------------------- fields, patterns
 /-- Field `field` of constructor `tag` of the value atom `a` stands for (`t` the field's type, `of` the
 structure's); a new atom is held to what is kept of the field. -/
-def Pv.proj (pv0 : Pv) (a0 : UInt64) (field tag : UInt64) (p : Prog) (t of : Nat) : Pv × Array UInt64 := Id.run do   -- C: prove.c 699-712
+def Pv.proj (pv0 : Pv) (a0 : UInt64) (field tag : UInt64) (p : Prog) (t of : Nat) : Pv × Array UInt64 := Id.run do
   let mut a := a0
   for _ in [0:pv0.terms.size] do
     let k := pv0.tw a 0
@@ -794,7 +793,7 @@ def Pv.proj (pv0 : Pv) (a0 : UInt64) (field tag : UInt64) (p : Prog) (t of : Nat
   let (q, f) := pv.fieldClaims p of.toUInt64 tag field t
   return (q.keep p x f, Lin.atom x)
 
-partial def Pv.bind (pv0 : Pv) (p : Prog) (pat : Nat) (v : Array UInt64) : Pv := Id.run do   -- C: prove.c 714-719
+partial def Pv.bind (pv0 : Pv) (p : Prog) (pat : Nat) (v : Array UInt64) : Pv := Id.run do
   let x := p.pats[pat]!
   let mut pv := pv0
   if x.kind == PK.var then
@@ -808,7 +807,7 @@ partial def Pv.bind (pv0 : Pv) (p : Prog) (pat : Nat) (v : Array UInt64) : Pv :=
       pv := q2.bind p x.sub[k]! f
   return pv
 
-partial def Pv.unbind (pv0 : Pv) (p : Prog) (pat : Nat) : Pv := Id.run do   -- C: prove.c 720-723
+partial def Pv.unbind (pv0 : Pv) (p : Prog) (pat : Nat) : Pv := Id.run do
   let x := p.pats[pat]!
   let mut pv := pv0
   if x.kind == PK.var then
@@ -817,7 +816,7 @@ partial def Pv.unbind (pv0 : Pv) (p : Prog) (pat : Nat) : Pv := Id.run do   -- C
     pv := pv.unbind p s
   return pv
 
-partial def Pv.irrefutable (p : Prog) (pat : Nat) : Bool := Id.run do   -- C: prove.c 724-730
+partial def Pv.irrefutable (p : Prog) (pat : Nat) : Bool := Id.run do
   let x := p.pats[pat]!
   if x.kind == PK.int then
     return false
@@ -828,9 +827,9 @@ partial def Pv.irrefutable (p : Prog) (pat : Nat) : Bool := Id.run do   -- C: pr
       return false
   return true
 
--- ---------------------------------------------------------------- arithmetic (prove.c 732-806)
+-- ---------------------------------------------------------------- arithmetic
 /-- Whether `r <= max`, tried first against smaller bounds. -/
-def Pv.below (pv0 : Pv) (r : Array UInt64) (max : UInt64) : Pv × Bool :=   -- C: prove.c 734-738
+def Pv.below (pv0 : Pv) (r : Array UInt64) (max : UInt64) : Pv × Bool :=
   if I64.le (Lin.ub pv0.terms r 0) max then (pv0, true)
   else
     let (pv1, ok1) := if I64.lt 0x100000000 max then pv0.proveLe r (Lin.const 0x100000000) 0 else (pv0, false)
@@ -840,7 +839,7 @@ def Pv.below (pv0 : Pv) (r : Array UInt64) (max : UInt64) : Pv × Bool :=   -- C
       if ok2 then (pv2, true) else pv2.proveLe r (Lin.const max) 0
 
 /-- A bound of a value: its atoms' bounds, or the first of `steps` the facts show (INF: none). -/
-def Pv.bound (pv0 : Pv) (v : Array UInt64) (steps : Array UInt64) : Pv × UInt64 := Id.run do   -- C: prove.c 740-745
+def Pv.bound (pv0 : Pv) (v : Array UInt64) (steps : Array UInt64) : Pv × UInt64 := Id.run do
   let mut u := Lin.ub pv0.terms v 0
   let mut pv := pv0
   for s in steps do
@@ -852,14 +851,14 @@ def Pv.bound (pv0 : Pv) (v : Array UInt64) (steps : Array UInt64) : Pv × UInt64
       u := s
   return (pv, u)
 
-/-- The A_OP atom of `a op b` (C: `op_term(op, t, atom_of(a), atom_of(b), 0, 2)`; only `b` can make an
-A_LIN atom there, so the order of the two is not seen). -/
+/-- The `A.op` atom of `a op b` (only `b` can make an `A.lin` atom here, so the order of the two is not
+seen). -/
 def Pv.binTerm (pv0 : Pv) (p : Prog) (t : Nat) (op : UInt64) (a b : Array UInt64) : Pv × UInt64 :=
   let (pv, x1) := pv0.atomOf a
   let (pv, x2) := pv.atomOf b
   pv.opTerm p op t #[x1, x2]
 
-/-- The last step of `arith` (C: prove.c 804-805), also where case (1) falls through. -/
+/-- The last step of `arith`, also where case (1) falls through. -/
 def Pv.arithEnd (pv0 : Pv) (p : Prog) (t : Nat) (nat : Bool) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 :=
   let (pv, x) := if nat && (op == Op.n .add || op == Op.n .mul) then pv0.fresh p t else pv0.binTerm p t op a b
   (pv, Lin.atom x)
@@ -870,7 +869,7 @@ def Pv.mulFits (isMul : Bool) (ua ub max : UInt64) : Bool × UInt64 :=
   (ua != Lin.inf && (if isMul then ub != Lin.inf else I64.lt ub 62) && I64.mulOk ua k && I64.le (ua * k) max, ua * k)
 
 /-- Case (2) of `arith`: a product or a shift whose factors are not known. -/
-def Pv.arithMul (pv0 : Pv) (p : Prog) (e : Nat) (t : Nat) (nat : Bool) (max : UInt64) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 763-769
+def Pv.arithMul (pv0 : Pv) (p : Prog) (e : Nat) (t : Nat) (nat : Bool) (max : UInt64) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 :=
   let sizes : Array UInt64 := #[255, 65535, 0xffffffff, 0x1000000000000]
   let counts : Array UInt64 := #[7, 15, 31, 47, 61]
   let (pv, ua) := if nat then pv0.bound a sizes else (pv0, Lin.ub pv0.terms a 0)
@@ -886,7 +885,7 @@ def Pv.arithMul (pv0 : Pv) (p : Prog) (e : Nat) (t : Nat) (nat : Bool) (max : UI
   (pv, Lin.atom x)
 
 /-- Case (3) of `arith`: a subtraction. -/
-def Pv.arithSub (pv0 : Pv) (p : Prog) (t : Nat) (nat : Bool) (a b : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 770-776
+def Pv.arithSub (pv0 : Pv) (p : Prog) (t : Nat) (nat : Bool) (a b : Array UInt64) : Pv × Array UInt64 :=
   if b[1]! == 0 && b[0]! == 0 then (pv0, a)
   else
     let r := Lin.sub a b 0
@@ -901,7 +900,7 @@ def Pv.arithSub (pv0 : Pv) (p : Prog) (t : Nat) (nat : Bool) (a b : Array UInt64
       else (pv, Lin.atom x)
 
 /-- Case (4) of `arith`: a quotient or a remainder by a known number above 0. -/
-def Pv.arithDivK (pv0 : Pv) (p : Prog) (t : Nat) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 777-787
+def Pv.arithDivK (pv0 : Pv) (p : Prog) (t : Nat) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 :=
   let bc := b[0]!
   if a[1]! == 0 then (pv0, Lin.const (if op == Op.n .div then I64.div a[0]! bc else I64.mod a[0]! bc))
   else if op == Op.n .mod && I64.lt (Lin.ub pv0.terms a 0) bc then (pv0, a)
@@ -918,7 +917,7 @@ def Pv.arithDivK (pv0 : Pv) (p : Prog) (t : Nat) (op : UInt64) (a b : Array UInt
     else (pv, q)
 
 /-- Cases (5) and (6) of `arith`: other quotients and remainders, a shift right, and, or, xor. -/
-def Pv.arithBits (pv0 : Pv) (p : Prog) (t : Nat) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 := Id.run do   -- C: prove.c 788-803
+def Pv.arithBits (pv0 : Pv) (p : Prog) (t : Nat) (op : UInt64) (a b : Array UInt64) : Pv × Array UInt64 := Id.run do
   let (pv1, x) := pv0.binTerm p t op a b
   let mut pv := pv1
   let la := Lin.ub pv.terms a 0
@@ -943,7 +942,7 @@ def Pv.arithBits (pv0 : Pv) (p : Prog) (t : Nat) (op : UInt64) (a b : Array UInt
   return (pv, Lin.atom x)
 
 /-- The value of an operation on numbers; `e` is marked where it is on Nat and can leave 64 bits. -/
-def Pv.arith (pv0 : Pv) (p : Prog) (e : Nat) (op0 : UInt64) (a : Array UInt64) (b0 : Array UInt64) : Pv × Array UInt64 := Id.run do   -- C: prove.c 749-806
+def Pv.arith (pv0 : Pv) (p : Prog) (e : Nat) (op0 : UInt64) (a : Array UInt64) (b0 : Array UInt64) : Pv × Array UInt64 := Id.run do
   let t := p.tyStrip p.exprs[e]!.ty
   let nat := p.tys[t]!.kind == TK.nat
   let bits := p.tyBits t
@@ -982,9 +981,9 @@ def Pv.arith (pv0 : Pv) (p : Prog) (e : Nat) (op0 : UInt64) (a : Array UInt64) (
     return pv0.arithDivK p t op a b
   return pv0.arithBits p t op a b
 
--- ---------------------------------------------------------------- loop candidates (prove.c 629-663)
+-- ---------------------------------------------------------------- loop candidates
 /-- The row candidate `i` says at this point; no form when a measure or a sum cannot be made. -/
-def Pv.candRow (pv0 : Pv) (p : Prog) (i : Nat) : Pv × Array UInt64 :=   -- C: prove.c 646-651
+def Pv.candRow (pv0 : Pv) (p : Prog) (i : Nat) : Pv × Array UInt64 :=
   let vi := (pv0.cw i 1).toNat
   let (pv, v) := pv0.measure p pv0.vars[vi]!.ty (pv0.curGet vi)
   if !Lin.ok v 0 then (pv, Lin.no)
@@ -1009,7 +1008,7 @@ def Pv.candHolds (pv0 : Pv) (p : Prog) (i : Nat) : Pv × Bool :=
     if Lin.ok row 0 then pv.prove row else (pv, false)
 
 /-- At the end of a turn of loop frame `fr`: the guesses that do not hold here are dropped. -/
-def Pv.turnEnd (pv0 : Pv) (p : Prog) (fr : Nat) : Pv := Id.run do   -- C: prove.c 653-663
+def Pv.turnEnd (pv0 : Pv) (p : Prog) (fr : Nat) : Pv := Id.run do
   let mut pv := pv0
   let c0 := pv.lw fr 1
   for i in [c0:c0 + pv.lw fr 2] do
@@ -1044,7 +1043,7 @@ def Pv.addCand (pv0 : Pv) (kind v u1 : Nat) (base : Array UInt64) (konst : Bool)
   a := a.set! (i * 25 + 6) 0
   return { pv with cands := Lin.copy a (i * 25 + 7) base 0, ncand := i + 1 }
 
-/-- The guessed invariants of a loop that assigns `vs` (C: prove.c 999-1012). -/
+/-- The guessed invariants of a loop that assigns `vs`. -/
 def Pv.guess (pv0 : Pv) (p : Prog) (vs : Array Nat) : Pv := Id.run do
   let mut pv := pv0
   let mut nums : Array Nat := Array.empty
@@ -1073,7 +1072,7 @@ def Pv.guess (pv0 : Pv) (p : Prog) (vs : Array Nat) : Pv := Id.run do
   return pv
 
 /-- At the top of every turn: what the value was before the loop bounds it, and the candidates'
-rows (C: prove.c 1021-1031). -/
+rows. -/
 def Pv.loopTop (pv0 : Pv) (p : Prog) (fr : Nat) : Pv := Id.run do
   let mut pv := pv0
   let c0 := pv.lw fr 1
@@ -1099,9 +1098,9 @@ def Pv.loopTop (pv0 : Pv) (p : Prog) (fr : Nat) : Pv := Id.run do
       pv := if Lin.ok x 0 then q2.fact x else q2
   return pv
 
--- ---------------------------------------------------------------- scan (prove.c 665-684)
+-- ---------------------------------------------------------------- scan
 /-- What `scan` finds: the variables assigned, in the order first met, and whether the code returns to
-the block asked about or breaks out of the loop it is the body of (C: scan_vars, scan_ret, scan_brk). -/
+the block asked about or breaks out of the loop it is the body of. -/
 structure Sc where
   vars : Array Nat
   seen : ByteArray
@@ -1109,7 +1108,7 @@ structure Sc where
   brk : Bool
   deriving Inhabited
 
-partial def Sc.walk (s0 : Sc) (p : Prog) (blk : Nat) (e : Nat) (depth : Nat) : Sc := Id.run do   -- C: prove.c 670-679
+partial def Sc.walk (s0 : Sc) (p : Prog) (blk : Nat) (e : Nat) (depth : Nat) : Sc := Id.run do
   if e == 0 then
     return s0
   let x := p.exprs[e]!

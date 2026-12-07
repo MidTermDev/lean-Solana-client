@@ -1,6 +1,6 @@
 /-! The compiler's host when official Lean builds it (leanc never opens this file): the same four
-functions as leanc/native/LeancHost.lean, with the same results in every situation the C compiler's
-util.c tells apart. -/
+functions as leanc/native/LeancHost.lean, with the same results in every situation the compiler tells
+apart. -/
 namespace LeancHost
 
 def pathOf (p : ByteArray) : System.FilePath := ⟨String.fromUTF8! p⟩

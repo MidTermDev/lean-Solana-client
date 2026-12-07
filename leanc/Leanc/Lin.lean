@@ -1,23 +1,23 @@
 import Leanc.Base
-/-! Linear forms and elimination, the prover's kernel (C: prove.c 25-36, 81-147, 257-326). Pure and total.
+/-! Linear forms and elimination, the prover's kernel. Pure and total.
 
 A form is 18 words of an `Array UInt64` from an offset: `c, n, at0..7, k0..7`, the value
 `c + k0·atom(at0) + …` with `n <= 8` atoms in rising order and no coefficient 0; as a fact or a row it
 says that the value is `>= 0`. Signed numbers are `UInt64` in two's complement (`I64.*`). A form that
-could not be made (C: `ladd` answers false) has `n = 9`. An atom is 12 words of the prover's table
-`terms`, its upper bound at 6 and its lower bound at 7 (plan 4.5).
+could not be made has `n = 9`. An atom is 12 words of the prover's table `terms`, its upper bound at 6
+and its lower bound at 7.
 
-The elimination works on two buffers of `Lin.bufWords` words, swapped every round: 168 rows (C:
-`rows[2][RMAX + 8]`), then the round's own scratch (C's locals `ids pos neg ip in kp kn`). -/
+The elimination works on two buffers of `Lin.bufWords` words, swapped every round: 168 rows, then the
+round's own scratch (`ids pos neg ip in kp kn`). -/
 namespace Leanc
 
-def Lin.inf : UInt64 := 0x7fffffffffffffff   -- C: INF, an upper bound not known
-def Lin.big : UInt64 := 0x4000000000000000   -- C: BIG
+def Lin.inf : UInt64 := 0x7fffffffffffffff   -- an upper bound not known
+def Lin.big : UInt64 := 0x4000000000000000
 def Lin.bufWords : Nat := 3952               -- 168 · 18 rows, then 96 · 3 + 160 · 4 words of scratch
 
-def Lin.const (c : UInt64) : Array UInt64 := (Array.replicate 18 (0 : UInt64)).set! 0 c   -- C: prove.c 81-86
+def Lin.const (c : UInt64) : Array UInt64 := (Array.replicate 18 (0 : UInt64)).set! 0 c
 
-def Lin.atom (a : UInt64) : Array UInt64 :=   -- C: prove.c 87-91
+def Lin.atom (a : UInt64) : Array UInt64 :=
   let l := (Array.replicate 18 (0 : UInt64)).set! 1 1
   (l.set! 2 a).set! 10 1
 
@@ -28,7 +28,7 @@ def Lin.len (l : Array UInt64) (i : Nat) : Nat :=
   let n := l[i + 1]!
   if n > 8 then 0 else n.toNat
 
-def Lin.eq (a : Array UInt64) (ia : Nat) (b : Array UInt64) (ib : Nat) : Bool := Id.run do   -- C: prove.c 92-97
+def Lin.eq (a : Array UInt64) (ia : Nat) (b : Array UInt64) (ib : Nat) : Bool := Id.run do
   if a[ia]! != b[ib]! || a[ia + 1]! != b[ib + 1]! then
     return false
   let n := a[ia + 1]!
@@ -37,7 +37,7 @@ def Lin.eq (a : Array UInt64) (ia : Nat) (b : Array UInt64) (ib : Nat) : Bool :=
       return false
   return true
 
-/-- The form at `s` of `src` copied to `d` of `w` (C: a struct copy; the words past `n` are not read). -/
+/-- The form at `s` of `src` copied to `d` of `w` (the words past `n` are not read). -/
 def Lin.copy (w0 : Array UInt64) (d : Nat) (src : Array UInt64) (s : Nat) : Array UInt64 := Id.run do
   let mut w := (w0.set! d src[s]!).set! (d + 1) src[s + 1]!
   for j in [0:Lin.len src s] do
@@ -47,7 +47,7 @@ def Lin.copy (w0 : Array UInt64) (d : Nat) (src : Array UInt64) (s : Nat) : Arra
 
 /-- `ka·a + kb·b`, the forms at `ia` of `a` and `ib` of `b`, written at `d` of `w`, which is another
 array than `a` and `b`; `n = 9` there when a number leaves 64 signed bits or a ninth atom is needed. -/
-def Lin.addTo (w0 : Array UInt64) (d : Nat) (a : Array UInt64) (ia : Nat) (ka : UInt64)   -- C: prove.c 100-123
+def Lin.addTo (w0 : Array UInt64) (d : Nat) (a : Array UInt64) (ia : Nat) (ka : UInt64)
     (b : Array UInt64) (ib : Nat) (kb : UInt64) : Array UInt64 := Id.run do
   let mut w := w0.set! (d + 1) 9
   let ac := a[ia]!
@@ -96,17 +96,17 @@ def Lin.addTo (w0 : Array UInt64) (d : Nat) (a : Array UInt64) (ia : Nat) (ka : 
   w := w.set! d (ac * ka + bc * kb)
   return w.set! (d + 1) n.toUInt64
 
-/-- `ka·a + kb·b` as a form of its own (C: `ladd` into a local). -/
+/-- `ka·a + kb·b` as a form of its own. -/
 def Lin.add (a : Array UInt64) (ka : UInt64) (b : Array UInt64) (kb : UInt64) : Array UInt64 :=
   Lin.addTo (Array.replicate 18 (0 : UInt64)) 0 a 0 ka b 0 kb
 
 /-- `a - b + c`. -/
-def Lin.sub (a : Array UInt64) (b : Array UInt64) (c : UInt64) : Array UInt64 :=   -- C: prove.c 124-127
+def Lin.sub (a : Array UInt64) (b : Array UInt64) (c : UInt64) : Array UInt64 :=
   let r := Lin.add a 1 b 0xffffffffffffffff
   if Lin.ok r 0 then Lin.add r 1 (Lin.const c) 1 else r
 
 /-- The least value of the form at `i` of `l` from the bounds of its atoms; `-INF` when not known. -/
-def Lin.lb (terms : Array UInt64) (l : Array UInt64) (i : Nat) : UInt64 := Id.run do   -- C: prove.c 130-137
+def Lin.lb (terms : Array UInt64) (l : Array UInt64) (i : Nat) : UInt64 := Id.run do
   let mut s := l[i]!
   for j in [0:l[i + 1]!.toNat] do
     let k := l[i + 10 + j]!
@@ -118,7 +118,7 @@ def Lin.lb (terms : Array UInt64) (l : Array UInt64) (i : Nat) : UInt64 := Id.ru
   return s
 
 /-- The greatest value of the form, atoms with a negative coefficient taken as 0; `INF` when not known. -/
-def Lin.ub (terms : Array UInt64) (l : Array UInt64) (i : Nat) : UInt64 := Id.run do   -- C: prove.c 139-147
+def Lin.ub (terms : Array UInt64) (l : Array UInt64) (i : Nat) : UInt64 := Id.run do
   let mut s := l[i]!
   for j in [0:l[i + 1]!.toNat] do
     let k := l[i + 10 + j]!
@@ -129,7 +129,7 @@ def Lin.ub (terms : Array UInt64) (l : Array UInt64) (i : Nat) : UInt64 := Id.ru
       s := s + u * k
   return if I64.isNeg s then 0 else s
 
-def Lin.gcd (a0 b0 : UInt64) : UInt64 := Id.run do   -- C: prove.c 260-268
+def Lin.gcd (a0 b0 : UInt64) : UInt64 := Id.run do
   let mut a := I64.abs a0
   let mut b := I64.abs b0
   for _ in [0:128] do   -- Euclid ends within 95 steps on 64-bit numbers
@@ -141,7 +141,7 @@ def Lin.gcd (a0 b0 : UInt64) : UInt64 := Id.run do   -- C: prove.c 260-268
   return a
 
 /-- The row at `d` of `o` divided by the gcd of its coefficients, the constant rounded down. -/
-def Lin.norm (o0 : Array UInt64) (d : Nat) : Array UInt64 := Id.run do   -- C: prove.c 307-312
+def Lin.norm (o0 : Array UInt64) (d : Nat) : Array UInt64 := Id.run do
   let mut o := o0
   let tn := o[d + 1]!.toNat
   let mut g : UInt64 := 0
@@ -162,7 +162,7 @@ def Lin.norm (o0 : Array UInt64) (d : Nat) : Array UInt64 := Id.run do   -- C: p
 
 /-- One round of `refute` over the `n` rows of `r`, into `o`: 0 when the rows have no solution, 1 when
 nothing more can be told, `m + 2` when the next round has `m` rows in `o`. -/
-def Lin.round (r : Array UInt64) (o0 : Array UInt64) (n : Nat) : Nat × Array UInt64 := Id.run do   -- C: prove.c 275-322
+def Lin.round (r : Array UInt64) (o0 : Array UInt64) (n : Nat) : Nat × Array UInt64 := Id.run do
   let mut o := o0   -- scratch: ids 3024, pos 3120, neg 3216, ip 3312, in 3472, kp 3632, kn 3792
   let mut na := 0
   for i in [0:n] do
@@ -246,7 +246,7 @@ def Lin.round (r : Array UInt64) (o0 : Array UInt64) (n : Nat) : Nat × Array UI
 
 /-- Whether the `n` rows of `r` (each `>= 0`) have no solution: Fourier-Motzkin elimination, at most 48
 rounds. Gives back both buffers, in either order. -/
-def Lin.refute (r0 : Array UInt64) (o0 : Array UInt64) (n0 : Nat) : Bool × Array UInt64 × Array UInt64 := Id.run do   -- C: prove.c 272-326
+def Lin.refute (r0 : Array UInt64) (o0 : Array UInt64) (n0 : Nat) : Bool × Array UInt64 × Array UInt64 := Id.run do
   let mut r := r0
   let mut o := o0
   let mut n := n0

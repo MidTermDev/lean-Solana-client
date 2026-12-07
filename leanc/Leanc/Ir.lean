@@ -1,6 +1,5 @@
 import Leanc.Syntax
-/-! The typed program (C: leanc.h 170-409, types.c, the tables of elab.c): flat tables, and every C
-pointer an index into one of them, 0 = none. Parser and elaborator thread one `Prog`; after
+/-! The typed program: flat tables, and every reference an index into one of them, 0 = none. Parser and elaborator thread one `Prog`; after
 `finishDecls` nothing changes it: liveness, prover and generator return side tables.
 
 An array inside `Prog` changes only through the helpers below: they take it out of the structure
@@ -79,7 +78,7 @@ structure Expr where     -- an expression is its index in Prog.exprs; 0 = none
   kind : EK
   ty : Nat
   line : Nat
-  op : Op                -- kind op: the operation (C keeps it in num)
+  op : Op                -- kind op: the operation
   num : UInt64
   num2 : UInt64
   var : Nat              -- loc, let_, assign: index in the owning body's vars
@@ -96,7 +95,7 @@ structure Expr where     -- an expression is its index in Prog.exprs; 0 = none
   deriving Inhabited
 
 structure Var where
-  name : Name            -- 0: a temporary of the compiler (C: hidden)
+  name : Name            -- 0: a temporary of the compiler
   ty : Nat
   isParam : Bool
   isMut : Bool
@@ -125,7 +124,7 @@ structure Global where
   init : Nat
   vars : Array Var
   compiled : Bool
-  stored : Bool          -- C: index != -1
+  stored : Bool          -- has an index
   index : Nat
   deriving Inhabited
 
@@ -166,12 +165,12 @@ structure Prog where
   globals : Array Global
   exprs : Array Expr
   pats : Array Pat
-  kernel : ByteArray         -- per expression: the source proves this access (elab.c)
-  strs : Array ByteArray     -- string literals, in order of first occurrence (ids from 0, as in C)
+  kernel : ByteArray         -- per expression: the source proves this access
+  strs : Array ByteArray     -- string literals, in order of first occurrence (ids from 0)
   work : Array Nat           -- functions in queue order = code order
   gwork : Array Nat          -- constants, in the order their initialisers were completed
   nglobals : Nat
-  funcOf : Array Nat         -- name -> id, 0 = absent: the seven name tables of elab.c
+  funcOf : Array Nat         -- name -> id, 0 = absent: the seven name tables
   globalOf : Array Nat
   declOf : Array Nat
   aliasOf : Array Nat
@@ -180,7 +179,7 @@ structure Prog where
   builtinOf : Array Nat      -- row of the builtin table + 1
   dynOf : Array Nat          -- index in dyn + 1
   dyn : Array Builtin
-  cxDecl : Nat               -- the body in hand (C's Ctx), saved and restored around a constant
+  cxDecl : Nat               -- the body in hand (`Cx`), saved and restored around a constant
   scopeName : Array Name
   scopeVar : Array Nat
   nscope : Nat
@@ -196,12 +195,12 @@ structure LiveOut where
   move : ByteArray           -- per expression: this read hands the value over
   fnMoved : Array ByteArray  -- per function, per variable: some read moves it
   glMoved : Array ByteArray
-  err : ByteArray            -- empty: no error (live.c 145, 200, 232)
+  err : ByteArray            -- empty: no error
   deriving Inhabited
 
 structure ProveOut where
   safe : ByteArray           -- per expression: 0 not examined, 1 proven, 2 not proven
-  kernel : ByteArray         -- Prog.kernel plus what the prover adds (prove.c 1234, 1359)
+  kernel : ByteArray         -- Prog.kernel plus what the prover adds
   reached : ByteArray        -- per function
   total : Array Nat          -- the five kinds of check
   done : Array Nat
@@ -209,34 +208,27 @@ structure ProveOut where
   missed : Nat
   deriving Inhabited
 
--- ---------------------------------------------------------------- codes
-/-- C's `K_*` number. -/
-def TK.code (k : TK) : Nat :=
-  match k with
-  | .nil => 0 | .nat => 1 | .u8 => 2 | .u16 => 3 | .u32 => 4 | .u64 => 5 | .usize => 6 | .bool => 7
-  | .chr => 8 | .unit => 9 | .enum => 10 | .str => 11 | .bytes => 12 | .array => 13 | .option => 14
-  | .prod => 15 | .struct_ => 16 | .ind => 17 | .never => 18 | .io => 19
-
-/-- C: `K_NAT <= kind && kind <= K_USIZE`. -/
+-- ---------------------------------------------------------------- kinds
+/-- The integer types. -/
 def TK.isInt (k : TK) : Bool :=
   match k with
   | .nat | .u8 | .u16 | .u32 | .u64 | .usize => true
   | _ => false
 
-/-- C: `K_STRING <= kind && kind <= K_IND`: the types that are heap objects. -/
+/-- The types that are heap objects. -/
 def TK.isPtr (k : TK) : Bool :=
   match k with
   | .str | .bytes | .array | .option | .prod | .struct_ | .ind => true
   | _ => false
 
-/-- C's `E_*` number. -/
+/-- The number of a kind of expression, for internal errors. -/
 def EK.code (k : EK) : Nat :=
   match k with
   | .nil => 0 | .int => 1 | .str => 2 | .loc => 3 | .glob => 4 | .call => 5 | .op => 6 | .ctor => 7
   | .proj => 8 | .update => 9 | .ite => 10 | .let_ => 11 | .seq => 12 | .assign => 13 | .loop => 14
   | .ret => 15 | .brk => 16 | .cont => 17 | .block => 18 | .mtch => 19 | .arrLit => 20 | .unit => 21
 
-/-- C's `OP_*` number. -/
+/-- The number of an operation: a builtin's `arg`, the prover's `A.op` atoms, internal errors. -/
 def Op.code (o : Op) : Nat :=
   match o with
   | .nil => 0 | .add => 1 | .sub => 2 | .mul => 3 | .div => 4 | .mod => 5 | .and => 6 | .or => 7
@@ -247,18 +239,13 @@ def Op.code (o : Op) : Nat :=
   | .intrin => 35 | .panic => 36 | .baLe => 37 | .baPutLe => 38 | .mulHi => 39 | .cpu => 40 | .vec => 41
   | .hot => 42
 
-/-- C: `OP_EQ <= op && op <= OP_GE`. -/
+/-- The comparisons. -/
 def Op.isCmp (o : Op) : Bool :=
   match o with
   | .eq | .ne | .lt | .le | .gt | .ge => true
   | _ => false
 
-/-- C's `P_*` number. -/
-def PK.code (k : PK) : Nat :=
-  match k with
-  | .nil => 0 | .wild => 1 | .var => 2 | .int => 3 | .ctor => 4
-
--- C's V_*: the vector operations, in `Expr.num2` of an `Op.vec`.
+-- The vector operations, in `Expr.num2` of an `Op.vec`.
 def V.add32 : UInt64 := 1
 def V.xor : UInt64 := 2
 def V.ror32 : UInt64 := 3
@@ -281,7 +268,7 @@ def V.unpckhqdq : UInt64 := 19
 def V.shuf128 : UInt64 := 20
 def V.quarter32 : UInt64 := 21
 
--- C's IN_*: the intrinsics, in `Expr.num2` of an `Op.intrin` and in `Func.intrin`.
+-- The intrinsics, in `Expr.num2` of an `Op.intrin` and in `Func.intrin`.
 def IN.syscall : UInt64 := 1
 def IN.load8 : UInt64 := 2
 def IN.load16 : UInt64 := 3
@@ -309,7 +296,7 @@ def IN.ptr : UInt64 := 24
 def IN.ofptr : UInt64 := 25
 def IN.dropped : UInt64 := 26
 
--- The twelve primitive types: their ids in `Prog.tys` (C: ty_nat … ty_never, types.c 15-28).
+-- The twelve primitive types: their ids in `Prog.tys`.
 def T.nat : Nat := 1
 def T.u8 : Nat := 2
 def T.u16 : Nat := 3
@@ -333,7 +320,7 @@ def noFunc : Func := ⟨0, 0, 0, Array.empty, Array.empty, 0, 0, false, false, f
 def noGlobal : Global := ⟨0, 0, 0, 0, Array.empty, false, false, 0⟩
 
 /-- The program before the first module: the names of `Names.init`, row 0 of every table, the twelve
-primitive types (C: types_init). -/
+primitive types. -/
 def Prog.init : Prog :=
   ⟨Names.init, #[noNode],
    #[noTy, ⟨.nat, 0, 0, 0, 0, 0⟩, ⟨.u8, 0, 0, 0, 0, 0⟩, ⟨.u16, 0, 0, 0, 0, 0⟩, ⟨.u32, 0, 0, 0, 0, 0⟩,
@@ -442,7 +429,7 @@ def Prog.pushDyn (p : Prog) (b : Builtin) : Prog :=
   { p with dyn := xs.push b }
 
 /-- The id of a string literal: that of an equal one, or a new one. -/
-def Prog.internStr (p : Prog) (s : ByteArray) : Prog × Nat := Id.run do   -- C: elab.c 57-72
+def Prog.internStr (p : Prog) (s : ByteArray) : Prog × Nat := Id.run do
   for i in [0:p.strs.size] do
     if p.strs[i]! == s then
       return (p, i)
@@ -453,7 +440,7 @@ def Prog.internStr (p : Prog) (s : ByteArray) : Prog × Nat := Id.run do   -- C:
 
 -- ---------------------------------------------------------------- the body in hand
 /-- A new variable of the body in hand; `name` 0 for a temporary. -/
-def Prog.newVar (p : Prog) (name : Name) (ty : Nat) (isMut : Bool) : Prog :=   -- C: elab.c 135-153
+def Prog.newVar (p : Prog) (name : Name) (ty : Nat) (isMut : Bool) : Prog :=
   let x := p.tys[ty]!
   let v : Var := ⟨name, if x.kind == TK.io then x.elem else ty, false, isMut, 0⟩
   let xs := p.vars
@@ -465,8 +452,8 @@ def Prog.setVar (p : Prog) (i : Nat) (v : Var) : Prog :=
   let p := { p with vars := Array.empty }
   { p with vars := xs.set! i v }
 
-/-- Puts a variable in scope. The caller has tested the limit of 1,024 (elab.c 149). -/
-def Prog.bind (p : Prog) (name : Name) (v : Nat) : Prog :=   -- C: elab.c 148-152
+/-- Puts a variable in scope. The caller has tested the limit of 1,024. -/
+def Prog.bind (p : Prog) (name : Name) (v : Nat) : Prog :=
   let n := p.nscope
   let ns := p.scopeName
   let vs := p.scopeVar
@@ -475,15 +462,15 @@ def Prog.bind (p : Prog) (name : Name) (v : Nat) : Prog :=   -- C: elab.c 148-15
   else { p with scopeName := ns.push name, scopeVar := vs.push v, nscope := n + 1 }
 
 -- ---------------------------------------------------------------- the name tables
-/-- A table indexed by name: grows with zeros; a put overwrites (C: the last put wins). -/
-def mapPut (m0 : Array Nat) (key : Name) (val : Nat) : Array Nat := Id.run do   -- C: elab.c 26-33
+/-- A table indexed by name: grows with zeros; a put overwrites. -/
+def mapPut (m0 : Array Nat) (key : Name) (val : Nat) : Array Nat := Id.run do
   let mut m := m0
   while m.size <= key do
     m := m.push 0
   return m.set! key val
 
 /-- 0 for a name the table has not seen. -/
-def mapGet (m : Array Nat) (key : Name) : Nat :=   -- C: elab.c 21-25
+def mapGet (m : Array Nat) (key : Name) : Nat :=
   if key < m.size then m[key]! else 0
 
 def Prog.putFunc (p : Prog) (k : Name) (v : Nat) : Prog :=
@@ -523,13 +510,13 @@ def Prog.putDyn (p : Prog) (k : Name) (v : Nat) : Prog :=
   { p with dynOf := mapPut m k v }
 
 -- ---------------------------------------------------------------- expressions
-/-- Argument `i`, or 0 past the end (C's `mk_op` always has four slots: gen.c 431 reads `args[1]` of
-one-argument operators). -/
+/-- Argument `i`, or 0 past the end (the generator reads the second argument of one-argument
+operators). -/
 def Expr.argAt (x : Expr) (i : Nat) : Nat :=
   if i < x.args.size then x.args[i]! else 0
 
--- ---------------------------------------------------------------- the type table (types.c)
-def Prog.derive (p : Prog) (kind : TK) (elem a b : Nat) : Prog × Nat := Id.run do   -- C: types.c 30-41
+-- ---------------------------------------------------------------- the type table
+def Prog.derive (p : Prog) (kind : TK) (elem a b : Nat) : Prog × Nat := Id.run do
   for i in [13:p.tys.size] do
     let t := p.tys[i]!
     if t.kind == kind && t.elem == elem && t.a == a && t.b == b then
@@ -537,12 +524,12 @@ def Prog.derive (p : Prog) (kind : TK) (elem a b : Nat) : Prog × Nat := Id.run 
   let id := p.tys.size
   return (p.pushTy ⟨kind, elem, a, b, 0, 0⟩, id)
 
-def Prog.tyArray (p : Prog) (elem : Nat) : Prog × Nat := p.derive TK.array elem 0 0   -- C: types.c 43
-def Prog.tyOption (p : Prog) (elem : Nat) : Prog × Nat := p.derive TK.option elem 0 0   -- C: types.c 44
-def Prog.tyProd (p : Prog) (a b : Nat) : Prog × Nat := p.derive TK.prod 0 a b   -- C: types.c 45
+def Prog.tyArray (p : Prog) (elem : Nat) : Prog × Nat := p.derive TK.array elem 0 0
+def Prog.tyOption (p : Prog) (elem : Nat) : Prog × Nat := p.derive TK.option elem 0 0
+def Prog.tyProd (p : Prog) (a b : Nat) : Prog × Nat := p.derive TK.prod 0 a b
 
 /-- The IO view of a type: a row of its own, made once. Never assume one cannot sit inside another type. -/
-def Prog.tyIo (p : Prog) (t : Nat) : Prog × Nat :=   -- C: types.c 47-57
+def Prog.tyIo (p : Prog) (t : Nat) : Prog × Nat :=
   let x := p.tys[t]!
   if x.kind == TK.io then (p, t)
   else if x.ioTy != 0 then (p, x.ioTy)
@@ -552,14 +539,14 @@ def Prog.tyIo (p : Prog) (t : Nat) : Prog × Nat :=   -- C: types.c 47-57
     (p.setTy t { x with ioTy := id }, id)
 
 /-- The type without its IO view. -/
-def Prog.tyStrip (p : Prog) (t : Nat) : Nat :=   -- C: types.c 59
+def Prog.tyStrip (p : Prog) (t : Nat) : Nat :=
   let x := p.tys[t]!
   if x.kind == TK.io then x.elem else t
 
-def Prog.tyIsPtr (p : Prog) (t : Nat) : Bool := p.tys[p.tyStrip t]!.kind.isPtr   -- C: types.c 61-64
-def Prog.tyIsInt (p : Prog) (t : Nat) : Bool := p.tys[p.tyStrip t]!.kind.isInt   -- C: types.c 66-69
+def Prog.tyIsPtr (p : Prog) (t : Nat) : Bool := p.tys[p.tyStrip t]!.kind.isPtr
+def Prog.tyIsInt (p : Prog) (t : Nat) : Bool := p.tys[p.tyStrip t]!.kind.isInt
 
-def Prog.tyBits (p : Prog) (t : Nat) : Nat :=   -- C: types.c 71-79
+def Prog.tyBits (p : Prog) (t : Nat) : Nat :=
   match p.tys[p.tyStrip t]!.kind with
   | .u8 => 8
   | .u16 => 16
@@ -567,7 +554,7 @@ def Prog.tyBits (p : Prog) (t : Nat) : Nat :=   -- C: types.c 71-79
   | .bool => 1
   | _ => 64
 
-partial def Prog.tyName (p : Prog) (t : Nat) : ByteArray :=   -- C: types.c 81-91
+partial def Prog.tyName (p : Prog) (t : Nat) : ByteArray :=
   let x := p.tys[t]!
   match x.kind with
   | .nil => "?".toUTF8
@@ -589,7 +576,7 @@ partial def Prog.tyName (p : Prog) (t : Nat) : ByteArray :=   -- C: types.c 81-9
   | .bytes => "ByteArray".toUTF8
   | .never => "<never>".toUTF8
 
-def Prog.tyNctors (p : Prog) (t : Nat) : Nat :=   -- C: types.c 93-102
+def Prog.tyNctors (p : Prog) (t : Nat) : Nat :=
   let x := p.tys[p.tyStrip t]!
   match x.kind with
   | .option | .bool => 2
@@ -597,7 +584,7 @@ def Prog.tyNctors (p : Prog) (t : Nat) : Nat :=   -- C: types.c 93-102
   | .struct_ | .ind | .enum => p.decls[x.decl]!.ctors.size
   | _ => 0
 
-def Prog.tyCtorNfields (p : Prog) (t : Nat) (tag : Nat) : Nat :=   -- C: types.c 104-112
+def Prog.tyCtorNfields (p : Prog) (t : Nat) (tag : Nat) : Nat :=
   let x := p.tys[p.tyStrip t]!
   match x.kind with
   | .option => tag
@@ -605,7 +592,7 @@ def Prog.tyCtorNfields (p : Prog) (t : Nat) (tag : Nat) : Nat :=   -- C: types.c
   | .struct_ | .ind => p.decls[x.decl]!.ctors[tag]!.fields.size
   | _ => 0
 
-def Prog.tyCtorField (p : Prog) (t : Nat) (tag : Nat) (i : Nat) : Nat :=   -- C: types.c 114-122
+def Prog.tyCtorField (p : Prog) (t : Nat) (tag : Nat) (i : Nat) : Nat :=
   let x := p.tys[p.tyStrip t]!
   match x.kind with
   | .option => x.elem
@@ -614,7 +601,7 @@ def Prog.tyCtorField (p : Prog) (t : Nat) (tag : Nat) (i : Nat) : Nat :=   -- C:
   | _ => 0
 
 -- ---------------------------------------------------------------- errors at a node
-def errorAt (p : Prog) (node : Nat) (msg : ByteArray) : IO Unit := do   -- C: elab.c 91-100
+def errorAt (p : Prog) (node : Nat) (msg : ByteArray) : IO Unit := do
   let n := p.nodes[node]!
   fatalAt (if n.file == 0 then "?".toUTF8 else p.names.get n.file) n.line n.col msg
 

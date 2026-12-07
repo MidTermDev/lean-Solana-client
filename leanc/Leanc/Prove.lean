@@ -1,23 +1,23 @@
 import Leanc.ProveBase
-/-! The prover's walk, the tally and the pass (C: prove.c 594-614, 808-1286, 1344-1424).
+/-! The prover's walk, the tally and the pass.
 
-Each body is walked the way it runs (`Pv.run`, C's `run`): a walk gives the value of the expression and
+Each body is walked the way it runs (`Pv.run`): a walk gives the value of the expression and
 `Lin.no` when control does not come out of it. Marks go to `Pv.safe`; the last walk of a body is the one
 that counts (`clear` at the start of every walk). The whole-program prover (`--whole`: contracts, kept
-fields, rounds; prove.c 426-591, 1288-1341, 1385-1420) walks every function again until no claim
+fields, rounds) walks every function again until no claim
 changes. -/
 namespace Leanc
 
-/-- `n` more of C's arena units (112 bytes), or the prover's limit. -/
-def Pv.alloc (pv : Pv) (n : Nat) : IO Pv := do   -- C: prove.c 594-598
+/-- `n` more units of the prover's budget (counted as 112-byte units of an arena), or its limit. -/
+def Pv.alloc (pv : Pv) (n : Nat) : IO Pv := do
   if pv.asp + n > 2097152 then
     fatal "leanc: a function too deeply nested to prove its checks".toUTF8
   return { pv with asp := pv.asp + n }
 
-/-- What C's arena holds for a list of the body's variables (`scan_start`, prove.c 681). -/
+/-- The units a list of the body's variables costs. -/
 def Pv.scanUnits (pv : Pv) : Nat := pv.vars.size * 8 / 112 + 1
 
-/-- The values of the variables `vs`, set aside (C: save_some, prove.c 915-922). -/
+/-- The values of the variables `vs`, set aside. -/
 def Pv.saveSome (pv : Pv) (vs : Array Nat) : Array UInt64 := Id.run do
   let mut m : Array UInt64 := Array.empty
   for i in [0:vs.size] do
@@ -30,7 +30,7 @@ def Pv.restoreSome (pv0 : Pv) (vs : Array Nat) (m : Array UInt64) : Pv := Id.run
     pv := pv.curSet vs[i]! (Lin.get m i)
   return pv
 
-/-- Every variable of `vs` gets a new atom (C: prove.c 1020, 1052, 1163). -/
+/-- Every variable of `vs` gets a new atom. -/
 def Pv.refresh (pv0 : Pv) (p : Prog) (vs : Array Nat) : Pv := Id.run do
   let mut pv := pv0
   for v in vs do
@@ -38,7 +38,7 @@ def Pv.refresh (pv0 : Pv) (p : Prog) (vs : Array Nat) : Pv := Id.run do
     pv := q.curSet v (Lin.atom a)
   return pv
 
-/-- The value of a literal, a constant or a variable (C: prove.c 1109-1118). -/
+/-- The value of a literal, a constant or a variable. -/
 def Pv.leaf (pv : Pv) (p : Prog) (e : Nat) : Pv × Array UInt64 :=
   let x := p.exprs[e]!
   if x.kind == EK.loc then (pv, pv.curGet x.var)
@@ -58,7 +58,7 @@ def Pv.leaf (pv : Pv) (p : Prog) (e : Nat) : Pv × Array UInt64 :=
       let (q2, f) := q.fieldClaims p g 0xffffffffffffffff 0 x.ty
       (q2.keep p a f, Lin.atom a)
 
-/-- Where the two branches of an `if` meet (C: prove.c 950-987): a variable (or the value, k = 0) left
+/-- Where the two branches of an `if` meet: a variable (or the value, k = 0) left
 with two values gets a new atom; what each branch knew of its own value against the other's becomes a
 fact. `st`, `se`: the branches' facts; `mt`, `me`: the values of `vs` they left. -/
 def Pv.join (pv0 : Pv) (p : Prog) (e : Nat) (c vb vc : Array UInt64) (vs : Array Nat) (st mt se me : Array UInt64) (f0 : Nat) : Pv × Array UInt64 := Id.run do
@@ -76,7 +76,7 @@ def Pv.join (pv0 : Pv) (p : Prog) (e : Nat) (c vb vc : Array UInt64) (vs : Array
     let mut jl := x
     if !Lin.eq x 0 y 0 then
       if isBool then
-        -- C order: c, then x, then y (left to right, as gcc and clang evaluate the compound literal)
+        -- order: c, then x, then y
         let (q, ac) := pv.atomOf c
         let (q2, ax) := q.atomOf x
         let (q3, ay) := q2.atomOf y
@@ -138,7 +138,7 @@ def Pv.join (pv0 : Pv) (p : Prog) (e : Nat) (c vb vc : Array UInt64) (vs : Array
         pv := pv.factLe other (Lin.get js i) 0
   return (pv, out)
 
-/-- Whether the arms of a match take every value (C: prove.c 1078-1091). -/
+/-- Whether the arms of a match take every value. -/
 def Pv.total (p : Prog) (e : Nat) : Bool := Id.run do
   let x := p.exprs[e]!
   let last := x.arms[x.arms.size - 1]!
@@ -158,10 +158,10 @@ def Pv.total (p : Prog) (e : Nat) : Bool := Id.run do
     total := nc > 0 && nc < 64 && seen == ((1 : UInt64) <<< nc.toUInt64) - 1
   return total
 
-/-- Argument `i`'s value (C: `v[i]`, a constant 0 past the arguments). -/
+/-- Argument `i`'s value, a constant 0 past the arguments. -/
 def Pv.argV (vs : Array UInt64) (i : Nat) : Array UInt64 := if i * 18 < vs.size then Lin.get vs i else Lin.const 0
 
-/-- The atoms of the first `n` arguments (at most 3: C's `op_term`). -/
+/-- The atoms of the first `n` arguments (at most 3). -/
 def Pv.firstAts (ats : Array UInt64) (n : Nat) : Array UInt64 := Id.run do
   let mut a : Array UInt64 := Array.empty
   for i in [0:n] do
@@ -169,14 +169,14 @@ def Pv.firstAts (ats : Array UInt64) (n : Nat) : Array UInt64 := Id.run do
       a := a.push (if i < ats.size then ats[i]! else 0)
   return a
 
-def Pv.opConv (pv : Pv) (p : Prog) (t t0 : Nat) (v0 : Array UInt64) (at0 : UInt64) : Pv × Array UInt64 :=   -- C: prove.c 824-830
+def Pv.opConv (pv : Pv) (p : Prog) (t t0 : Nat) (v0 : Array UInt64) (at0 : UInt64) : Pv × Array UInt64 :=
   if p.tyBits t >= p.tyBits t0 || I64.le (Lin.ub pv.terms v0 0) (Pv.typeUb p t) then (pv, v0)
   else
     let (q, x) := pv.opTerm p (Op.n .conv) t #[at0]
     if q.created then (q.defLe x (Lin.atom x) v0 0, Lin.atom x) else (q, Lin.atom x)
 
 /-- An array read or write: proven, or proven by Lean's kernel and then known. -/
-def Pv.opIndex (pv0 : Pv) (p : Prog) (e : Nat) (v1 : Array UInt64) (ats : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 832-836
+def Pv.opIndex (pv0 : Pv) (p : Prog) (e : Nat) (v1 : Array UInt64) (ats : Array UInt64) : Pv × Array UInt64 :=
   let x := p.exprs[e]!
   let at0 := if ats.size > 0 then ats[0]! else 0
   let kern := p.kernel[e]! != 0
@@ -194,7 +194,7 @@ def Pv.opIndex (pv0 : Pv) (p : Prog) (e : Nat) (v1 : Array UInt64) (ats : Array 
   let (pv, a) := pv.opTerm p (Op.n x.op) x.ty (Pv.firstAts ats x.args.size)
   (pv, Lin.atom a)
 
-/-- The sizes of the byte arrays the runtime's functions give (C: prove.c 862-889); `size` is the
+/-- The sizes of the byte arrays the runtime's functions give; `size` is the
 result's size, `s0` its first argument's. -/
 def Pv.rtSize (pv0 : Pv) (p : Prog) (e : Nat) (f : ByteArray) (size s0 : Array UInt64) (vs ats : Array UInt64) : Pv := Id.run do
   let x := p.exprs[e]!
@@ -264,7 +264,7 @@ def Pv.rtSize (pv0 : Pv) (p : Prog) (e : Nat) (f : ByteArray) (size s0 : Array U
 
 /-- A runtime call, an intrinsic, `cpu`, `mulHi`: nothing is known of the result, but the runtime's
 functions on byte arrays give arrays of known sizes. -/
-def Pv.opCall (pv0 : Pv) (p : Prog) (e : Nat) (vs ats : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 855-890
+def Pv.opCall (pv0 : Pv) (p : Prog) (e : Nat) (vs ats : Array UInt64) : Pv × Array UInt64 :=
   let x := p.exprs[e]!
   let (pv, a) := pv0.fresh p x.ty
   let pv := pv.openType p x.ty
@@ -278,7 +278,7 @@ def Pv.opCall (pv0 : Pv) (p : Prog) (e : Nat) (vs ats : Array UInt64) : Pv × Ar
     (pv.rtSize p e f size s0 vs ats, Lin.atom a)
 
 /-- A vector operation: the slots it names must lie in the array. -/
-def Pv.opVec (pv0 : Pv) (p : Prog) (e : Nat) (ats : Array UInt64) : Pv × Array UInt64 := Id.run do   -- C: prove.c 891-900
+def Pv.opVec (pv0 : Pv) (p : Prog) (e : Nat) (ats : Array UInt64) : Pv × Array UInt64 := Id.run do
   let x := p.exprs[e]!
   let w := x.num2
   let mut n := x.args.size - 1
@@ -301,7 +301,7 @@ def Pv.opVec (pv0 : Pv) (p : Prog) (e : Nat) (ats : Array UInt64) : Pv × Array 
   let (q, a) := pv.term A.op (Op.n .vec) (e + 0x200000000).toUInt64 #[at0] Array.empty Lin.inf   -- the array, as long as it was
   return (q, Lin.atom a)
 
-def Pv.opPutLe (pv0 : Pv) (p : Prog) (e : Nat) (v1 : Array UInt64) (ats : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 837-840
+def Pv.opPutLe (pv0 : Pv) (p : Prog) (e : Nat) (v1 : Array UInt64) (ats : Array UInt64) : Pv × Array UInt64 :=
   let x := p.exprs[e]!
   let (pv, s) := pv0.sizeOf p (if ats.size > 0 then ats[0]! else 0)
   let (pv, ok) := pv.proveLe v1 s (0 - x.num2)
@@ -309,28 +309,28 @@ def Pv.opPutLe (pv0 : Pv) (p : Prog) (e : Nat) (v1 : Array UInt64) (ats : Array 
   let (pv, a) := pv.opTerm p (Op.n .baPutLe) x.ty (Pv.firstAts ats 3)
   (pv, Lin.atom a)
 
-def Pv.opLe (pv0 : Pv) (p : Prog) (e : Nat) (ats : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 841-844
+def Pv.opLe (pv0 : Pv) (p : Prog) (e : Nat) (ats : Array UInt64) : Pv × Array UInt64 :=
   let x := p.exprs[e]!
   let a0 := if ats.size > 0 then ats[0]! else 0
   let a1 := if ats.size > 1 then ats[1]! else 0
   let (pv, a) := pv0.opTerm p (Op.n .baLe) x.ty #[a0, a1, x.num2]
   if pv.created && x.num2 < 8 then (pv.tset a 6 (((1 : UInt64) <<< (8 * x.num2)) - 1), Lin.atom a) else (pv, Lin.atom a)
 
-def Pv.opOptGet (pv0 : Pv) (p : Prog) (e : Nat) (at0 : UInt64) : Pv × Array UInt64 :=   -- C: prove.c 845-850
+def Pv.opOptGet (pv0 : Pv) (p : Prog) (e : Nat) (at0 : UInt64) : Pv × Array UInt64 :=
   let pv := pv0.mark p e (pv0.tw at0 0 == A.ctor && pv0.tw at0 1 == 1)
   pv.proj at0 0 1 p p.exprs[e]!.ty (if p.exprs[e]!.args.size > 0 then p.exprs[p.exprs[e]!.args[0]!]!.ty else p.exprs[e]!.ty)
 
-def Pv.opPanic (pv0 : Pv) (p : Prog) (e : Nat) : Pv × Array UInt64 :=   -- C: prove.c 851-853
+def Pv.opPanic (pv0 : Pv) (p : Prog) (e : Nat) : Pv × Array UInt64 :=
   let (pv, u) := pv0.unreachable
   (pv.mark p e u, Lin.no)
 
-def Pv.opOther (pv0 : Pv) (p : Prog) (e : Nat) (ats : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 907-910
+def Pv.opOther (pv0 : Pv) (p : Prog) (e : Nat) (ats : Array UInt64) : Pv × Array UInt64 :=
   let x := p.exprs[e]!
   let (pv, a) := if x.args.size > 3 then pv0.fresh p x.ty else pv0.opTerm p (Op.n x.op) x.ty (Pv.firstAts ats x.args.size)
   (pv, Lin.atom a)
 
 /-- A comparison: of numbers, the operation's atom; of anything else, nothing is known. -/
-def Pv.opCmp (pv0 : Pv) (p : Prog) (e : Nat) (t0 : Nat) (ats : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 901-906
+def Pv.opCmp (pv0 : Pv) (p : Prog) (e : Nat) (t0 : Nat) (ats : Array UInt64) : Pv × Array UInt64 :=
   let x := p.exprs[e]!
   if x.op != Op.lnot && p.tyIsPtr t0 then
     let (pv, a) := pv0.fresh p x.ty
@@ -339,7 +339,7 @@ def Pv.opCmp (pv0 : Pv) (p : Prog) (e : Nat) (t0 : Nat) (ats : Array UInt64) : P
 
 /-- What an operation gives, its operands walked: `vs` their values (the first five), `ats` their
 atoms (the first eight). `Lin.no` after `panic!`. -/
-def Pv.opValue (pv0 : Pv) (p : Prog) (e : Nat) (vs ats : Array UInt64) : Pv × Array UInt64 :=   -- C: prove.c 818-911
+def Pv.opValue (pv0 : Pv) (p : Prog) (e : Nat) (vs ats : Array UInt64) : Pv × Array UInt64 :=
   let x := p.exprs[e]!
   let v0 := Pv.argV vs 0
   let v1 := Pv.argV vs 1
@@ -362,7 +362,7 @@ def Pv.opValue (pv0 : Pv) (p : Prog) (e : Nat) (vs ats : Array UInt64) : Pv × A
 
 
 /-- A `break`: a candidate that does not hold here does not hold where the loop is left. -/
-def Pv.runBreak (pv0 : Pv) (p : Prog) : Pv × Array UInt64 := Id.run do   -- C: prove.c 1136-1139
+def Pv.runBreak (pv0 : Pv) (p : Prog) : Pv × Array UInt64 := Id.run do
   let mut pv := pv0
   let fr := pv.loop - 1
   if pv.lw fr 3 != 0 then
@@ -375,7 +375,7 @@ def Pv.runBreak (pv0 : Pv) (p : Prog) : Pv × Array UInt64 := Id.run do   -- C: 
           pv := pv.cset i 4 0
   return (pv, Lin.no)
 
-def Pv.runBad (pv : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1211
+def Pv.runBad (pv : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   fatal (Bytes.dec "internal: prove: unknown node ".toUTF8 (EK.code p.exprs[e]!.kind))
   return (pv, Lin.no)
 
@@ -395,7 +395,7 @@ def Pv.popFrame (pv : Pv) (fr c0 : Nat) : Pv := { pv with nlp := fr, ncand := c0
 mutual
 
 /-- Walks `e`: its value, `Lin.no` when control does not come out of it. -/
-partial def Pv.run (pv : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1105-1212
+partial def Pv.run (pv : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   match p.exprs[e]!.kind with
   | .int | .str | .unit | .glob | .loc => return pv.leaf p e
   | .let_ => pv.runLet p e
@@ -415,7 +415,7 @@ partial def Pv.run (pv : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := d
   | .op => pv.runOp p e
   | _ => pv.runBad p e
 
-partial def Pv.runLet (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1119-1124
+partial def Pv.runLet (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let (pv, v) ← pv0.run p x.a
   if Lin.isNo v then
@@ -426,14 +426,14 @@ partial def Pv.runLet (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) 
     return (pv, out)
   return (pv.curSet x.var (Lin.const 0), out)
 
-partial def Pv.runAssign (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1125-1128
+partial def Pv.runAssign (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let (pv, v) ← pv0.run p x.a
   if Lin.isNo v then
     return (pv, v)
   return (pv.curSet x.var v, Lin.const 0)
 
-partial def Pv.runSeq (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1129-1132
+partial def Pv.runSeq (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let mut pv := pv0
   let mut out := Lin.const 0
   for a in p.exprs[e]!.args do
@@ -444,7 +444,7 @@ partial def Pv.runSeq (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) 
       return (pv, v)
   return (pv, out)
 
-partial def Pv.runIf (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 924-990
+partial def Pv.runIf (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let (pv1, c) ← pv0.run p x.a
   if Lin.isNo c then
@@ -489,7 +489,7 @@ partial def Pv.runIf (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) :
   return ({ q with asp := a0 }, out)
 
 /-- A loop is walked with guessed invariants until a turn drops none, then once more recording. -/
-partial def Pv.runLoop (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 992-1058
+partial def Pv.runLoop (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let a0 := pv0.asp
   let f0 := pv0.nfacts
@@ -560,7 +560,7 @@ partial def Pv.runLoop (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64)
   return ({ pv with asp := a0 }, Lin.const 0)
 
 /-- A match: no join; a variable or a value that differs between the arms that come out is new. -/
-partial def Pv.runMatch (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1060-1102
+partial def Pv.runMatch (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let f0 := pv0.nfacts
   let a0 := pv0.asp
@@ -613,7 +613,7 @@ partial def Pv.runMatch (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64
     out := Lin.atom a
   return ({ pv with asp := a0 }, out)
 
-partial def Pv.runCont (pv0 : Pv) (p : Prog) : IO (Pv × Array UInt64) := do   -- C: prove.c 1140-1147
+partial def Pv.runCont (pv0 : Pv) (p : Prog) : IO (Pv × Array UInt64) := do
   let f := pv0.nfacts
   let a0 := pv0.asp
   let mut pv ← pv0.alloc pv0.vars.size
@@ -631,14 +631,14 @@ partial def Pv.runCont (pv0 : Pv) (p : Prog) : IO (Pv × Array UInt64) := do   -
   pv := pv.pop f
   return ({ pv with asp := a0 }, Lin.no)
 
-partial def Pv.runRet (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1148-1150
+partial def Pv.runRet (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let (pv, v) ← pv0.run p p.exprs[e]!.a
   if !Lin.isNo v && p.exprs[e]!.block == pv.top then
     return (pv.leave p v, Lin.no)
   return (pv, Lin.no)
 
 /-- A term-level `do` block. -/
-partial def Pv.runBlock (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1151-1168
+partial def Pv.runBlock (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let a0 := pv0.asp
   let f0 := pv0.nfacts
@@ -661,7 +661,7 @@ partial def Pv.runBlock (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64
     out := Lin.const 0
   return ({ pv with asp := a0 }, out)
 
-partial def Pv.runCall (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1169-1184
+partial def Pv.runCall (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let a0 := pv0.asp
   let mut pv ← pv0.alloc (x.args.size + 1)
@@ -692,7 +692,7 @@ partial def Pv.runCall (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64)
     pv := pv.openType p x.ty
   return ({ pv with asp := a0 }, Lin.atom r)
 
-partial def Pv.runCtor (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1185-1195
+partial def Pv.runCtor (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let a0 := pv0.asp
   let mut pv ← pv0.alloc (x.args.size / 16 + 1)
@@ -712,7 +712,7 @@ partial def Pv.runCtor (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64)
   let (q, t) := pv.term kind x.num x.ty.toUInt64 ats Array.empty Lin.inf
   return ({ q with asp := a0 }, Lin.atom t)
 
-partial def Pv.runProj (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1196-1199
+partial def Pv.runProj (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let (pv, v) ← pv0.run p x.a
   if Lin.isNo v then
@@ -720,7 +720,7 @@ partial def Pv.runProj (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64)
   let (pv, a) := pv.atomOf v
   return pv.proj a x.num x.num2 p x.ty p.exprs[x.a]!.ty
 
-partial def Pv.runUpdate (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 1200-1208
+partial def Pv.runUpdate (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let (pv1, v0) ← pv0.run p x.a
   if Lin.isNo v0 then
@@ -733,7 +733,7 @@ partial def Pv.runUpdate (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt6
     if Lin.isNo v then
       return (pv, v)
     pv := pv.fieldCheck p x.ty.toUInt64 0 x.fields[i]!.toUInt64 p.exprs[x.args[i]!]!.ty v
-    -- C order: out, then the value (left to right, as gcc and clang evaluate the compound literal)
+    -- order: out, then the value
     let (q2, ao) := pv.atomOf out
     let (q3, av) := q2.atomOf v
     let (q4, u) := q3.term A.upd x.fields[i]!.toUInt64 0 #[ao, av] Array.empty Lin.inf
@@ -742,7 +742,7 @@ partial def Pv.runUpdate (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt6
   return (pv, out)
 
 /-- An operation: every operand is walked, and its atom made, before anything else. -/
-partial def Pv.runOp (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do   -- C: prove.c 808-818
+partial def Pv.runOp (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) := do
   let x := p.exprs[e]!
   let mut pv := pv0
   let mut vs : Array UInt64 := Array.empty
@@ -762,8 +762,8 @@ partial def Pv.runOp (pv0 : Pv) (p : Prog) (e : Nat) : IO (Pv × Array UInt64) :
 
 end
 
--- ---------------------------------------------------------------- bodies, outcome (prove.c 1214-1424)
-partial def Prove.clear (p : Prog) (s0 : ByteArray) (e : Nat) : ByteArray := Id.run do   -- C: prove.c 1261-1267
+-- ---------------------------------------------------------------- bodies, outcome
+partial def Prove.clear (p : Prog) (s0 : ByteArray) (e : Nat) : ByteArray := Id.run do
   if e == 0 then
     return s0
   let x := p.exprs[e]!
@@ -775,7 +775,7 @@ partial def Prove.clear (p : Prog) (s0 : ByteArray) (e : Nat) : ByteArray := Id.
   return s
 
 /-- One walk of a function's body (`f`) or of a constant's initialiser (`g`). -/
-def Pv.walk (pv0 : Pv) (p : Prog) (f : Nat) (body : Nat) (vars : Array Var) (g : Nat) : IO Pv := do   -- C: prove.c 1269-1286
+def Pv.walk (pv0 : Pv) (p : Prog) (f : Nat) (body : Nat) (vars : Array Var) (g : Nat) : IO Pv := do
   let top := if p.exprs[body]!.kind == EK.block then body else 0
   let row0 : Array UInt64 := Array.replicate 12 (0 : UInt64)
   let chains : Array UInt64 := Array.replicate 4096 (0 : UInt64)
@@ -814,7 +814,7 @@ def Prove.cat (a0 : Array UInt64) (b : Array UInt64) : Array UInt64 := Id.run do
   return a
 
 /-- Function `f`'s claims about its arguments (at most 64) and its result (at most 32). -/
-def Pv.contract (pv0 : Pv) (p : Prog) (f : Nat) : Pv := Id.run do   -- C: prove.c 1302-1341
+def Pv.contract (pv0 : Pv) (p : Prog) (f : Nat) : Pv := Id.run do
   let fn := p.funcs[f]!
   let np := fn.ptypes.size
   let rt := fn.ret
@@ -868,7 +868,7 @@ def Pv.contract (pv0 : Pv) (p : Prog) (f : Nat) : Pv := Id.run do   -- C: prove.
 
 /-- The functions `e` calls go to the callee list of `f` (0: none, for a constant's initialiser); one
 reached other than by a call can be handed anything, so nothing is claimed of its arguments. -/
-partial def Pv.callees (pv0 : Pv) (p : Prog) (f : Nat) (e : Nat) : Pv := Id.run do   -- C: prove.c 1290-1300
+partial def Pv.callees (pv0 : Pv) (p : Prog) (f : Nat) (e : Nat) : Pv := Id.run do
   if e == 0 then
     return pv0
   let x := p.exprs[e]!
@@ -887,14 +887,14 @@ partial def Pv.callees (pv0 : Pv) (p : Prog) (f : Nat) (e : Nat) : Pv := Id.run 
     pv := pv.callees p f arm.body
   return pv
 
-partial def Prove.belowIndex (p : Prog) (k0 : ByteArray) (e : Nat) : ByteArray :=   -- C: prove.c 1357-1361
+partial def Prove.belowIndex (p : Prog) (k0 : ByteArray) (e : Nat) : ByteArray :=
   let x := p.exprs[e]!
   if x.kind != EK.op || p.tys[p.tyStrip x.ty]!.kind != TK.nat || (x.op != Op.add && x.op != Op.mul) then k0
   else Prove.belowIndex p (Prove.belowIndex p (k0.set! e 1) (x.argAt 0)) (x.argAt 1)
 
 /-- Inside an index Lean's kernel proved below an array's size, every sum and product on the way down
 is at most the index. -/
-partial def Prove.kernelSums (p : Prog) (k0 : ByteArray) (e : Nat) : ByteArray := Id.run do   -- C: prove.c 1362-1369
+partial def Prove.kernelSums (p : Prog) (k0 : ByteArray) (e : Nat) : ByteArray := Id.run do
   if e == 0 then
     return k0
   let x := p.exprs[e]!
@@ -909,7 +909,7 @@ partial def Prove.kernelSums (p : Prog) (k0 : ByteArray) (e : Nat) : ByteArray :
   return k
 
 /-- The functions code can still reach once inlining is done. -/
-partial def Prove.reach (p : Prog) (r0 : ByteArray) (e : Nat) : ByteArray := Id.run do   -- C: prove.c 1344-1353
+partial def Prove.reach (p : Prog) (r0 : ByteArray) (e : Nat) : ByteArray := Id.run do
   if e == 0 then
     return r0
   let x := p.exprs[e]!
@@ -923,7 +923,7 @@ partial def Prove.reach (p : Prog) (r0 : ByteArray) (e : Nat) : ByteArray := Id.
     r := Prove.reach p r arm.body
   return r
 
-def Prove.opKind (p : Prog) (x : Expr) : Nat :=   -- C: prove.c 1219-1224
+def Prove.opKind (p : Prog) (x : Expr) : Nat :=
   match x.op with
   | .arrGet | .baGet | .arrSet | .baSet | .baPutLe | .vec => 0
   | .add | .mul | .shl => if p.tys[p.tyStrip x.ty]!.kind == TK.nat then 1 else 5
@@ -931,11 +931,11 @@ def Prove.opKind (p : Prog) (x : Expr) : Nat :=   -- C: prove.c 1219-1224
   | .panic => 4
   | _ => 5
 
-/-- The class of check of a node (C's -1 is 5). -/
-def Prove.checkKind (p : Prog) (x : Expr) : Nat :=   -- C: prove.c 1215-1226
+/-- The class of check of a node; 5 for none. -/
+def Prove.checkKind (p : Prog) (x : Expr) : Nat :=
   if x.kind == EK.mtch then 3 else if x.kind != EK.op then 5 else Prove.opKind p x
 
-def Prove.kindName (k : Nat) : ByteArray :=   -- C: prove.c 1227
+def Prove.kindName (k : Nat) : ByteArray :=
   if k == 0 then "index within bounds".toUTF8 else if k == 1 then "Nat within 64 bits".toUTF8
   else if k == 2 then "Option.get! on some".toUTF8 else if k == 3 then "match complete".toUTF8
   else "panic! not reached".toUTF8
@@ -949,7 +949,7 @@ def Prove.anyPrefix (name : ByteArray) (pres : Array ByteArray) : Bool := Id.run
   return false
 
 /-- The counters and the lines of one check of class `k`. -/
-def Prove.tallyOne (po0 : ProveOut) (p : Prog) (o : Options) (e k : Nat) (name file : ByteArray) : IO ProveOut := do   -- C: prove.c 1232-1255
+def Prove.tallyOne (po0 : ProveOut) (p : Prog) (o : Options) (e k : Nat) (name file : ByteArray) : IO ProveOut := do
   let tt := po0.total
   let mut po := { po0 with total := Array.empty }
   po := { po with total := Prove.bump tt k }
@@ -980,7 +980,7 @@ def Prove.tallyOne (po0 : ProveOut) (p : Prog) (o : Options) (e k : Nat) (name f
       LeancHost.err (pos ++ ": not proven: ".toUTF8 ++ tail)
   return po
 
-partial def Prove.tally (po0 : ProveOut) (p : Prog) (o : Options) (e : Nat) (name file : ByteArray) : IO ProveOut := do   -- C: prove.c 1229-1259
+partial def Prove.tally (po0 : ProveOut) (p : Prog) (o : Options) (e : Nat) (name file : ByteArray) : IO ProveOut := do
   if e == 0 then
     return po0
   let x := p.exprs[e]!
@@ -1001,7 +1001,7 @@ def Prove.fileOf (p : Prog) (node : Nat) : ByteArray :=
   if node != 0 then p.names.get p.nodes[node]!.file else ByteArray.empty
 
 /-- The sum of the post-claim versions of `f`'s callees, and of the versions of what its last walk
-read of kept fields and constants (C: prove.c 1404-1407). -/
+read of kept fields and constants. -/
 def Pv.seen (pv : Pv) (f : Nat) : UInt64 × UInt64 := Id.run do
   let mut sum : UInt64 := 0
   let mut kept : UInt64 := 0
@@ -1015,8 +1015,8 @@ def Pv.seen (pv : Pv) (f : Nat) : UInt64 × UInt64 := Id.run do
       sum := sum + pv.ctw c 6
   return (sum, kept)
 
-/-- The whole-program prover: contracts, then rounds of walks until no claim changes, twice (C:
-prove.c 1385-1415). The walks and the rounds. -/
+/-- The whole-program prover: contracts, then rounds of walks until no claim changes, twice. The
+walks and the rounds. -/
 def Prove.rounds (pv0 : Pv) (p : Prog) : IO (Pv × Nat × Nat) := do
   let mut pv := pv0
   for f in p.work do
@@ -1059,7 +1059,7 @@ def Prove.rounds (pv0 : Pv) (p : Prog) : IO (Pv × Nat × Nat) := do
   return (pv, nwalks, nrounds)
 
 /-- Marks the runtime checks that can never fire; writes the `not proven` lines and the walk line. -/
-def Prove.run (p : Prog) (o : Options) : IO ProveOut := do   -- C: prove.c 1371-1424
+def Prove.run (p : Prog) (o : Options) : IO ProveOut := do
   let mut kern := p.kernel
   for f in p.work do
     kern := Prove.kernelSums p kern p.funcs[f]!.body

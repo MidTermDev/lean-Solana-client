@@ -1,5 +1,5 @@
 import Leanc.Gen
-/-! Program order, the map, the ELF image (C: gen.c 1872-1961). -/
+/-! Program order, the map, the ELF image. -/
 namespace Leanc
 
 def Elf.u16 (b : ByteArray) (v : UInt64) : ByteArray := (b.push v.toUInt8).push (v >>> 8).toUInt8
@@ -9,7 +9,7 @@ def Elf.ph (b : ByteArray) (ty flags off addr filesz memsz align : UInt64) : Byt
   Enc.u64 (Enc.u64 (Enc.u64 (Enc.u64 (Enc.u64 (Enc.u64 (Enc.u32 (Enc.u32 b ty) flags) off) addr) addr) filesz) memsz) align
 
 /-- ELF64 executable: headers, text (RX), data (RW), bss (RW). -/
-def Elf.image (code data : ByteArray) (nglobals : Nat) : ByteArray := Id.run do   -- C: gen.c 1931-1960
+def Elf.image (code data : ByteArray) (nglobals : Nat) : ByteArray := Id.run do
   let bssSize := 0x2000 + 16 * nglobals.toUInt64
   let textSz := 0x1000 + code.size.toUInt64
   let dataOff := (textSz + 0xfff) &&& 0xFFFFFFFFFFFFF000
@@ -29,7 +29,7 @@ def Elf.image (code data : ByteArray) (nglobals : Nat) : ByteArray := Id.run do 
   return o ++ data
 
 /-- The map: one line per function emitted, in work order, then the constants, then the end. -/
-def Elf.map (g : Gen) (p : Prog) (emitted : ByteArray) : ByteArray := Id.run do   -- C: gen.c 1915-1923
+def Elf.map (g : Gen) (p : Prog) (emitted : ByteArray) : ByteArray := Id.run do
   let base : UInt64 := 0x401000
   let mut m := ByteArray.empty
   for i in [0:p.work.size] do
@@ -48,7 +48,7 @@ def Elf.isInline (p : Prog) (f : Nat) : Bool :=
   let n := p.funcs[f]!.node
   n != 0 && p.nodes[n]!.flag / 4 % 2 == 1
 
-def Gen.program (p : Prog) (lv : LiveOut) (pr : ProveOut) (o : Options) (mainFn : Nat) : IO (ByteArray × ByteArray) := do   -- C: gen.c 1872-1961
+def Gen.program (p : Prog) (lv : LiveOut) (pr : ProveOut) (o : Options) (mainFn : Nat) : IO (ByteArray × ByteArray) := do
   let mut g := Gen.init p lv pr o
   for gl in p.gwork do   -- the labels of the constants' initialisers
     let (q, l) := g.newLabel

@@ -1,8 +1,7 @@
 import Leanc.Base
-/-! The x86-64 encoders over `ByteArray`, the three fixed snippets, the SHA-256 block (C: gen.c). Pure and total.
+/-! The x86-64 encoders over `ByteArray`, the three fixed snippets, the SHA-256 block. Pure and total.
 
-Every number is a `UInt64`: registers, opcodes, and displacements and immediates in two's complement (C's
-`i64`). Each encoder appends to the buffer it is given and returns it; none is marked inline (an inlined
+Every number is a `UInt64`: registers, opcodes, and displacements and immediates in two's complement. Each encoder appends to the buffer it is given and returns it; none is marked inline (an inlined
 encoder loses the in-place append). What needs the generator's state (labels, fixups, `patch8`'s limit,
 `truncate`'s register test) is in `GenBase.lean`. -/
 namespace Leanc
@@ -38,13 +37,13 @@ def ALU.sub : UInt64 := 5
 def ALU.xor : UInt64 := 6
 def ALU.cmp : UInt64 := 7
 
-/-- No second opcode byte (C passes -1). -/
+/-- No second opcode byte. -/
 def Enc.no : UInt64 := 0xFFFFFFFFFFFFFFFF
 
-def Enc.u32 (b : ByteArray) (v : UInt64) : ByteArray :=   -- C: util.c 118
+def Enc.u32 (b : ByteArray) (v : UInt64) : ByteArray :=
   (((b.push v.toUInt8).push (v >>> 8).toUInt8).push (v >>> 16).toUInt8).push (v >>> 24).toUInt8
 
-def Enc.u64 (b : ByteArray) (v : UInt64) : ByteArray :=   -- C: util.c 119
+def Enc.u64 (b : ByteArray) (v : UInt64) : ByteArray :=
   Enc.u32 (Enc.u32 b v) (v >>> 32)
 
 /-- Four bytes little-endian at `i`, over what is already there (a fixup, the frame size). -/
@@ -53,7 +52,7 @@ def Enc.put32 (b : ByteArray) (i : Nat) (v : UInt64) : ByteArray :=
 
 -- ---------------------------------------------------------------- the core forms
 
-def Enc.modrmMem (b : ByteArray) (reg base disp : UInt64) : ByteArray :=   -- C: gen.c 70-77
+def Enc.modrmMem (b : ByteArray) (reg base disp : UInt64) : ByteArray :=
   let r := reg &&& 7
   let bs := base &&& 7
   let md : UInt64 := if disp == 0 && bs != 5 then 0 else if disp + 128 < 256 then 1 else 2
@@ -62,7 +61,7 @@ def Enc.modrmMem (b : ByteArray) (reg base disp : UInt64) : ByteArray :=   -- C:
   if md == 1 then b.push disp.toUInt8 else if md == 2 then Enc.u32 b disp else b
 
 /-- `op reg, [base + disp]`; `op1` is `Enc.no` for a one-byte opcode. -/
-def Enc.insMem (b : ByteArray) (w op0 op1 reg base disp : UInt64) : ByteArray :=   -- C: gen.c 80-86
+def Enc.insMem (b : ByteArray) (w op0 op1 reg base disp : UInt64) : ByteArray :=
   let wide : UInt64 := if w != 0 then 8 else 0
   let rex := wide ||| ((reg >>> 3) <<< 2) ||| (base >>> 3) ||| 0x40
   let b := if rex != 0x40 then b.push rex.toUInt8 else b
@@ -70,7 +69,7 @@ def Enc.insMem (b : ByteArray) (w op0 op1 reg base disp : UInt64) : ByteArray :=
   let b := if op1 != Enc.no then b.push op1.toUInt8 else b
   Enc.modrmMem b reg base disp
 
-def Enc.insRR (b : ByteArray) (w op0 op1 reg rm : UInt64) : ByteArray :=   -- C: gen.c 88-94
+def Enc.insRR (b : ByteArray) (w op0 op1 reg rm : UInt64) : ByteArray :=
   let wide : UInt64 := if w != 0 then 8 else 0
   let rex := wide ||| ((reg >>> 3) <<< 2) ||| (rm >>> 3) ||| 0x40
   let b := if rex != 0x40 then b.push rex.toUInt8 else b
@@ -79,7 +78,7 @@ def Enc.insRR (b : ByteArray) (w op0 op1 reg rm : UInt64) : ByteArray :=   -- C:
   b.push (((reg &&& 7) <<< 3) ||| (rm &&& 7) ||| 0xC0).toUInt8
 
 /-- `op reg, [base + idx * 2^scale + disp8]`. -/
-def Enc.insIdx (b : ByteArray) (w op0 op1 reg base idx scale disp : UInt64) : ByteArray :=   -- C: gen.c 97-105
+def Enc.insIdx (b : ByteArray) (w op0 op1 reg base idx scale disp : UInt64) : ByteArray :=
   let wide : UInt64 := if w != 0 then 8 else 0
   let rex := wide ||| ((reg >>> 3) <<< 2) ||| ((idx >>> 3) <<< 1) ||| (base >>> 3) ||| 0x40
   let b := if rex != 0x40 then b.push rex.toUInt8 else b
@@ -91,83 +90,83 @@ def Enc.insIdx (b : ByteArray) (w op0 op1 reg base idx scale disp : UInt64) : By
 
 -- ---------------------------------------------------------------- the derived encoders
 
-def Enc.movRM (b : ByteArray) (reg base disp : UInt64) : ByteArray :=   -- C: gen.c 107
+def Enc.movRM (b : ByteArray) (reg base disp : UInt64) : ByteArray :=
   Enc.insMem b 1 0x8B Enc.no reg base disp
 
-def Enc.movMR (b : ByteArray) (base disp reg : UInt64) : ByteArray :=   -- C: gen.c 108
+def Enc.movMR (b : ByteArray) (base disp reg : UInt64) : ByteArray :=
   Enc.insMem b 1 0x89 Enc.no reg base disp
 
-def Enc.movRR (b : ByteArray) (dst src : UInt64) : ByteArray :=   -- C: gen.c 109-111
+def Enc.movRR (b : ByteArray) (dst src : UInt64) : ByteArray :=
   if dst != src then Enc.insRR b 1 0x89 Enc.no src dst else b
 
 /-- A constant load that leaves the flags alone. -/
-def Enc.movRI (b : ByteArray) (reg imm : UInt64) : ByteArray :=   -- C: gen.c 113-123
+def Enc.movRI (b : ByteArray) (reg imm : UInt64) : ByteArray :=
   if imm <= 0xffffffff then
     let b := if reg >>> 3 != 0 then b.push 0x41 else b
     Enc.u32 (b.push ((reg &&& 7) ||| 0xB8).toUInt8) imm
   else
     Enc.u64 ((b.push ((reg >>> 3) ||| 0x48).toUInt8).push ((reg &&& 7) ||| 0xB8).toUInt8) imm
 
-def Enc.storeImm (b : ByteArray) (base disp imm : UInt64) : ByteArray :=   -- C: gen.c 124-127
+def Enc.storeImm (b : ByteArray) (base disp imm : UInt64) : ByteArray :=
   Enc.u32 (Enc.insMem b 1 0xC7 Enc.no 0 base disp) imm
 
-def Enc.pushR (b : ByteArray) (reg : UInt64) : ByteArray :=   -- C: gen.c 128-131
+def Enc.pushR (b : ByteArray) (reg : UInt64) : ByteArray :=
   let b := if reg >>> 3 != 0 then b.push 0x41 else b
   b.push ((reg &&& 7) ||| 0x50).toUInt8
 
-def Enc.popR (b : ByteArray) (reg : UInt64) : ByteArray :=   -- C: gen.c 132-135
+def Enc.popR (b : ByteArray) (reg : UInt64) : ByteArray :=
   let b := if reg >>> 3 != 0 then b.push 0x41 else b
   b.push ((reg &&& 7) ||| 0x58).toUInt8
 
-def Enc.pushImm (b : ByteArray) (imm : UInt64) : ByteArray :=   -- C: gen.c 136-139
+def Enc.pushImm (b : ByteArray) (imm : UInt64) : ByteArray :=
   Enc.u32 (b.push 0x68) imm
 
-def Enc.aluRR (b : ByteArray) (op dst src : UInt64) : ByteArray :=   -- C: gen.c 140
+def Enc.aluRR (b : ByteArray) (op dst src : UInt64) : ByteArray :=
   Enc.insRR b 1 ((op <<< 3) ||| 1) Enc.no src dst
 
-def Enc.aluRM (b : ByteArray) (op reg base disp : UInt64) : ByteArray :=   -- C: gen.c 141
+def Enc.aluRM (b : ByteArray) (op reg base disp : UInt64) : ByteArray :=
   Enc.insMem b 1 ((op <<< 3) ||| 3) Enc.no reg base disp
 
-def Enc.aluRI (b : ByteArray) (op reg imm : UInt64) : ByteArray :=   -- C: gen.c 142-150
+def Enc.aluRI (b : ByteArray) (op reg imm : UInt64) : ByteArray :=
   if imm + 128 < 256 then (Enc.insRR b 1 0x83 Enc.no op reg).push imm.toUInt8
   else Enc.u32 (Enc.insRR b 1 0x81 Enc.no op reg) imm
 
-def Enc.testRR (b : ByteArray) (x y : UInt64) : ByteArray :=   -- C: gen.c 151
+def Enc.testRR (b : ByteArray) (x y : UInt64) : ByteArray :=
   Enc.insRR b 1 0x85 Enc.no y x
 
 /-- `kind` 4 is shl, 5 shr. -/
-def Enc.shiftRI (b : ByteArray) (w kind reg n : UInt64) : ByteArray :=   -- C: gen.c 152-155
+def Enc.shiftRI (b : ByteArray) (w kind reg n : UInt64) : ByteArray :=
   (Enc.insRR b w 0xC1 Enc.no kind reg).push n.toUInt8
 
-def Enc.shiftCL (b : ByteArray) (w kind reg : UInt64) : ByteArray :=   -- C: gen.c 156
+def Enc.shiftCL (b : ByteArray) (w kind reg : UInt64) : ByteArray :=
   Enc.insRR b w 0xD3 Enc.no kind reg
 
 /-- `setcc al; movzx eax, al`. -/
-def Enc.setccMovzx (b : ByteArray) (cc : UInt64) : ByteArray :=   -- C: gen.c 157-160
+def Enc.setccMovzx (b : ByteArray) (cc : UInt64) : ByteArray :=
   (((((b.push 0x0F).push (cc ||| 0x90).toUInt8).push 0xC0).push 0x0F).push 0xB6).push 0xC0
 
-def Enc.cmov (b : ByteArray) (cc dst src : UInt64) : ByteArray :=   -- C: gen.c 161
+def Enc.cmov (b : ByteArray) (cc dst src : UInt64) : ByteArray :=
   Enc.insRR b 1 0x0F (cc ||| 0x40) dst src
 
-/-- A short forward jump; the place to patch is the end of the result (C returns `code.len`). -/
-def Enc.jcc8 (b : ByteArray) (cc : UInt64) : ByteArray :=   -- C: gen.c 174-177
+/-- A short forward jump; the place to patch is the end of the result. -/
+def Enc.jcc8 (b : ByteArray) (cc : UInt64) : ByteArray :=
   (b.push (cc ||| 0x70).toUInt8).push 0
 
-def Enc.jmp8 (b : ByteArray) : ByteArray :=   -- C: gen.c 178-181
+def Enc.jmp8 (b : ByteArray) : ByteArray :=
   (b.push 0xEB).push 0
 
-def Enc.incMem (b : ByteArray) (base : UInt64) : ByteArray :=   -- C: gen.c 187
+def Enc.incMem (b : ByteArray) (base : UInt64) : ByteArray :=
   Enc.insMem b 1 0xFF Enc.no 0 base 0
 
-def Enc.decMem (b : ByteArray) (base : UInt64) : ByteArray :=   -- C: gen.c 188
+def Enc.decMem (b : ByteArray) (base : UInt64) : ByteArray :=
   Enc.insMem b 1 0xFF Enc.no 1 base 0
 
-/-- C fault: the CPU sign-extends the byte, so a tag of 128..255 never compares equal (codegen-1 4.2). -/
-def Enc.cmpMemImm8 (b : ByteArray) (base disp imm : UInt64) : ByteArray :=   -- C: gen.c 189-192
+/-- Known fault: the CPU sign-extends the byte, so a tag of 128..255 never compares equal. -/
+def Enc.cmpMemImm8 (b : ByteArray) (base disp imm : UInt64) : ByteArray :=
   (Enc.insMem b 1 0x83 Enc.no 7 base disp).push imm.toUInt8
 
 /-- `eax` = the value zero-extended from `bits`; other widths emit nothing. -/
-def Enc.truncate (b : ByteArray) (reg bits : UInt64) : ByteArray :=   -- C: gen.c 194-201
+def Enc.truncate (b : ByteArray) (reg bits : UInt64) : ByteArray :=
   if bits == 32 then Enc.insRR b 0 0x89 Enc.no reg reg
   else if bits == 16 then Enc.insRR b 0 0x0F 0xB7 reg reg
   else if bits == 8 then Enc.insRR b 0 0x0F 0xB6 reg reg
@@ -176,7 +175,7 @@ def Enc.truncate (b : ByteArray) (reg bits : UInt64) : ByteArray :=   -- C: gen.
 -- ---------------------------------------------------------------- SSE
 
 /-- An SSE instruction on two xmm registers: an optional prefix, 0F, an optional second map byte, the opcode. -/
-def Enc.sseRR (b : ByteArray) (pfx map op reg rm : UInt64) : ByteArray :=   -- C: gen.c 734-741
+def Enc.sseRR (b : ByteArray) (pfx map op reg rm : UInt64) : ByteArray :=
   let b := if pfx != 0 then b.push pfx.toUInt8 else b
   let b := if reg > 7 || rm > 7 then b.push (((reg >>> 3) <<< 2) ||| (rm >>> 3) ||| 0x40).toUInt8 else b
   let b := b.push 0x0F
@@ -184,7 +183,7 @@ def Enc.sseRR (b : ByteArray) (pfx map op reg rm : UInt64) : ByteArray :=   -- C
   (b.push op.toUInt8).push (((reg &&& 7) <<< 3) ||| (rm &&& 7) ||| 0xC0).toUInt8
 
 /-- The same with the second operand at `[base + disp8]`, base rsi or rdi. -/
-def Enc.sseRM (b : ByteArray) (pfx map op reg base disp : UInt64) : ByteArray :=   -- C: gen.c 742-749
+def Enc.sseRM (b : ByteArray) (pfx map op reg base disp : UInt64) : ByteArray :=
   let b := if pfx != 0 then b.push pfx.toUInt8 else b
   let b := if reg > 7 then b.push 0x44 else b
   let b := b.push 0x0F
@@ -192,7 +191,7 @@ def Enc.sseRM (b : ByteArray) (pfx map op reg base disp : UInt64) : ByteArray :=
   ((b.push op.toUInt8).push (((reg &&& 7) <<< 3) ||| base ||| 0x40).toUInt8).push disp.toUInt8
 
 /-- The same with the second operand at offset `target` of the code, addressed from rip. -/
-def Enc.sseAt (b : ByteArray) (pfx map op reg : UInt64) (target : Nat) : ByteArray :=   -- C: gen.c 750-757
+def Enc.sseAt (b : ByteArray) (pfx map op reg : UInt64) (target : Nat) : ByteArray :=
   let b := if pfx != 0 then b.push pfx.toUInt8 else b
   let b := if reg > 7 then b.push 0x44 else b
   let b := b.push 0x0F
@@ -202,7 +201,7 @@ def Enc.sseAt (b : ByteArray) (pfx map op reg : UInt64) (target : Nat) : ByteArr
 
 -- ---------------------------------------------------------------- SHA-256
 
-def Enc.sha256K : Array UInt32 := #[   -- C: gen.c 764-772
+def Enc.sha256K : Array UInt32 := #[
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
   0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -212,7 +211,7 @@ def Enc.sha256K : Array UInt32 := #[   -- C: gen.c 764-772
   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
 
--- C's local macros of gen_sha256 (gen.c 774-779).
+-- The SSE instructions of the SHA-256 block.
 def Enc.movdqa (b : ByteArray) (d s : UInt64) : ByteArray := Enc.sseRR b 0x66 0 0x6F d s
 def Enc.pshufd (b : ByteArray) (d s i : UInt64) : ByteArray := (Enc.sseRR b 0x66 0 0x70 d s).push i.toUInt8
 def Enc.palignr (b : ByteArray) (d s i : UInt64) : ByteArray := (Enc.sseRR b 0x66 0x3A 0x0F d s).push i.toUInt8
@@ -220,8 +219,8 @@ def Enc.pblendw (b : ByteArray) (d s i : UInt64) : ByteArray := (Enc.sseRR b 0x6
 def Enc.paddd (b : ByteArray) (d s : UInt64) : ByteArray := Enc.sseRR b 0x66 0 0xFE d s
 def Enc.rnds2 (b : ByteArray) (d s : UInt64) : ByteArray := Enc.sseRR b 0 0x38 0xCB d s
 
-/-- One round group of the block: rounds 4i to 4i+3, message words `m`, `next`, `last` (C: the loop body). -/
-def Enc.sha256Round (b0 : ByteArray) (i : UInt64) (k : Nat) : ByteArray := Id.run do   -- C: gen.c 805-819
+/-- One round group of the block: rounds 4i to 4i+3, message words `m`, `next`, `last`. -/
+def Enc.sha256Round (b0 : ByteArray) (i : UInt64) (k : Nat) : ByteArray := Id.run do
   let m := 3 + i % 4
   let next := 3 + (i + 1) % 4
   let last := 3 + (i + 3) % 4
@@ -243,7 +242,7 @@ def Enc.sha256Round (b0 : ByteArray) (i : UInt64) (k : Nat) : ByteArray := Id.ru
 /-- SHA-256's compression function by the SHA instructions: rdi = the eight words of state, rsi = the
 data, rcx = how many 64-byte blocks. 1,112 bytes that refer only to themselves: the same at every site.
 Registers: MSG 0, S0 1, S1 2, M0..M3 3..6, TMP 7, MASK 8, SAVE0 9, SAVE1 10. -/
-def Enc.sha256Block (b0 : ByteArray) : ByteArray := Id.run do   -- C: gen.c 763-839
+def Enc.sha256Block (b0 : ByteArray) : ByteArray := Id.run do
   let mut b := Enc.u32 (b0.push 0xE9) (64 * 4 + 16)   -- over the constants
   let k := b.size
   for c in Enc.sha256K do
@@ -291,7 +290,7 @@ def Enc.sha256Block (b0 : ByteArray) : ByteArray := Id.run do   -- C: gen.c 763-
       mov rax, [rsi] / mov rdx, [rsi+rcx-8] / mov [rdi], rax / mov [rdi+rcx-8], rdx / jmp 9f
   5:  rep movsb
   9: -/
-def Enc.codeMove : ByteArray :=   -- C: gen.c 853-858
+def Enc.codeMove : ByteArray :=
   unhex "
   48 83 F9 10 72 34 48 81 F9 00 02 00 00 77 43 F3 0F 6F 4C 0E F0 48 8D 54 0F F0 F3 0F 6F 06 F3 0F 7F 07
   48 83 C6 10 48 83 C7 10 48 83 E9 10 48 83 F9 10 73 E6 F3 0F 7F 0A EB 1A 48 83 F9 08 72 12 48 8B 06 48
@@ -305,14 +304,14 @@ def Enc.codeMove : ByteArray :=   -- C: gen.c 853-858
   2:  not edx / bsf edx, edx / add rax, rdx / jmp 9f
   3:  cmp rax, rcx / jae 9f / cmp byte [rsi+rax], 0 / jne 9f / inc rax / jmp 3b
   9: -/
-def Enc.codeZerorun : ByteArray :=   -- C: gen.c 868-872
+def Enc.codeZerorun : ByteArray :=
   unhex "
   31 C0 66 0F EF C9 48 8D 50 10 48 39 CA 77 25 F3 0F 6F 04 06 66 0F 74 C1 66 0F D7 D0 81 FA FF FF 00 00
   75 06 48 83 C0 10 EB DC F7 D2 0F BC D2 48 01 D0 EB 10 48 39 C8 73 0B 80 3C 06 00 75 05 48 FF C0 EB F0".toUTF8
 
 /-- rax = how many of the rcx bytes at rsi, from the first on, are not zero: the same, looking for the
 first zero byte (`test edx, edx / jnz 2f`, and no `not`; `je 9f` in the byte loop). -/
-def Enc.codePlainrun : ByteArray :=   -- C: gen.c 876-880
+def Enc.codePlainrun : ByteArray :=
   unhex "
   31 C0 66 0F EF C9 48 8D 50 10 48 39 CA 77 1F F3 0F 6F 04 06 66 0F 74 C1 66 0F D7 D0 85 D2 75 06
   48 83 C0 10 EB E0 0F BC D2 48 01 D0 EB 10 48 39 C8 73 0B 80 3C 06 00 74 05 48 FF C0 EB F0".toUTF8

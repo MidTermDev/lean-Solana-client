@@ -1,23 +1,22 @@
 import Leanc.Enc
 import Leanc.Live
-/-! The generator's state `Gen` and what does not call back into `gen` (C: gen.c 26-731, 1742-1870):
+/-! The generator's state `Gen` and what does not call back into `gen`:
 labels and fixups, the data section, the frame and the rax cache, panic stubs and erasable checks,
 reference counting, constants, paths, register choice, drop functions.
 
 Every byte of code goes through the encoders of `Enc.lean`; the wrappers below take `code` out of the
-state first, so that it is appended to in place (plan 4.4). What C writes into shared objects (a
-function's label, a type's drop label, a string's address, a block's label) is a table here, indexed by
-the same id. Order is the output: data is laid out, drop functions queued and stubs made in the order
-they are first asked for (codegen-1 20). -/
+state first, so that it is appended to in place. A function's label, a type's drop label, a string's
+address, a block's label are tables, indexed by the same id. Order is the output: data is laid out, drop
+functions queued and stubs made in the order they are first asked for. -/
 namespace Leanc
 
-def Pn.bounds : UInt64 := 1        -- the panic kinds Rt.panic knows (C: gen.c 22)
+def Pn.bounds : UInt64 := 1        -- the panic kinds Rt.panic knows
 def Pn.natOverflow : UInt64 := 2
 def Pn.mtch : UInt64 := 3
 def Pn.option : UInt64 := 4
 def Pn.proof : UInt64 := 8
 
-/-- No condition: an unconditional jump (C passes -1 to panic_if). -/
+/-- No condition: an unconditional jump. -/
 def CC.always : UInt64 := 16
 
 def Gen.immortal : UInt64 := 0x4000000000000000   -- the count of an object in the data section
@@ -30,22 +29,22 @@ structure Gen where
   labelPos : Array Nat      -- label l at l - 1: its code offset + 1, 0 = not placed yet
   fixAt : Array Nat         -- the rel32 fields to fill at the end, and their labels
   fixLabel : Array Nat
-  placedAt : Nat            -- the offset of the last place, + 1; 0 = none (C: ~0)
+  placedAt : Nat            -- the offset of the last place, + 1; 0 = none
   raxVar : Nat              -- rax holds this variable + 1 as of offset raxAt; 0 = nothing
   raxAt : Nat
   tagObj : Array UInt64     -- the shared object of each nullary tag; 0 = not laid out
   strAddr : Array UInt64    -- per string literal; 0 = not laid out
-  fnLabel : Array Nat       -- per function; 0 = never asked for (C: Func.label)
-  dropLabel : Array Nat     -- per stripped type (C: Type.drop_label)
+  fnLabel : Array Nat       -- per function; 0 = never asked for
+  dropLabel : Array Nat     -- per stripped type
   dropQueue : Array Nat     -- the types whose drop function was asked for, in that order
   globalLabel : Array Nat   -- per constant's index: its initialiser
-  blkLabel : Array Nat      -- per block expression (C: Expr.label, Expr.depth)
+  blkLabel : Array Nat      -- per block expression: its label and depth
   blkDepth : Array Nat
   vars : Array Var          -- the body in hand (read only)
-  slot : Array Nat          -- per variable: its frame slot (C: Var.slot of a local)
+  slot : Array Nat          -- per variable: its frame slot
   reg : Array UInt64        -- per variable: its register, 0 = none
   uses : Array UInt64
-  moved : ByteArray         -- per variable: some read hands it over (liveness, then gen.c 1420)
+  moved : ByteArray         -- per variable: some read hands it over (liveness, then `steal`)
   nslots : Nat
   scope : Array Nat         -- the live variables of pointer type, to release
   stubLabel : Array Nat     -- the panic stubs of the body in hand
@@ -68,13 +67,13 @@ def Gen.init (p : Prog) (lv : LiveOut) (pr : ProveOut) (o : Options) : Gen :=
    Array.empty, Array.empty, ByteArray.empty, 0, Array.empty, Array.empty, Array.empty, Array.empty,
    0, 0, 0, lv.move, pr.safe, pr.kernel, o.keepChecks⟩
 
--- ---------------------------------------------------------------- bytes (gen.c 67-201)
+-- ---------------------------------------------------------------- bytes
 
 def Gen.takeCode (g : Gen) : Gen × ByteArray :=
   let c := g.code
   ({ g with code := ByteArray.empty }, c)
 
-def Gen.b1 (g0 : Gen) (x : UInt64) : Gen :=   -- C: gen.c 68
+def Gen.b1 (g0 : Gen) (x : UInt64) : Gen :=
   let (g, c) := g0.takeCode
   { g with code := c.push x.toUInt8 }
 
@@ -186,36 +185,36 @@ def Gen.sha256 (g0 : Gen) : Gen :=
   let (g, c) := g0.takeCode
   { g with code := Enc.sha256Block c }
 
-def Gen.truncate (g0 : Gen) (reg bits : UInt64) : IO Gen := do   -- C: gen.c 194-201
+def Gen.truncate (g0 : Gen) (reg bits : UInt64) : IO Gen := do
   if bits == 8 && reg >= 4 then
     fatal "internal: truncate8 on high register".toUTF8
   let (g, c) := g0.takeCode
   return { g with code := Enc.truncate c reg bits }
 
-def Gen.patch8 (g0 : Gen) (pos : Nat) : IO Gen := do   -- C: gen.c 182-186
+def Gen.patch8 (g0 : Gen) (pos : Nat) : IO Gen := do
   let d := g0.code.size - pos
   if d > 127 then
     fatal "internal: short jump out of range".toUTF8
   let (g, c) := g0.takeCode
   return { g with code := c.set! (pos - 1) d.toUInt8 }
 
--- ---------------------------------------------------------------- labels (gen.c 28-65, 162-173)
+-- ---------------------------------------------------------------- labels
 
 /-- Label numbers never reach the output. -/
-def Gen.newLabel (g0 : Gen) : Gen × Nat :=   -- C: gen.c 38-48
+def Gen.newLabel (g0 : Gen) : Gen × Nat :=
   let a := g0.labelPos
   let n := a.size
   let g := { g0 with labelPos := Array.empty }
   ({ g with labelPos := a.push 0 }, n + 1)
 
 /-- A label placed here also tells the rax cache that a jump may arrive. -/
-def Gen.place (g0 : Gen) (l : Nat) : Gen :=   -- C: gen.c 50-53
+def Gen.place (g0 : Gen) (l : Nat) : Gen :=
   let n := g0.code.size
   let a := g0.labelPos
   let g := { g0 with labelPos := Array.empty }
   { g with labelPos := a.set! (l - 1) (n + 1), placedAt := n + 1 }
 
-def Gen.fix (g0 : Gen) (l : Nat) : Gen :=   -- C: gen.c 54-65
+def Gen.fix (g0 : Gen) (l : Nat) : Gen :=
   let n := g0.code.size
   let xs := g0.fixAt
   let ls := g0.fixLabel
@@ -223,11 +222,11 @@ def Gen.fix (g0 : Gen) (l : Nat) : Gen :=   -- C: gen.c 54-65
   let g := { g0 with fixAt := Array.empty, fixLabel := Array.empty, code := ByteArray.empty }
   { g with fixAt := xs.push n, fixLabel := ls.push l, code := Enc.u32 c 0 }
 
-def Gen.jmp (g : Gen) (l : Nat) : Gen := (g.b1 0xE9).fix l   -- C: gen.c 162-165
-def Gen.jcc (g : Gen) (cc : UInt64) (l : Nat) : Gen := ((g.b1 0x0F).b1 (cc ||| 0x80)).fix l   -- C: gen.c 166-169
-def Gen.call (g : Gen) (l : Nat) : Gen := (g.b1 0xE8).fix l   -- C: gen.c 170-173
+def Gen.jmp (g : Gen) (l : Nat) : Gen := (g.b1 0xE9).fix l
+def Gen.jcc (g : Gen) (cc : UInt64) (l : Nat) : Gen := ((g.b1 0x0F).b1 (cc ||| 0x80)).fix l
+def Gen.call (g : Gen) (l : Nat) : Gen := (g.b1 0xE8).fix l
 
--- ---------------------------------------------------------------- the data section (gen.c 203-229)
+-- ---------------------------------------------------------------- the data section
 
 def Gen.align8 (d0 : ByteArray) : ByteArray := Id.run do
   let mut d := d0
@@ -236,7 +235,7 @@ def Gen.align8 (d0 : ByteArray) : ByteArray := Id.run do
   return d
 
 /-- A string literal's object, laid out at its first use. -/
-def Gen.strAt (g0 : Gen) (p : Prog) (id : Nat) : Gen × UInt64 := Id.run do   -- C: gen.c 204-216
+def Gen.strAt (g0 : Gen) (p : Prog) (id : Nat) : Gen × UInt64 := Id.run do
   let have_ := g0.strAddr[id]!
   if have_ != 0 then
     return (g0, have_)
@@ -250,7 +249,7 @@ def Gen.strAt (g0 : Gen) (p : Prog) (id : Nat) : Gen × UInt64 := Id.run do   --
   return ({ g with data := d, strAddr := xs.set! id addr }, addr)
 
 /-- Nullary constructors of boxed types are shared immortal objects, one per tag number. -/
-def Gen.tagAt (g0 : Gen) (tag : UInt64) : IO (Gen × UInt64) := do   -- C: gen.c 220-229
+def Gen.tagAt (g0 : Gen) (tag : UInt64) : IO (Gen × UInt64) := do
   if tag >= 256 then
     fatal "too many constructors".toUTF8
   let have_ := g0.tagObj[tag.toNat]!
@@ -263,15 +262,15 @@ def Gen.tagAt (g0 : Gen) (tag : UInt64) : IO (Gen × UInt64) := do   -- C: gen.c
   let addr := d.size.toUInt64 + Gen.dataBase
   return ({ g with data := Enc.u64 (Enc.u64 d Gen.immortal) tag, tagObj := xs.set! tag.toNat addr }, addr)
 
--- ---------------------------------------------------------------- the frame (gen.c 231-273)
+-- ---------------------------------------------------------------- the frame
 
-def Gen.disp (g : Gen) (v : Nat) : UInt64 :=   -- C: gen.c 248
+def Gen.disp (g : Gen) (v : Nat) : UInt64 :=
   let x := g.vars[v]!
   if x.isParam then (16 + 8 * x.slot).toUInt64 else 0 - 8 * (g.slot[v]! + 1).toUInt64
 
 /-- Reading into rax what was just read or written from rax, with nothing emitted since and no jump
 arriving in between, needs no instruction. -/
-def Gen.loadVar (g0 : Gen) (reg : UInt64) (v : Nat) : Gen :=   -- C: gen.c 255-260
+def Gen.loadVar (g0 : Gen) (reg : UInt64) (v : Nat) : Gen :=
   if reg == R.rax && g0.raxVar == v + 1 && g0.raxAt == g0.code.size && g0.placedAt != g0.code.size + 1 then g0
   else
     let r := g0.reg[v]!
@@ -280,14 +279,14 @@ def Gen.loadVar (g0 : Gen) (reg : UInt64) (v : Nat) : Gen :=   -- C: gen.c 255-2
     let n := g.code.size
     if reg == R.rax then { g with raxVar := v + 1, raxAt := n } else g
 
-def Gen.storeVar (g0 : Gen) (v : Nat) (reg : UInt64) : Gen :=   -- C: gen.c 261-265
+def Gen.storeVar (g0 : Gen) (v : Nat) (reg : UInt64) : Gen :=
   let r := g0.reg[v]!
   let d := g0.disp v
   let g := if r != 0 then g0.movRR r reg else g0.movMR R.rbp d reg
   let n := g.code.size
   if reg == R.rax then { g with raxVar := v + 1, raxAt := n } else g
 
-def Gen.bindSlot (g0 : Gen) (v : Nat) : Gen :=   -- C: gen.c 266-268
+def Gen.bindSlot (g0 : Gen) (v : Nat) : Gen :=
   if g0.vars[v]!.isParam then g0
   else
     let n := g0.nslots
@@ -295,7 +294,7 @@ def Gen.bindSlot (g0 : Gen) (v : Nat) : Gen :=   -- C: gen.c 266-268
     let g := { g0 with slot := Array.empty }
     { g with slot := a.set! v n, nslots := n + 1 }
 
-def Gen.scopePush (g0 : Gen) (p : Prog) (v : Nat) : IO Gen := do   -- C: gen.c 269-273
+def Gen.scopePush (g0 : Gen) (p : Prog) (v : Nat) : IO Gen := do
   if !p.tyIsPtr g0.vars[v]!.ty then
     return g0
   if g0.scope.size == 4096 then
@@ -304,7 +303,7 @@ def Gen.scopePush (g0 : Gen) (p : Prog) (v : Nat) : IO Gen := do   -- C: gen.c 2
   let g := { g0 with scope := Array.empty }
   return { g with scope := a.push v }
 
-def Gen.fnLabelOf (g0 : Gen) (f : Nat) : Gen × Nat :=   -- C: gen.c 275-278
+def Gen.fnLabelOf (g0 : Gen) (f : Nat) : Gen × Nat :=
   let have_ := g0.fnLabel[f]!
   if have_ != 0 then (g0, have_)
   else
@@ -313,15 +312,15 @@ def Gen.fnLabelOf (g0 : Gen) (f : Nat) : Gen × Nat :=   -- C: gen.c 275-278
     let g := { g1 with fnLabel := Array.empty }
     ({ g with fnLabel := a.set! f l }, l)
 
-def Gen.rtLabel (g : Gen) (p : Prog) (name : ByteArray) : IO (Gen × Nat) := do   -- C: gen.c 279-283
+def Gen.rtLabel (g : Gen) (p : Prog) (name : ByteArray) : IO (Gen × Nat) := do
   let f := mapGet p.funcOf (p.names.find name)   -- findFunc (ElabDecl.lean), which this file does not import
   if f == 0 || !p.funcs[f]!.queued then
     fatal ("internal: runtime function ".toUTF8 ++ name ++ " not available".toUTF8)
   return g.fnLabelOf f
 
--- ---------------------------------------------------------------- panics (gen.c 285-304)
+-- ---------------------------------------------------------------- panics
 
-def Gen.panicIf (g0 : Gen) (cc kind : UInt64) (line : Nat) : IO Gen := do   -- C: gen.c 285-298
+def Gen.panicIf (g0 : Gen) (cc kind : UInt64) (line : Nat) : IO Gen := do
   let mut l := 0
   for i in [0:g0.stubLabel.size] do
     if g0.stubKind[i]! == kind && g0.stubLine[i]! == line then
@@ -341,7 +340,7 @@ def Gen.panicIf (g0 : Gen) (cc kind : UInt64) (line : Nat) : IO Gen := do   -- C
 
 /-- A check the prover showed can never fire is not emitted, unless asked for to catch a wrong proof.
 Only the jump goes: the compare before it is the caller's. -/
-def Gen.checkIf (g : Gen) (p : Prog) (e : Nat) (cc kind : UInt64) : IO Gen := do   -- C: gen.c 301-304
+def Gen.checkIf (g : Gen) (p : Prog) (e : Nat) (cc kind : UInt64) : IO Gen := do
   if Bytes.get0 g.safe e != 1 && Bytes.get0 g.kern e == 0 then
     g.panicIf cc kind p.exprs[e]!.line
   else if g.keep then
@@ -349,9 +348,9 @@ def Gen.checkIf (g : Gen) (p : Prog) (e : Nat) (cc kind : UInt64) : IO Gen := do
   else
     return g
 
--- ---------------------------------------------------------------- reference counting (gen.c 306-361)
+-- ---------------------------------------------------------------- reference counting
 
-def Gen.dropLabelOf (g0 : Gen) (p : Prog) (t0 : Nat) : Gen × Nat :=   -- C: gen.c 310-324
+def Gen.dropLabelOf (g0 : Gen) (p : Prog) (t0 : Nat) : Gen × Nat :=
   let t := p.tyStrip t0
   let have_ := g0.dropLabel[t]!
   if have_ != 0 then (g0, have_)
@@ -363,7 +362,7 @@ def Gen.dropLabelOf (g0 : Gen) (p : Prog) (t0 : Nat) : Gen × Nat :=   -- C: gen
     ({ g with dropLabel := a.set! t l, dropQueue := q.push t }, l)
 
 /-- Drops the reference in `reg`. Clobbers everything except rax (if keepRax). -/
-def Gen.release (g0 : Gen) (p : Prog) (reg : UInt64) (t : Nat) (keepRax : Bool) : IO Gen := do   -- C: gen.c 327-336
+def Gen.release (g0 : Gen) (p : Prog) (reg : UInt64) (t : Nat) (keepRax : Bool) : IO Gen := do
   let g := (g0.decMem reg).jcc8 CC.ne
   let skip := g.code.size
   let g := if keepRax then g.pushR R.rax else g
@@ -373,7 +372,7 @@ def Gen.release (g0 : Gen) (p : Prog) (reg : UInt64) (t : Nat) (keepRax : Bool) 
   let g := if keepRax then g.popR R.rax else g
   g.patch8 skip
 
-def Gen.releaseVar (g0 : Gen) (p : Prog) (v : Nat) (keepRax : Bool) : IO Gen := do   -- C: gen.c 338-347
+def Gen.releaseVar (g0 : Gen) (p : Prog) (v : Nat) (keepRax : Bool) : IO Gen := do
   let mv := Bytes.get0 g0.moved v != 0
   let d := g0.disp v
   let t := g0.vars[v]!.ty
@@ -384,7 +383,7 @@ def Gen.releaseVar (g0 : Gen) (p : Prog) (v : Nat) (keepRax : Bool) : IO Gen := 
   if mv then g.patch8 skip else return g
 
 /-- Releases scope entries [depth, end) without popping them. -/
-def Gen.cleanupTo (g0 : Gen) (p : Prog) (depth : Nat) (keepRax : Bool) : IO Gen := do   -- C: gen.c 350-352
+def Gen.cleanupTo (g0 : Gen) (p : Prog) (depth : Nat) (keepRax : Bool) : IO Gen := do
   let mut g := g0
   let mut i := g.scope.size
   while i > depth do
@@ -393,7 +392,7 @@ def Gen.cleanupTo (g0 : Gen) (p : Prog) (depth : Nat) (keepRax : Bool) : IO Gen 
     g ← g.releaseVar p v keepRax
   return g
 
-def Gen.scopePopTo (g0 : Gen) (p : Prog) (depth : Nat) (keepRax : Bool) : IO Gen := do   -- C: gen.c 353-356
+def Gen.scopePopTo (g0 : Gen) (p : Prog) (depth : Nat) (keepRax : Bool) : IO Gen := do
   let mut g ← g0.cleanupTo p depth keepRax
   let mut a := g.scope
   g := { g with scope := Array.empty }
@@ -401,17 +400,17 @@ def Gen.scopePopTo (g0 : Gen) (p : Prog) (depth : Nat) (keepRax : Bool) : IO Gen
     a := a.pop
   return { g with scope := a }
 
-def Gen.hasValue (p : Prog) (t : Nat) : Bool :=   -- C: gen.c 358-361
+def Gen.hasValue (p : Prog) (t : Nat) : Bool :=
   let k := p.tys[p.tyStrip t]!.kind
   k != TK.unit && k != TK.never
 
--- ---------------------------------------------------------------- constants and paths (gen.c 363-391)
+-- ---------------------------------------------------------------- constants and paths
 
-def Gen.globalAddr (p : Prog) (gl : Nat) : UInt64 :=   -- C: gen.c 366
+def Gen.globalAddr (p : Prog) (gl : Nat) : UInt64 :=
   Gen.bssBase + 0x1000 + 16 * p.globals[gl]!.index.toUInt64
 
 /-- Makes sure the constant is initialised; leaves its slot's address in rcx. -/
-def Gen.globalReady (g0 : Gen) (p : Prog) (gl : Nat) : IO Gen := do   -- C: gen.c 370-378
+def Gen.globalReady (g0 : Gen) (p : Prog) (gl : Nat) : IO Gen := do
   let a := Gen.globalAddr p gl
   let g := ((g0.movRI R.rcx a).insMem 0 0x80 Enc.no 7 R.rcx 0).b1 0   -- cmp byte [rcx], 0
   let g := g.jcc8 CC.ne
@@ -421,7 +420,7 @@ def Gen.globalReady (g0 : Gen) (p : Prog) (gl : Nat) : IO Gen := do   -- C: gen.
   g.patch8 ok
 
 /-- A borrowed read of a path (a local, a constant, fields of either) into `reg`. -/
-partial def Gen.path (g0 : Gen) (p : Prog) (e : Nat) (reg : UInt64) : IO Gen := do   -- C: gen.c 381-391
+partial def Gen.path (g0 : Gen) (p : Prog) (e : Nat) (reg : UInt64) : IO Gen := do
   let x := p.exprs[e]!
   if x.kind == EK.loc then
     return g0.loadVar reg x.var
@@ -432,12 +431,12 @@ partial def Gen.path (g0 : Gen) (p : Prog) (e : Nat) (reg : UInt64) : IO Gen := 
     let g ← g0.path p x.a reg
     return g.movRM reg reg (16 + 8 * x.num)
 
-def Gen.isSimple (p : Prog) (e : Nat) : Bool :=   -- C: gen.c 393-396
+def Gen.isSimple (p : Prog) (e : Nat) : Bool :=
   let x := p.exprs[e]!
   if x.kind == EK.int then x.num <= 0x7fffffff else x.kind == EK.loc && !p.tyIsPtr x.ty
 
 /-- `op rax, <simple>`. -/
-def Gen.aluSimple (g : Gen) (p : Prog) (op : UInt64) (e : Nat) : Gen :=   -- C: gen.c 397-401
+def Gen.aluSimple (g : Gen) (p : Prog) (op : UInt64) (e : Nat) : Gen :=
   let x := p.exprs[e]!
   if x.kind == EK.int then g.aluRI op R.rax x.num
   else
@@ -445,7 +444,7 @@ def Gen.aluSimple (g : Gen) (p : Prog) (op : UInt64) (e : Nat) : Gen :=   -- C: 
     let d := g.disp x.var
     if r != 0 then g.aluRR op R.rax r else g.aluRM op R.rax R.rbp d
 
-def Gen.cmpCC (o : Op) : UInt64 :=   -- C: gen.c 418-427
+def Gen.cmpCC (o : Op) : UInt64 :=
   match o with
   | .eq => CC.e
   | .ne => CC.ne
@@ -455,7 +454,7 @@ def Gen.cmpCC (o : Op) : UInt64 :=   -- C: gen.c 418-427
   | _ => CC.ae
 
 /-- The power of two `v` is, + 1; 0 when it is none. -/
-def Gen.log2 (v : UInt64) : Nat := Id.run do   -- C: gen.c 488-493
+def Gen.log2 (v : UInt64) : Nat := Id.run do
   if v == 0 || (v &&& (v - 1)) != 0 then
     return 0
   let mut n := 0
@@ -465,7 +464,7 @@ def Gen.log2 (v : UInt64) : Nat := Id.run do   -- C: gen.c 488-493
   return n + 1
 
 /-- Releases the borrowed temporaries left in the operand area, keeping rax. -/
-def Gen.releaseTemps (g0 : Gen) (p : Prog) (args : Array Nat) (temps : ByteArray) : IO Gen := do   -- C: gen.c 689-695
+def Gen.releaseTemps (g0 : Gen) (p : Prog) (args : Array Nat) (temps : ByteArray) : IO Gen := do
   let mut g := g0
   for i in [0:temps.size] do
     if temps[i]! != 0 then
@@ -473,19 +472,19 @@ def Gen.releaseTemps (g0 : Gen) (p : Prog) (args : Array Nat) (temps : ByteArray
       g ← g.release p R.rcx p.exprs[args[i]!]!.ty true
   return g
 
-def Gen.allocObj (g0 : Gen) (p : Prog) (nfields : Nat) (tag : UInt64) : IO Gen := do   -- C: gen.c 697-703
+def Gen.allocObj (g0 : Gen) (p : Prog) (nfields : Nat) (tag : UInt64) : IO Gen := do
   let g := g0.pushImm (16 + 8 * nfields).toUInt64
   let (g, l) ← g.rtLabel p "Rt.alloc".toUTF8
   let g := ((g.call l).popR R.rcx).storeImm R.rax 0 1
   return g.storeImm R.rax 8 tag
 
-def Gen.pathHasGlobal (p : Prog) (e : Nat) : Bool :=   -- C: gen.c 708-711
+def Gen.pathHasGlobal (p : Prog) (e : Nat) : Bool :=
   p.exprs[Live.leaf p e]!.kind == EK.glob
 
--- ---------------------------------------------------------------- registers (gen.c 1742-1775)
+-- ---------------------------------------------------------------- registers
 
 /-- How much each local is used, a use inside a loop counting eight times (and so on, loop in loop). -/
-partial def Gen.countUses (g0 : Gen) (p : Prog) (e : Nat) (w : UInt64) : Gen := Id.run do   -- C: gen.c 1744-1755
+partial def Gen.countUses (g0 : Gen) (p : Prog) (e : Nat) (w : UInt64) : Gen := Id.run do
   if e == 0 then
     return g0
   let x := p.exprs[e]!
@@ -513,7 +512,7 @@ partial def Gen.countUses (g0 : Gen) (p : Prog) (e : Nat) (w : UInt64) : Gen := 
 def Gen.keepReg (n : Nat) : UInt64 := if n == 0 then R.rbx else (11 + n).toUInt64   -- rbx, r12..r15
 
 /-- The registers a function keeps for itself across calls: the five busiest plain-number locals. -/
-def Gen.assignRegs (g0 : Gen) (p : Prog) (body : Nat) : Gen × Nat := Id.run do   -- C: gen.c 1757-1775
+def Gen.assignRegs (g0 : Gen) (p : Prog) (body : Nat) : Gen × Nat := Id.run do
   let nv := g0.vars.size
   let mut g := { g0 with uses := Array.replicate nv 0, reg := Array.replicate nv 0 }
   g := g.countUses p body 1
@@ -533,10 +532,10 @@ def Gen.assignRegs (g0 : Gen) (p : Prog) (body : Nat) : Gen × Nat := Id.run do 
     n := n + 1
   return (g, n)
 
--- ---------------------------------------------------------------- drop functions (gen.c 1813-1870)
+-- ---------------------------------------------------------------- drop functions
 
 /-- Strings, byte arrays and arrays: release the elements of an array of pointers, then free. -/
-def Gen.dropArray (g0 : Gen) (p : Prog) (t : Nat) (freeFn : Nat) : IO Gen := do   -- C: gen.c 1818-1840
+def Gen.dropArray (g0 : Gen) (p : Prog) (t : Nat) (freeFn : Nat) : IO Gen := do
   let x := p.tys[t]!
   let mut g := g0
   if x.kind == TK.array && p.tyIsPtr x.elem then
@@ -555,7 +554,7 @@ def Gen.dropArray (g0 : Gen) (p : Prog) (t : Nat) (freeFn : Nat) : IO Gen := do 
 
 /-- Option, pairs, structures, inductives: release the pointer fields of the constructor, then free.
 Nullary constructors are immortal. -/
-def Gen.dropObj (g0 : Gen) (p : Prog) (t : Nat) (freeFn : Nat) : IO Gen := do   -- C: gen.c 1842-1867
+def Gen.dropObj (g0 : Gen) (p : Prog) (t : Nat) (freeFn : Nat) : IO Gen := do
   let nc := p.tyNctors t
   let (q, done) := g0.newLabel
   let mut g := q
@@ -576,7 +575,7 @@ def Gen.dropObj (g0 : Gen) (p : Prog) (t : Nat) (freeFn : Nat) : IO Gen := do   
   return g.place done
 
 /-- Called when a count reaches zero, with the object as the one argument at [rbp+16]. -/
-def Gen.drop (g0 : Gen) (p : Prog) (t : Nat) : IO Gen := do   -- C: gen.c 1813-1870
+def Gen.drop (g0 : Gen) (p : Prog) (t : Nat) : IO Gen := do
   let l := g0.dropLabel[t]!
   let g := ((g0.place l).b1 0x55).movRR R.rbp R.rsp
   let (g, freeFn) ← g.rtLabel p "Rt.free".toUTF8

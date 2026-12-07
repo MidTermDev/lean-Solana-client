@@ -71,9 +71,8 @@ of it, and the first seed built from Lean was checked to compile every program
 of a 1,055-case corpus (this repository's programs and tests, programs that
 must be refused, every command line) to the same bytes, messages and exit
 status as the last C build, which is kept at the tag `last-c-seed` with its
-source. Comments in `../leanc/Leanc` that name a C file and line (`gen.c 1478`)
-point into that source. The port differs from the C compiler only where C had
-no defined behaviour, and none of these cases occurs in the corpus:
+source. The port differs from the C compiler only where C had no defined
+behaviour, and none of these cases occurs in the corpus:
 
 - running out of memory is the runtime's panic, exit 101; a fault inside the
   compiler is `leanc panic: ... (line N)`, exit 101;

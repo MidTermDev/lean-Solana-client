@@ -1,12 +1,12 @@
 import Leanc.GenBase
-/-! The vector operations, `Op.vec` (C: gen.c 1236-1334): AVX-512 on 64-byte slots of a byte array.
+/-! The vector operations, `Op.vec`: AVX-512 on 64-byte slots of a byte array.
 `Gen.opVec` (Gen.lean) evaluates the operands and makes the array unique; the functions here are what
 is particular to vectors. -/
 namespace Leanc
 
-/-- The literal slot numbers of a vector operation (slot 0 the destination; eight, zeros after the last,
-as C's `u64 slot[8] = {0}`) and the highest slot. -/
-def Gen.vecSlots (p : Prog) (e : Nat) : IO (Array UInt64 × UInt64) := do   -- C: gen.c 1238-1250
+/-- The literal slot numbers of a vector operation (slot 0 the destination; eight, zeros after the last)
+and the highest slot. -/
+def Gen.vecSlots (p : Prog) (e : Nat) : IO (Array UInt64 × UInt64) := do
   let x := p.exprs[e]!
   let which := x.num2
   let n := x.args.size
@@ -28,24 +28,24 @@ def Gen.vecSlots (p : Prog) (e : Nat) : IO (Array UInt64 × UInt64) := do   -- C
   return (slot, top)
 
 /-- `62 F0|mm p1 48 opc modrm disp32`: an EVEX.512 instruction on the slot `[rax + 24 + 64 s]`. -/
-def Gen.evex (g : Gen) (mm p1 opc modrm s : UInt64) : Gen :=   -- C: gen.c 1267 (EVEX)
+def Gen.evex (g : Gen) (mm p1 opc modrm s : UInt64) : Gen :=
   ((((((g.b1 0x62).b1 (0xF0 ||| mm)).b1 p1).b1 0x48).b1 opc).b1 modrm).u32 (24 + 64 * s)
 
 /-- The first four bytes of an instruction between registers with destination zmm `d`. -/
-def Gen.vPre (g : Gen) (d : UInt64) : Gen :=   -- C: gen.c 1289-1291 (VRR, VADDM, VROR)
+def Gen.vPre (g : Gen) (d : UInt64) : Gen :=
   (((g.b1 0x62).b1 0xF1).b1 ((0x05 : UInt64) ||| ((~~~d &&& 15) <<< 3))).b1 0x48
 
-def Gen.vRR (g : Gen) (opc d s : UInt64) : Gen :=   -- C: gen.c 1289 (VRR): zmm_d = zmm_d opc zmm_s
+def Gen.vRR (g : Gen) (opc d s : UInt64) : Gen :=   -- zmm_d = zmm_d opc zmm_s
   ((g.vPre d).b1 opc).b1 ((0xC0 : UInt64) ||| (d <<< 3) ||| s)
 
-def Gen.vAddM (g : Gen) (d s : UInt64) : Gen :=   -- C: gen.c 1290 (VADDM): vpaddd zmm_d, zmm_d, [slot s]
+def Gen.vAddM (g : Gen) (d s : UInt64) : Gen :=   -- vpaddd zmm_d, zmm_d, [slot s]
   (((g.vPre d).b1 0xFE).b1 ((0x80 : UInt64) ||| (d <<< 3))).u32 (24 + 64 * s)
 
-def Gen.vRor (g : Gen) (d n : UInt64) : Gen :=   -- C: gen.c 1291 (VROR): vprord zmm_d, zmm_d, n
+def Gen.vRor (g : Gen) (d n : UInt64) : Gen :=   -- vprord zmm_d, zmm_d, n
   (((g.vPre d).b1 0x72).b1 (0xC0 ||| d)).b1 n
 
 /-- Four ChaCha/BLAKE quarter rounds side by side: a, b, c, d in zmm0-3, the message words from memory. -/
-def Gen.vQuarter (g0 : Gen) (s : Array UInt64) : Gen := Id.run do   -- C: gen.c 1285-1308
+def Gen.vQuarter (g0 : Gen) (s : Array UInt64) : Gen := Id.run do
   let mut g := g0
   for r in [0:4] do g := g.evex 1 0xFE 0x6F ((0x80 : UInt64) ||| (r.toUInt64 <<< 3)) s[r]!
   g := (g.vRR 0xFE 0 1).vAddM 0 s[4]!   -- a += b + mx
@@ -60,11 +60,11 @@ def Gen.vQuarter (g0 : Gen) (s : Array UInt64) : Gen := Id.run do   -- C: gen.c 
   return g
 
 /-- `VLOAD0(s[1])` then one operation from memory on `s[2]`: the two-operand shape of most cases. -/
-def Gen.vBin (g : Gen) (p1 opc : UInt64) (s : Array UInt64) : Gen :=   -- C: gen.c 1274-1279
+def Gen.vBin (g : Gen) (p1 opc : UInt64) (s : Array UInt64) : Gen :=
   (g.evex 1 0xFE 0x6F 0x80 s[1]!).evex 1 p1 opc 0x80 s[2]!
 
 /-- The operation's instructions, with the array in rax; zmm0 then holds the result. -/
-def Gen.vecOp (g : Gen) (w : UInt64) (s : Array UInt64) : IO Gen := do   -- C: gen.c 1270-1324
+def Gen.vecOp (g : Gen) (w : UInt64) (s : Array UInt64) : IO Gen := do
   if w == V.add32 then return g.vBin 0x7D 0xFE s   -- vpaddd
   if w == V.xor then return g.vBin 0x7D 0xEF s   -- vpxord
   if w == V.and then return g.vBin 0x7D 0xDB s   -- vpandd
@@ -91,7 +91,7 @@ def Gen.vecOp (g : Gen) (w : UInt64) (s : Array UInt64) : IO Gen := do   -- C: g
   return g
 
 /-- The operation, then the store of zmm0 to the destination slot. -/
-def Gen.vecOps (g0 : Gen) (which : UInt64) (s : Array UInt64) : IO Gen := do   -- C: gen.c 1266-1333
+def Gen.vecOps (g0 : Gen) (which : UInt64) (s : Array UInt64) : IO Gen := do
   let g ← g0.vecOp which s
   return g.evex 1 0xFE 0x7F 0x80 s[0]!   -- VSTORE0
 

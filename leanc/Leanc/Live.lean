@@ -1,10 +1,10 @@
 import Leanc.Ir
-/-! Liveness: which read of a variable is its last (C: live.c). Pure; its one error is returned.
+/-! Liveness: which read of a variable is its last. Pure; its one error is returned.
 
 A read of a local of pointer type normally copies the reference; when the variable is not live after
 the read, the reference is handed over instead (a move). The walk goes backward over each body with
 the set of variables live after the node, and leaves the set live before it. A set is one byte a
-variable of the body; Lean's value semantics is C's `set_copy`. Within one operation the deferred
+variable of the body. Within one operation the deferred
 operands (locals, literals, borrowed paths of pointer type) are read after the others: this contract
 is shared with the generator through `opModes`, `operandDeferred` and `isPath`. -/
 namespace Leanc
@@ -12,51 +12,51 @@ namespace Leanc
 /-- The state of the pass: the set in hand and the result so far. -/
 structure Lv where
   live : ByteArray       -- one byte a variable of the body: 1 = live
-  move : ByteArray       -- per expression: this read hands the value over (C: Expr.move)
+  move : ByteArray       -- per expression: this read hands the value over
   err : ByteArray        -- the first error; empty: none
   deriving Inhabited
 
-/-- What encloses the node walked (C: the statics `loops`, `blocks`). Read only. -/
+/-- What encloses the node walked. Read only. -/
 structure LvCx where
-  brk : ByteArray        -- the innermost loop of the block: live after it (C: LoopCtx.brk)
-  cont : ByteArray       -- live before its post-step (C: LoopCtx.cont)
-  blocks : Array Nat     -- the enclosing blocks, innermost last (C: BlockCtx.block)
-  afters : Array ByteArray   -- live after each (C: BlockCtx.after)
+  brk : ByteArray        -- the innermost loop of the block: live after it
+  cont : ByteArray       -- live before its post-step
+  blocks : Array Nat     -- the enclosing blocks, innermost last
+  afters : Array ByteArray   -- live after each
   deriving Inhabited
 
 /-- A set with nothing in it, for `n` variables. -/
-def Live.zeros (n : Nat) : ByteArray := Id.run do   -- C: live.c 19
+def Live.zeros (n : Nat) : ByteArray := Id.run do
   let mut b := ByteArray.empty
   for _ in [0:n] do
     b := b.push 0
   return b
 
-def Live.union (d0 : ByteArray) (s : ByteArray) : ByteArray := Id.run do   -- C: live.c 26-28
+def Live.union (d0 : ByteArray) (s : ByteArray) : ByteArray := Id.run do
   let mut d := d0
   for i in [0:d.size] do
     if Bytes.get0 s i != 0 then
       d := d.set! i 1
   return d
 
-def Live.subset (a : ByteArray) (b : ByteArray) : Bool := Id.run do   -- C: live.c 29-33
+def Live.subset (a : ByteArray) (b : ByteArray) : Bool := Id.run do
   for i in [0:a.size] do
     if a[i]! != 0 && Bytes.get0 b i == 0 then
       return false
   return true
 
-def Lv.has (s : Lv) (v : Nat) : Bool := Bytes.get0 s.live v != 0   -- C: live.c 34
+def Lv.has (s : Lv) (v : Nat) : Bool := Bytes.get0 s.live v != 0
 
-def Lv.add (s : Lv) (v : Nat) : Lv :=   -- C: live.c 35
+def Lv.add (s : Lv) (v : Nat) : Lv :=
   let l := s.live
   let s := { s with live := ByteArray.empty }
   { s with live := l.set! v 1 }
 
-def Lv.del (s : Lv) (v : Nat) : Lv :=   -- C: live.c 36
+def Lv.del (s : Lv) (v : Nat) : Lv :=
   let l := s.live
   let s := { s with live := ByteArray.empty }
   { s with live := l.set! v 0 }
 
-/-- The set in hand becomes `l` (C: set_assign). -/
+/-- The set in hand becomes `l`. -/
 def Lv.setLive (s : Lv) (l : ByteArray) : Lv := { s with live := l }
 
 /-- The set in hand united with `b`. -/
@@ -70,7 +70,7 @@ def Lv.setMove (s : Lv) (e : Nat) (m : Bool) : Lv :=
   let s := { s with move := ByteArray.empty }
   { s with move := mv.set! e (if m then 1 else 0) }
 
-/-- The first error wins: C stops at it. -/
+/-- The first error wins. -/
 def Lv.fail (s : Lv) (msg : ByteArray) : Lv :=
   if s.err.size != 0 then s else { s with err := msg }
 
@@ -83,12 +83,12 @@ def Live.leaf (p : Prog) (e0 : Nat) : Nat := Id.run do
 
 /-- A path is a chain of field projections rooted at a local or a constant: it can be read borrowed,
 the root keeps everything alive. -/
-def Live.isPath (p : Prog) (e : Nat) : Bool :=   -- C: live.c 52-56
+def Live.isPath (p : Prog) (e : Nat) : Bool :=
   let k := p.exprs[Live.leaf p e]!.kind
   k == EK.loc || k == EK.glob
 
 /-- The variable a path starts from, plus one; 0 when it starts from a constant. -/
-def Live.root (p : Prog) (e : Nat) : Nat :=   -- C: live.c 58-61
+def Live.root (p : Prog) (e : Nat) : Nat :=
   let x := p.exprs[Live.leaf p e]!
   if x.kind == EK.loc then x.var + 1 else 0
 
@@ -99,7 +99,7 @@ def Live.borrowsFirst (o : Op) : Bool :=
   | _ => false
 
 /-- How an operation takes each operand: one byte an argument, 'o' consumed, 'b' borrowed. -/
-def Live.opModes (p : Prog) (e : Nat) : ByteArray := Id.run do   -- C: live.c 64-82
+def Live.opModes (p : Prog) (e : Nat) : ByteArray := Id.run do
   let x := p.exprs[e]!
   let n := x.args.size
   let mut m := ByteArray.empty
@@ -119,13 +119,13 @@ def Live.opModes (p : Prog) (e : Nat) : ByteArray := Id.run do   -- C: live.c 64
   return m
 
 /-- An operand whose read waits until the operation itself runs. -/
-def Live.operandDeferred (p : Prog) (a : Nat) (mode : UInt8) : Bool :=   -- C: live.c 85-88
+def Live.operandDeferred (p : Prog) (a : Nat) (mode : UInt8) : Bool :=
   let x := p.exprs[a]!
   if x.kind == EK.loc || x.kind == EK.int || x.kind == EK.str then true
   else mode == 98 && Live.isPath p a && p.tyIsPtr x.ty
 
 /-- Every variable the pattern binds is not live before it. -/
-partial def Lv.unbind (s0 : Lv) (p : Prog) (q : Nat) : Lv := Id.run do   -- C: live.c 113-116
+partial def Lv.unbind (s0 : Lv) (p : Prog) (q : Nat) : Lv := Id.run do
   let x := p.pats[q]!
   let mut s := s0
   if x.kind == PK.var then
@@ -138,7 +138,7 @@ mutual
 
 /-- The backward image of: the compound operands in order, then the deferred ones in order, then
 the operation (when the borrowed deferred ones are looked at). -/
-partial def Lv.operands (s0 : Lv) (p : Prog) (cx : LvCx) (args : Array Nat) (modes : ByteArray) : Lv := Id.run do   -- C: live.c 92-111
+partial def Lv.operands (s0 : Lv) (p : Prog) (cx : LvCx) (args : Array Nat) (modes : ByteArray) : Lv := Id.run do
   let mut s := s0
   let n := args.size
   for k in [0:n] do
@@ -165,7 +165,7 @@ partial def Lv.operands (s0 : Lv) (p : Prog) (cx : LvCx) (args : Array Nat) (mod
   return s
 
 /-- `live` is the set live after `e`; it becomes the set live before it. -/
-partial def Lv.walk (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=   -- C: live.c 118-233
+partial def Lv.walk (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=
   match p.exprs[e]!.kind with
   | .int | .str | .unit | .glob => s
   | .loc => s.walkLocal p e
@@ -184,13 +184,13 @@ partial def Lv.walk (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=   -- C: li
   | .mtch => s.walkMatch p cx e
   | .nil => s.fail (Bytes.dec "internal: liveness: unknown node ".toUTF8 (EK.code .nil))
 
-partial def Lv.walkLocal (s : Lv) (p : Prog) (e : Nat) : Lv :=   -- C: live.c 123-126
+partial def Lv.walkLocal (s : Lv) (p : Prog) (e : Nat) : Lv :=
   let x := p.exprs[e]!
   let m := p.tyIsPtr x.ty && !s.has x.var
   (s.setMove e m).add x.var
 
 /-- A projection out of a path never moves its root. -/
-partial def Lv.walkProj (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=   -- C: live.c 131-141
+partial def Lv.walkProj (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=
   let a := p.exprs[e]!.a
   if Live.isPath p a then
     let r := Live.root p a
@@ -200,7 +200,7 @@ partial def Lv.walkProj (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=   -- C
     s.walk p cx a
 
 /-- The new field values, then the base last, all consumed. -/
-partial def Lv.walkUpdate (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.run do   -- C: live.c 142-152
+partial def Lv.walkUpdate (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.run do
   let x := p.exprs[e]!
   if x.args.size + 1 >= 63 then
     return s.fail "too many fields in structure update".toUTF8
@@ -209,7 +209,7 @@ partial def Lv.walkUpdate (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.r
     m := m.push 111
   return s.operands p cx (x.args.push x.a) m
 
-partial def Lv.walkIf (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=   -- C: live.c 153-161
+partial def Lv.walkIf (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=
   let x := p.exprs[e]!
   let l := s0.live
   let s := s0.walk p cx x.b
@@ -217,25 +217,25 @@ partial def Lv.walkIf (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=   -- C:
   let s := (s.setLive l).walk p cx x.c
   (s.unite lb).walk p cx x.a
 
-partial def Lv.walkLet (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=   -- C: live.c 162-166
+partial def Lv.walkLet (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=
   let x := p.exprs[e]!
   ((s.walk p cx x.b).del x.var).walk p cx x.a
 
-partial def Lv.walkSeq (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.run do   -- C: live.c 167-169
+partial def Lv.walkSeq (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.run do
   let args := p.exprs[e]!.args
   let mut s := s0
   for k in [0:args.size] do
     s := s.walk p cx args[args.size - 1 - k]!
   return s
 
-partial def Lv.walkAssign (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=   -- C: live.c 170-173
+partial def Lv.walkAssign (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=
   let x := p.exprs[e]!
   (s.del x.var).walk p cx x.a
 
 /-- `a` the condition or 0, `b` the body, `c` the post-step or 0; runs cond, body, post, cond, ...
 The set at the head starts as the set after the loop, even with no condition, and grows until a round
 adds nothing; the moves of the last round stand. -/
-partial def Lv.walkLoop (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.run do   -- C: live.c 174-194
+partial def Lv.walkLoop (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.run do
   let x := p.exprs[e]!
   let after := s0.live
   let mut head := after
@@ -255,7 +255,7 @@ partial def Lv.walkLoop (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.ru
       head := Live.union head s.live
   return s.setLive head
 
-partial def Lv.walkReturn (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.run do   -- C: live.c 197-204
+partial def Lv.walkReturn (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.run do
   let x := p.exprs[e]!
   let mut k := cx.blocks.size
   while k > 0 && cx.blocks[k - 1]! != x.block do
@@ -265,11 +265,11 @@ partial def Lv.walkReturn (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.r
   return (s.setLive cx.afters[k - 1]!).walk p cx x.a
 
 /-- A block hides the enclosing loops: break and continue cannot cross it. -/
-partial def Lv.walkBlock (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=   -- C: live.c 205-215
+partial def Lv.walkBlock (s : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv :=
   s.walk p ⟨ByteArray.empty, ByteArray.empty, cx.blocks.push e, cx.afters.push s.live⟩ p.exprs[e]!.a
 
 /-- The scrutinees are locals of hidden variables: read borrowed, never moved. -/
-partial def Lv.walkMatch (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.run do   -- C: live.c 216-230
+partial def Lv.walkMatch (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.run do
   let x := p.exprs[e]!
   let l := s0.live
   let mut acc := Live.zeros l.size
@@ -287,7 +287,7 @@ partial def Lv.walkMatch (s0 : Lv) (p : Prog) (cx : LvCx) (e : Nat) : Lv := Id.r
 end
 
 /-- Every variable some read of the body moves. -/
-partial def Live.markMoved (p : Prog) (move : ByteArray) (moved0 : ByteArray) (e : Nat) : ByteArray := Id.run do   -- C: live.c 235-243
+partial def Live.markMoved (p : Prog) (move : ByteArray) (moved0 : ByteArray) (e : Nat) : ByteArray := Id.run do
   if e == 0 then
     return moved0
   let x := p.exprs[e]!
@@ -304,11 +304,11 @@ partial def Live.markMoved (p : Prog) (move : ByteArray) (moved0 : ByteArray) (e
   return moved
 
 /-- One body, from nothing live after it; `live` is left with the set live at its entry. -/
-def Lv.func (s : Lv) (p : Prog) (body : Nat) (nvars : Nat) : Lv :=   -- C: live.c 245-253
+def Lv.func (s : Lv) (p : Prog) (body : Nat) (nvars : Nat) : Lv :=
   (s.setLive (Live.zeros nvars)).walk p ⟨ByteArray.empty, ByteArray.empty, Array.empty, Array.empty⟩ body
 
-/-- Every queued function, then every constant (C: main.c 110-111). -/
-def Live.run (p : Prog) : LiveOut := Id.run do   -- C: live.c 245-253, main.c 110-111
+/-- Every queued function, then every constant. -/
+def Live.run (p : Prog) : LiveOut := Id.run do
   let mut s : Lv := ⟨ByteArray.empty, Live.zeros p.exprs.size, ByteArray.empty⟩
   let mut fn : Array ByteArray := Array.empty
   for _ in [0:p.funcs.size] do

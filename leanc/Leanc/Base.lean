@@ -4,11 +4,11 @@ Everything here but the two error functions is pure and total. -/
 namespace Leanc
 
 -- ---------------------------------------------------------------- bytes and text
-/-- Byte `i`, or 0 outside the buffer (C reads the NUL that ends a file or a string). -/
+/-- Byte `i`, or 0 outside the buffer. -/
 def Bytes.get0 (b : ByteArray) (i : Nat) : UInt64 :=
   if i < b.size then b[i]!.toUInt64 else 0
 
-def Bytes.starts (s : ByteArray) (pre : ByteArray) : Bool := Id.run do   -- C: util.c 207-211
+def Bytes.starts (s : ByteArray) (pre : ByteArray) : Bool := Id.run do
   if s.size < pre.size then
     return false
   for i in [0:pre.size] do
@@ -17,7 +17,7 @@ def Bytes.starts (s : ByteArray) (pre : ByteArray) : Bool := Id.run do   -- C: u
   return true
 
 /-- One past the last place of byte `c` in `s`, or 0 if there is none. -/
-def Bytes.rfind (s : ByteArray) (c : UInt8) : Nat := Id.run do   -- C: util.c 213-218
+def Bytes.rfind (s : ByteArray) (c : UInt8) : Nat := Id.run do
   let mut r := 0
   for i in [0:s.size] do
     if s[i]! == c then
@@ -25,7 +25,7 @@ def Bytes.rfind (s : ByteArray) (c : UInt8) : Nat := Id.run do   -- C: util.c 21
   return r
 
 /-- `%u`: decimal. -/
-def Bytes.dec (b0 : ByteArray) (v : Nat) : ByteArray := Id.run do   -- C: util.c 126-135
+def Bytes.dec (b0 : ByteArray) (v : Nat) : ByteArray := Id.run do
   let mut d := 1
   for _i in [0:19] do
     if v / d >= 10 then
@@ -39,11 +39,11 @@ def Bytes.dec (b0 : ByteArray) (v : Nat) : ByteArray := Id.run do   -- C: util.c
   return b
 
 /-- `%ld` of a signed number held in two's complement. -/
-def Bytes.int (b : ByteArray) (v : UInt64) : ByteArray :=   -- C: util.c 155-163
+def Bytes.int (b : ByteArray) (v : UInt64) : ByteArray :=
   if v >= 0x8000000000000000 then Bytes.dec (b.push 45) (0 - v).toNat else Bytes.dec b v.toNat
 
 /-- `%lx`: lower-case hexadecimal, no padding. -/
-def Bytes.hex (b0 : ByteArray) (v : UInt64) : ByteArray := Id.run do   -- C: util.c 126-135
+def Bytes.hex (b0 : ByteArray) (v : UInt64) : ByteArray := Id.run do
   let mut b := b0
   let mut seen := false
   for i in [0:16] do
@@ -89,17 +89,17 @@ def unhex (s : ByteArray) : ByteArray := Id.run do
       half := !half
   return b
 
--- ---------------------------------------------------------------- C's i64, as UInt64 in two's complement
+-- ---------------------------------------------------------------- signed 64-bit numbers, as UInt64 in two's complement
 def I64.isNeg (a : UInt64) : Bool := a >= 0x8000000000000000
 def I64.lt (a b : UInt64) : Bool := (a ^^^ 0x8000000000000000) < (b ^^^ 0x8000000000000000)
 def I64.le (a b : UInt64) : Bool := (a ^^^ 0x8000000000000000) <= (b ^^^ 0x8000000000000000)
 def I64.neg (a : UInt64) : UInt64 := 0 - a
 def I64.abs (a : UInt64) : UInt64 := if I64.isNeg a then 0 - a else a
 
-/-- `a + b` stays in 64 signed bits (C: `!__builtin_add_overflow`). -/
+/-- `a + b` stays in 64 signed bits. -/
 def I64.addOk (a b : UInt64) : Bool := ((a ^^^ (a + b)) &&& (b ^^^ (a + b))) < 0x8000000000000000
 
-/-- `a * b` stays in 64 signed bits (C: `!__builtin_mul_overflow`). -/
+/-- `a * b` stays in 64 signed bits. -/
 def I64.mulOk (a b : UInt64) : Bool :=
   let x := I64.abs a
   let y := I64.abs b
@@ -108,18 +108,18 @@ def I64.mulOk (a b : UInt64) : Bool :=
   else if I64.isNeg a != I64.isNeg b then x * y <= 0x8000000000000000
   else x * y < 0x8000000000000000
 
-/-- C's `/`: towards zero. By zero: 0. -/
+/-- `a / b`, towards zero. By zero: 0. -/
 def I64.div (a b : UInt64) : UInt64 :=
   let q := I64.abs a / I64.abs b
   if I64.isNeg a != I64.isNeg b then 0 - q else q
 
-/-- C's `%`: the sign of `a`. By zero: `a`. -/
+/-- `a % b`, of the sign of `a`. By zero: `a`. -/
 def I64.mod (a b : UInt64) : UInt64 :=
   let r := I64.abs a % I64.abs b
   if I64.isNeg a then 0 - r else r
 
 -- ---------------------------------------------------------------- names
-abbrev Name := Nat      -- an interned string: 0 = none (C's NULL), 1 = the empty string
+abbrev Name := Nat      -- an interned string: 0 = none, 1 = the empty string
 
 structure Names where
   bytes : ByteArray      -- every name, end to end
@@ -186,7 +186,7 @@ def Names.add (nm : Names) (b : ByteArray) : Names × Nat := Id.run do
   let stop := bytes.size + b.size   -- read before `bytes` is handed on: a later use would make the append a copy
   return (⟨bytes ++ b, offs.push stop, slots.set! i (id + 1)⟩, id)
 
-def Names.intern (nm : Names) (b : ByteArray) : Names × Nat :=   -- C: util.c 183-195
+def Names.intern (nm : Names) (b : ByteArray) : Names × Nat :=
   let found := nm.find b
   if found != 0 then (nm, found) else nm.add b
 
@@ -205,8 +205,8 @@ def Names.addWords (nm0 : Names) (s : ByteArray) : Names := Id.run do
       lo := i + 1
   return nm
 
-/-- The table every compile starts from: the empty string, then C's keywords and symbols in table order
-(lex.c 4-18), so that their ids are the constants `K.*` below. -/
+/-- The table every compile starts from: the empty string, then the keywords and symbols, so that their
+ids are the constants `K.*` below. -/
 def Names.init : Names :=
   let (nm, _id) := Names.intern ⟨ByteArray.empty, #[0, 0], Array.replicate 16 0⟩ ByteArray.empty
   let nm := nm.addWords "def partial private protected structure inductive where namespace end open import if then else match with let mut do for in while return break continue fun theorem instance abbrev opaque deriving unless repeat mutual section example unsafe noncomputable extends class set_option attribute universe variable export macro syntax lemma axiom at have show from by".toUTF8
@@ -339,11 +339,11 @@ def K.ok (nm : Names) : Bool :=
   nm.offs.size == K.count + 1 && nm.find "by".toUTF8 == K.by_ && nm.find "&".toUTF8 == K.amp
 
 -- ---------------------------------------------------------------- errors: one write, exit 1
-def fatal (msg : ByteArray) : IO Unit := do   -- C: util.c 233-243
+def fatal (msg : ByteArray) : IO Unit := do
   LeancHost.err ("leanc: error: ".toUTF8 ++ msg ++ "\n".toUTF8)
   IO.Process.exit 1
 
-def fatalAt (file : ByteArray) (line col : Nat) (msg : ByteArray) : IO Unit := do   -- C: util.c 221-231
+def fatalAt (file : ByteArray) (line col : Nat) (msg : ByteArray) : IO Unit := do
   let b := Bytes.dec ((Bytes.dec (file ++ ":".toUTF8) line).push 58) col
   LeancHost.err (b ++ ": error: ".toUTF8 ++ msg ++ "\n".toUTF8)
   IO.Process.exit 1

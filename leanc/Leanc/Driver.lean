@@ -1,12 +1,12 @@
 import Leanc.Inline
 import Leanc.Prove
 import Leanc.Elf
-/-! The driver (C: main.c): the command line, module loading, the passes in order. -/
+/-! The driver: the command line, module loading, the passes in order. -/
 namespace Leanc
 
 /-- The options, and what to do next: 0 go on, 2 print the usage text, 1 too many `-I`. The first
 rule that matches an argument wins; the `-I` limit is tested after each argument. -/
-def parseArgs (args : Array ByteArray) : Options × Nat := Id.run do   -- C: main.c 70-93
+def parseArgs (args : Array ByteArray) : Options × Nat := Id.run do
   let mut out := "a.out".toUTF8
   let mut input := ByteArray.empty
   let mut hasInput := false
@@ -65,7 +65,7 @@ def parseArgs (args : Array ByteArray) : Options × Nat := Id.run do   -- C: mai
     status := 2
   return (⟨input, out, dirs, verbose, map, hasMap, unproven, hasUnproven, proven, kernel, whole, keep⟩, status)
 
-def usage : ByteArray :=   -- C: main.c 56-68
+def usage : ByteArray :=
   "leanc - a zero-dependency Lean 4 (subset) to x86-64 Linux compiler\n\nusage: leanc [options] Main.lean\n".toUTF8 ++
   "  -o FILE   output executable (default: a.out)\n".toUTF8 ++
   "  -I DIR    add a module search directory (the runtime Rt.lean must be on it)\n".toUTF8 ++
@@ -78,14 +78,14 @@ def usage : ByteArray :=   -- C: main.c 56-68
   "  --keep-checks      emit the proven checks all the same: one that fires is a wrong proof\n".toUTF8
 
 /-- The text before the last `/` of a path, or `.`. -/
-def dirOf (path : ByteArray) : ByteArray :=   -- C: main.c 17-20
+def dirOf (path : ByteArray) : ByteArray :=
   let slash := Bytes.rfind path 47
   if slash == 0 then ".".toUTF8 else path.extract 0 (slash - 1)
 
--- The loader's state beside `Prog`: the modules asked for so far (C's `loaded`), by name.
+-- The loader's state beside `Prog`: the modules asked for so far, by name.
 mutual
 /-- Loads a module once: it is marked before it is searched, so a cycle of imports ends. -/
-partial def loadModule (p0 : Prog) (ld0 : Array Name) (dirs : Array ByteArray) (name : Name) (who : ByteArray) : IO (Prog × Array Name) := do   -- C: main.c 24-45
+partial def loadModule (p0 : Prog) (ld0 : Array Name) (dirs : Array ByteArray) (name : Name) (who : ByteArray) : IO (Prog × Array Name) := do
   for l in ld0 do
     if l == name then
       return (p0, ld0)
@@ -104,9 +104,8 @@ partial def loadModule (p0 : Prog) (ld0 : Array Name) (dirs : Array ByteArray) (
     " include directories; add one with -I)".toUTF8))
   return (p0, ld)
 
-/-- Parses a file, loads what it imports, then enters its declarations. The caller has read it
-(C reads a module twice: once to find it, once here). -/
-partial def loadFile (p0 : Prog) (ld0 : Array Name) (dirs : Array ByteArray) (path : ByteArray) (found : Bool) (src : ByteArray) : IO (Prog × Array Name) := do   -- C: main.c 47-54
+/-- Parses a file, loads what it imports, then enters its declarations. The caller has read it. -/
+partial def loadFile (p0 : Prog) (ld0 : Array Name) (dirs : Array ByteArray) (path : ByteArray) (found : Bool) (src : ByteArray) : IO (Prog × Array Name) := do
   if !found then
     fatal ("cannot read '".toUTF8 ++ path ++ "'".toUTF8)
   let (p1, file) := p0.intern path
@@ -122,20 +121,20 @@ partial def loadFile (p0 : Prog) (ld0 : Array Name) (dirs : Array ByteArray) (pa
 end
 
 /-- `leanc: X proven never to fail: D of T (by Lean's kernel: K)`. -/
-def statLine (b : ByteArray) (what : ByteArray) (pr : ProveOut) (k : Nat) : ByteArray :=   -- C: main.c 125-126
+def statLine (b : ByteArray) (what : ByteArray) (pr : ProveOut) (k : Nat) : ByteArray :=
   let b := Bytes.dec (b ++ "leanc: ".toUTF8 ++ what ++ " proven never to fail: ".toUTF8) pr.done[k]!
   let b := Bytes.dec (b ++ " of ".toUTF8) pr.total[k]!
   Bytes.dec (b ++ " (by Lean's kernel: ".toUTF8) pr.byKernel[k]! ++ ")\n".toUTF8
 
 /-- The whole compiler: the exit status. -/
-def run (args : Array ByteArray) : IO UInt32 := do   -- C: main.c 70-130
+def run (args : Array ByteArray) : IO UInt32 := do
   let (o, status) := parseArgs args
   if status == 2 then
     LeancHost.err usage
     return 2
   if status == 1 then
     fatal "too many -I directories".toUTF8
-  let p := elabInit Prog.init
+  let p := Prog.init
   if !K.ok p.names then
     fatal "internal: the keyword table and the K codes differ".toUTF8
   let dirs := o.incDirs.push (dirOf o.input)

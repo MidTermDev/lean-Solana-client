@@ -1,16 +1,14 @@
 import Leanc.Ir
-/-! The table of builtins and the conversions by shape (C: elab.c 419-615). A row of the table is one
-line holding its name, signature and runtime function as the first three string literals (harness
-`msgs.sh` compares them with C's rows); no other line of this file has two string literals. -/
+/-! The table of builtins and the conversions by shape. A row of the table is one line. -/
 namespace Leanc
 
--- C's B_*: how a builtin is applied.
+-- How a builtin is applied.
 def B.op : Nat := 1
 def B.rt : Nat := 2
 def B.cast : Nat := 3
 def B.special : Nat := 4
 
--- C's SP_*: the special builtins (elab.c 421-425).
+-- The special builtins.
 def SP.tostring : Nat := 1
 def SP.min : Nat := 2
 def SP.max : Nat := 3
@@ -32,7 +30,7 @@ def SP.decide : Nat := 20
 /-- The builtins: name, signature (parameter codes, `&` borrowed, `>` the result), kind, arg (B.op: the
 operation; B.special: the SP code), runtime function, arg2 (B.op: `num2`), over (takes the place of a
 Lean definition of the same name), and the two types of a conversion (0 here). -/
-def builtins : Array Builtin := #[   -- C: elab.c 438-549
+def builtins : Array Builtin := #[
   ⟨"ByteArray.empty".toUTF8, ">Y".toUTF8, B.rt, 0, "Rt.baEmpty".toUTF8, 0, false, 0, 0⟩,
   ⟨"ByteArray.emptyWithCapacity".toUTF8, "N>Y".toUTF8, B.rt, 0, "Rt.baNew".toUTF8, 0, false, 0, 0⟩,
   ⟨"ByteArray.mkEmpty".toUTF8, "N>Y".toUTF8, B.rt, 0, "Rt.baNew".toUTF8, 0, false, 0, 0⟩,
@@ -173,12 +171,9 @@ def builtinNames : Names := Id.run do
 /-- The row of the builtin table of that name + 1, or 0. -/
 def builtinRow (name : ByteArray) : Nat := builtinNames.find name
 
-/-- C's elab_init enters the table in a map; here the table is `builtinNames`, a constant. -/
-def elabInit (p : Prog) : Prog :=   -- C: elab.c 593-595
-  p
 
 /-- The integer type of that name, or 0. -/
-def intTypeNamed (s : ByteArray) : Nat :=   -- C: elab.c 551-557
+def intTypeNamed (s : ByteArray) : Nat :=
   if s == "Nat".toUTF8 then T.nat
   else if s == "UInt8".toUTF8 then T.u8
   else if s == "UInt16".toUTF8 then T.u16
@@ -189,9 +184,8 @@ def intTypeNamed (s : ByteArray) : Nat :=   -- C: elab.c 551-557
   else 0
 
 /-- The builtin of that name: a row of the table, or a numeric conversion recognised by its shape
-(`UInt8.toNat`, `Nat.toUInt64`, `UInt32.ofNat`, ...); kind 0 if none. C caches the conversions it
-makes (dyn_builtins); nothing can observe it, so here they are made again at each lookup. -/
-def lookupBuiltin (name : ByteArray) : Builtin :=   -- C: elab.c 564-591
+(`UInt8.toNat`, `Nat.toUInt64`, `UInt32.ofNat`, ...); kind 0 if none. -/
+def lookupBuiltin (name : ByteArray) : Builtin :=
   let r := builtinRow name
   if r != 0 then builtins[r - 1]!
   else
@@ -205,7 +199,7 @@ def lookupBuiltin (name : ByteArray) : Builtin :=   -- C: elab.c 564-591
     else ⟨name, ByteArray.empty, B.special, SP.conv, ByteArray.empty, 0, false, fromTy, toTy⟩
 
 /-- The type of a signature code. -/
-def sigType (p : Prog) (c : UInt8) : IO (Prog × Nat) := do   -- C: elab.c 597-615
+def sigType (p : Prog) (c : UInt8) : IO (Prog × Nat) := do
   if c == 78 then return (p, T.nat)          -- N
   if c == 98 then return (p, T.u8)           -- b
   if c == 119 then return (p, T.u16)         -- w
