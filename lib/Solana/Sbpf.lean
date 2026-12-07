@@ -263,7 +263,9 @@ partial def execute (m : Machine) (st0 : State) (programId : ByteArray) (metas :
   if depth > maxInstructionDepth + (if Features.has m.features Features.cpiNesting8 then 4 else 0) then
     return st0.stop callDepthExceeded "programs called one another more levels deep than allowed"
   let frame := st0.trace.size
-  let st0 := { st0 with trace := st0.trace.push ⟨depth, programId, metas, data, 0⟩ }
+  -- every instruction, called or not, starts with no return data: what an earlier one set is gone, so a
+  -- caller that asks after a call to a program that set none finds none (Agave clears it before each)
+  let st0 := { st0 with trace := st0.trace.push ⟨depth, programId, metas, data, 0⟩, returnData := ByteArray.empty }
   if programId == systemProgram || programId == computeBudgetProgram || programId == loaderId || programId == loaderV1
       || programId == loaderV2 || programId == voteProgram || programId == zkProofProgram
       || (programId == Features.zkTokenProgram && Features.has m.features Features.zkToken) then
@@ -1020,8 +1022,11 @@ partial def runProgram (m : Machine) (st0 : State) (loaded : Program) (programId
                 returnData := programId ++ bytes
           else if id == sysGetReturn then
             -- copies up to a2 bytes of the last return data to a1 and its program to a3; returns its length
+            -- (asked for none of it, it writes nothing, not even the program)
             units := units + 100
-            if returnData.size > 32 then
+            if returnData.size > 32 && a2 == 0 then
+              result := (returnData.size - 32).toUInt64
+            else if returnData.size > 32 then
               let payload := returnData.extract 32 returnData.size
               let n := if a2 < payload.size.toUInt64 then a2 else payload.size.toUInt64
               units := units + (n + 32) / 250

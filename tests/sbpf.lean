@@ -191,6 +191,64 @@ def mover : ByteArray := wrap (Hex.decode (
   "b700000000000000" ++
   "9500000000000000"))
 
+/-- `wrap code` with the instructions at `pcs` calling the system calls `ids` (as the loader would bind them by name). -/
+def withCalls (code : ByteArray) (pcs : Array Nat) (ids : Array UInt64) : Sbpf.Program := Id.run do
+  let parsed := Sbpf.parse (wrap code)
+  let mut syscalls := parsed.syscalls
+  for k in [0:pcs.size] do
+    syscalls := syscalls.set! pcs[k]! ids[k]!
+  return ({ parsed with syscalls := syscalls } : Sbpf.Program).translated
+
+/-- Sets 8 bytes of return data, calls the program that is its second account (which sets none), then
+writes into its first account's data what `sol_get_return_data` says is left: nothing, as each
+instruction starts without return data. -/
+def asker : Sbpf.Program := withCalls (Hex.decode (
+  "bf16000000000000" ++      -- mov   r6, r1
+  "7a0af8ff2a000000" ++      -- stdw  [r10 - 8], 42
+  "bfa1000000000000" ++      -- mov   r1, r10
+  "07010000f8ffffff" ++      -- add   r1, -8
+  "b702000008000000" ++      -- mov   r2, 8
+  "8500000000000000" ++      -- call  sol_set_return_data
+  "bf62000000000000" ++      -- mov   r2, r6
+  "0702000078280000" ++      -- add   r2, 10360           (the second account's address)
+  "7b2ac0ff00000000" ++      -- stxdw [r10 - 64], r2      (the instruction: program, no accounts, no data)
+  "7a0ac8ff00000000" ++
+  "7a0ad0ff00000000" ++
+  "7a0ad8ff00000000" ++
+  "7a0ae0ff00000000" ++
+  "bfa1000000000000" ++      -- mov   r1, r10
+  "07010000c0ffffff" ++      -- add   r1, -64
+  "b702000000000000" ++      -- no account views, no signers
+  "b703000000000000" ++
+  "b704000000000000" ++
+  "b705000000000000" ++
+  "8500000000000000" ++      -- call  sol_invoke_signed_c
+  "bfa1000000000000" ++      -- mov   r1, r10
+  "0701000080ffffff" ++      -- add   r1, -128
+  "b702000020000000" ++      -- mov   r2, 32
+  "bfa3000000000000" ++      -- mov   r3, r10
+  "07030000a0ffffff" ++      -- add   r3, -96
+  "8500000000000000" ++      -- call  sol_get_return_data
+  "7b06600000000000" ++      -- stxdw [r6 + 96], r0
+  "b700000000000000" ++
+  "9500000000000000")) #[5, 19, 25] #[Sbpf.sysSetReturn, Sbpf.sysInvoke, Sbpf.sysGetReturn]
+
+/-- Sets 8 bytes of return data, then asks only for its length, with no places to copy it to. -/
+def measurer : Sbpf.Program := withCalls (Hex.decode (
+  "bf16000000000000" ++      -- mov   r6, r1
+  "7a0af8ff2a000000" ++      -- stdw  [r10 - 8], 42
+  "bfa1000000000000" ++      -- mov   r1, r10
+  "07010000f8ffffff" ++      -- add   r1, -8
+  "b702000008000000" ++      -- mov   r2, 8
+  "8500000000000000" ++      -- call  sol_set_return_data
+  "b701000000000000" ++      -- mov   r1, 0
+  "b702000000000000" ++      -- mov   r2, 0
+  "b703000000000000" ++      -- mov   r3, 0
+  "8500000000000000" ++      -- call  sol_get_return_data
+  "7b06600000000000" ++      -- stxdw [r6 + 96], r0
+  "b700000000000000" ++
+  "9500000000000000")) #[5, 9] #[Sbpf.sysSetReturn, Sbpf.sysGetReturn]
+
 def key (name : String) : ByteArray := Sha256.hash name.toUTF8
 
 def clock : Sbpf.Clock := ⟨123456789, 0, 0, 0, 0⟩
@@ -282,6 +340,17 @@ def main : IO Unit := do
   let st := Sbpf.process m wallet programId both ByteArray.empty
   report "mover, someone's wallet" st
   IO.println s!"  wallet {st.accounts[0]!.lamports}, destination {st.accounts[1]!.lamports}"
+
+  -- return data: what a called program did not set is not there, and its length can be asked alone
+  let noopId := key "noop"
+  let m := ((Sbpf.Machine.create clock 200000).add programId asker).add noopId noop
+  let st := Sbpf.process m (own.push (Sbpf.programAccount noopId)) programId #[⟨0, false, true⟩, ⟨1, false, false⟩] ByteArray.empty
+  report "asker" st
+  IO.println s!"  return data left after the call: {Wire.u64 st.accounts[0]!.data 0} bytes"
+  let m := (Sbpf.Machine.create clock 200000).add programId measurer
+  let st := Sbpf.process m own programId writable ByteArray.empty
+  report "measurer" st
+  IO.println s!"  return data: {Wire.u64 st.accounts[0]!.data 0} bytes"
 
   -- garbage is not a program
   let junk := Sbpf.load (Sbpf.zeros ByteArray.empty 100)
