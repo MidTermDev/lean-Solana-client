@@ -36,4 +36,5 @@ asker: success, 1177 units
   return data left after the call: 0 bytes
 measurer: success, 213 units
   return data: 8 bytes
+shrinker: success, 990 units
 junk: 'not an ELF file'

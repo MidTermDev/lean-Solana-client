@@ -226,7 +226,11 @@ partial def invoke (m : Machine) (st0 : State) (callerId : ByteArray) (callerMet
             return (st.stop invalidRealloc "", mem, input)
           let balanceAt := writable p plain info.lamportsAddr 8
           let ownerAt := writable p plain info.ownerAddr 32
-          let span := if size > info.dataLen then size else info.dataLen
+          -- (as far as the account's data, its view's length or what of its room the caller can reach goes:
+          -- the data is copied there and the rest cleared below. Where all three are 0, nothing is.)
+          let start := if info.dataAddr >>> 32 == 4 then (info.dataAddr &&& 0xFFFFFFFF).toNat else 0
+          let reached := input.present start
+          let span := max (max size info.dataLen) reached.toUInt64
           let dataAt := writable p plain info.dataAddr span
           if !(Wire.ok balanceAt) || !(Wire.ok ownerAt) || !(Wire.ok dataAt) then
             return (st.stop accessViolation "an account view points outside the caller's memory", mem, input)
@@ -237,8 +241,6 @@ partial def invoke (m : Machine) (st0 : State) (callerId : ByteArray) (callerMet
             mem := account.owner.copySlice 0 mem ownerAt 32
             mem := account.data.copySlice 0 mem dataAt account.data.size
           -- what of the account's room the caller can reach is now exactly its data: the rest is cleared
-          let start := if info.dataAddr >>> 32 == 4 then (info.dataAddr &&& 0xFFFFFFFF).toNat else 0
-          let reached := input.present start
           input := input.resized start account.data.size (if rights callerMetas index &&& 4 == 0 then 1 else if account.owner != callerId then 2 else 0)
           mem := fill mem dataAt account.data.size (if reached > info.dataLen.toNat then reached else info.dataLen.toNat) 0
           if size != info.dataLen then

@@ -249,6 +249,53 @@ def measurer : Sbpf.Program := withCalls (Hex.decode (
   "b700000000000000" ++
   "9500000000000000")) #[5, 9] #[Sbpf.sysSetReturn, Sbpf.sysGetReturn]
 
+/-- Puts 42 in the lowest word of its stack, calls the program that is its second account with its first
+account, which its view says it has shrunk to nothing, and fails with 42 less what the word holds after:
+what the call clears of the account's room is the account's, never the stack. -/
+def shrinker : Sbpf.Program := withCalls (Hex.decode (
+  "bf16000000000000" ++      -- mov   r6, r1
+  "7a0a00f02a000000" ++      -- stdw  [r10 - 4096], 42    (the lowest word of the stack)
+  "bf62000000000000" ++      -- the first account's view (C layout) at r10 - 128: its key,
+  "0702000010000000" ++
+  "7b2a80ff00000000" ++
+  "bf62000000000000" ++      -- its balance,
+  "0702000050000000" ++
+  "7b2a88ff00000000" ++
+  "7a0a90ff00000000" ++      -- length 0 (the program has shrunk it to nothing),
+  "bf62000000000000" ++      -- its data,
+  "0702000060000000" ++
+  "7b2a98ff00000000" ++
+  "bf62000000000000" ++      -- its owner,
+  "0702000030000000" ++
+  "7b2aa0ff00000000" ++
+  "7a0aa8ff00000000" ++      -- rent epoch 0, writable
+  "7a0ab0ff00010000" ++
+  "bf62000000000000" ++      -- the callee's one account at r10 - 144: the first account, writable
+  "0702000010000000" ++
+  "7b2a70ff00000000" ++
+  "7a0a78ff01000000" ++
+  "bf62000000000000" ++      -- the instruction at r10 - 184: program (the second account), one account, no data
+  "0702000078280000" ++
+  "7b2a48ff00000000" ++
+  "bfa2000000000000" ++
+  "0702000070ffffff" ++
+  "7b2a50ff00000000" ++
+  "7a0a58ff01000000" ++
+  "7a0a60ff00000000" ++
+  "7a0a68ff00000000" ++
+  "bfa1000000000000" ++      -- mov   r1, r10
+  "0701000048ffffff" ++      -- add   r1, -184
+  "bfa2000000000000" ++      -- mov   r2, r10
+  "0702000080ffffff" ++      -- add   r2, -128
+  "b703000001000000" ++      -- mov   r3, 1
+  "b704000000000000" ++      -- no signers
+  "b705000000000000" ++
+  "8500000000000000" ++      -- call  sol_invoke_signed_c
+  "79a100f000000000" ++      -- ldxdw r1, [r10 - 4096]
+  "b70000002a000000" ++      -- mov   r0, 42
+  "1f10000000000000" ++      -- sub   r0, r1               (0 if the word is still 42)
+  "9500000000000000")) #[37] #[Sbpf.sysInvoke]
+
 def key (name : String) : ByteArray := Sha256.hash name.toUTF8
 
 def clock : Sbpf.Clock := ⟨123456789, 0, 0, 0, 0⟩
@@ -351,6 +398,8 @@ def main : IO Unit := do
   let st := Sbpf.process m own programId writable ByteArray.empty
   report "measurer" st
   IO.println s!"  return data: {Wire.u64 st.accounts[0]!.data 0} bytes"
+  let m := ((Sbpf.Machine.create clock 200000).add programId shrinker).add noopId noop
+  report "shrinker" (Sbpf.process m (own.push (Sbpf.programAccount noopId)) programId #[⟨0, false, true⟩, ⟨1, false, false⟩] ByteArray.empty)
 
   -- garbage is not a program
   let junk := Sbpf.load (Sbpf.zeros ByteArray.empty 100)
