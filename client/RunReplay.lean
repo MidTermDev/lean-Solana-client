@@ -2475,18 +2475,22 @@ def main : IO Unit := do
   if resumed then
     let keys ← Sys.readFile s!"{stateDir}/live/stake-keys.bin" 0x10000000
     world := { world with stakeKeys := keys }
-    -- the stakes of epochs the snapshot did not know, and rewards still being paid
+    -- the stakes of epochs the snapshot did not know (every one an epoch's turn has written since), and rewards
+    -- still being paid
     let mut known := manifest.epochStakes
     let mut newest : UInt64 := 0
     for e in known do
       if e.epoch > newest then
         newest := e.epoch
-    for _ in [0:8] do
-      let more ← Sys.readFile s!"{stateDir}/live/stakes-{newest + 1}.bin" 0x1000000
-      if more.size >= 16 then
-        known := known.push (Snapshot.EpochStakes.ofBytes more)
-        newest := newest + 1
+    let mut more ← Sys.readFile s!"{stateDir}/live/stakes-{newest + 1}.bin" 0x1000000
+    while more.size >= 16 do
+      known := known.push (Snapshot.EpochStakes.ofBytes more)
+      newest := newest + 1
+      more ← Sys.readFile s!"{stateDir}/live/stakes-{newest + 1}.bin" 0x1000000
     manifest := { manifest with epochStakes := known }
+    -- (a block asks for those of its epoch and of the next: programs see the next one's as this epoch's stake)
+    if newest <= epochOf manifest slot then
+      fail s!"{stateDir}/live holds no stakes for epoch {epochOf manifest slot + 1}"
     if Wire.u8 (← world.get Sbpf.epochRewardsSysvar).data 80 == 1 then
       let file ← Sys.readFile s!"{stateDir}/live/rewards.bin" 0x10000000
       let shares := (Wire.u64 file 0).toNat
