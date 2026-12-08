@@ -48,7 +48,10 @@ def Enc.u64 (b : ByteArray) (v : UInt64) : ByteArray :=
 
 /-- Four bytes little-endian at `i`, over what is already there (a fixup, the frame size). -/
 def Enc.put32 (b : ByteArray) (i : Nat) (v : UInt64) : ByteArray :=
-  (((b.set! i v.toUInt8).set! (i + 1) (v >>> 8).toUInt8).set! (i + 2) (v >>> 16).toUInt8).set! (i + 3) (v >>> 24).toUInt8
+  if h : 4 ≤ b.size ∧ i ≤ b.size - 4 then
+    let b := (b.set i v.toUInt8).set (i + 1) (v >>> 8).toUInt8 (by simp; omega)
+    (b.set (i + 2) (v >>> 16).toUInt8 (by simp [b]; omega)).set (i + 3) (v >>> 24).toUInt8 (by simp [b]; omega)
+  else b
 
 -- ---------------------------------------------------------------- the core forms
 
@@ -191,13 +194,13 @@ def Enc.sseRM (b : ByteArray) (pfx map op reg base disp : UInt64) : ByteArray :=
   ((b.push op.toUInt8).push (((reg &&& 7) <<< 3) ||| base ||| 0x40).toUInt8).push disp.toUInt8
 
 /-- The same with the second operand at offset `target` of the code, addressed from rip. -/
-def Enc.sseAt (b : ByteArray) (pfx map op reg : UInt64) (target : Nat) : ByteArray :=
+def Enc.sseAt (b : ByteArray) (pfx map op reg target : UInt64) : ByteArray :=
   let b := if pfx != 0 then b.push pfx.toUInt8 else b
   let b := if reg > 7 then b.push 0x44 else b
   let b := b.push 0x0F
   let b := if map != 0 then b.push map.toUInt8 else b
   let b := (b.push op.toUInt8).push (((reg &&& 7) <<< 3) ||| 0x05).toUInt8
-  Enc.u32 b (target.toUInt64 - (b.size + 4).toUInt64)
+  Enc.u32 b (target - (b.size + 4).toUInt64)
 
 -- ---------------------------------------------------------------- SHA-256
 
@@ -228,7 +231,7 @@ def Enc.sha256Round (b0 : ByteArray) (i : UInt64) (k : Nat) : ByteArray := Id.ru
   if i < 4 then
     b := Enc.sseRM b 0xF3 0 0x6F m R.rsi (16 * i)
     b := Enc.sseRR b 0x66 0x38 0x00 m 8   -- pshufb: the words are big-endian
-  b := Enc.sseAt b 0xF3 0 0x6F 0 (k + 16 * i.toNat)
+  b := Enc.sseAt b 0xF3 0 0x6F 0 (k.toUInt64 + 16 * i)
   b := Enc.paddd b 0 m
   b := Enc.rnds2 b 2 1
   if i >= 3 && i <= 14 then
@@ -260,7 +263,7 @@ def Enc.sha256Block (b0 : ByteArray) : ByteArray := Id.run do
   b := Enc.movdqa b 1 7
   b := Enc.palignr b 1 2 8   -- ABEF
   b := Enc.pblendw b 2 7 0xF0   -- CDGH
-  b := Enc.sseAt b 0xF3 0 0x6F 8 mask
+  b := Enc.sseAt b 0xF3 0 0x6F 8 mask.toUInt64
   let top := b.size
   b := Enc.movdqa (Enc.movdqa b 9 1) 10 2
   for i in [0:16] do

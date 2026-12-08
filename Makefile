@@ -1,7 +1,7 @@
 # lean-solana-client build.
 #
 # No C toolchain is involved: the compiler is the prebuilt bootstrap/leanc
-# (an 805 KB static binary: the compiler's Lean source in leanc/Leanc, compiled
+# (an 850 KB static binary: the compiler's Lean source in leanc/Leanc, compiled
 # by itself), and everything after that is leanc turning Lean into machine
 # code. `make verify-seed` checks that the seed reproduces itself from that
 # source; `make ddc` rebuilds it with the official Lean toolchain alone.
@@ -47,7 +47,11 @@ test: $(LEANC)
 # ---- the compiler's own source (leanc/Leanc) and the seed ----------------------
 
 LEANC_SRC := $(wildcard leanc/Leanc/*.lean leanc/native/*.lean) rt/Rt.lean
-SELF := -I rt -I leanc/native -I leanc
+# The compiler is held to the client's bar namespace by namespace: in these, every array index carries a
+# proof that Lean's kernel checks (lake build, make ddc) and every Nat operation is proven within 64 bits,
+# or no build of the compiler succeeds.
+KERNEL_NS := I64 Lin Enc Bytes Nats Names Live Lv Elf Prog Sc Ps
+SELF := $(foreach n,$(KERNEL_NS),--kernel Leanc.$(n).) -I rt -I leanc/native -I leanc
 
 build/leanc-self: $(SEED) $(LEANC_SRC)         # the checked-in compiler compiling its own source
 	@mkdir -p build

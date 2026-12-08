@@ -6,27 +6,38 @@ namespace Leanc
 -- ---------------------------------------------------------------- bytes and text
 /-- Byte `i`, or 0 outside the buffer. -/
 def Bytes.get0 (b : ByteArray) (i : Nat) : UInt64 :=
-  if i < b.size then b[i]!.toUInt64 else 0
+  if h : i < b.size then b[i].toUInt64 else 0
+
+@[simp] theorem Bytes.size_set (b : ByteArray) (i : Nat) (v : UInt8) (h : i < b.size) : (b.set i v h).size = b.size := by
+  cases b; simp [ByteArray.set, ByteArray.size]
 
 def Bytes.starts (s : ByteArray) (pre : ByteArray) : Bool := Id.run do
-  if s.size < pre.size then
+  if h : pre.size ≤ s.size then
+    for hi : i in [0:pre.size] do
+      have : i < pre.size := hi.upper
+      if s[i] != pre[i] then
+        return false
+    return true
+  else
     return false
-  for i in [0:pre.size] do
-    if s[i]! != pre[i]! then
-      return false
-  return true
+
+/-- Element `i`, or 0 outside the array. -/
+def Nats.get0 (a : Array Nat) (i : Nat) : Nat :=
+  if h : i < a.size then a[i] else 0
 
 /-- One past the last place of byte `c` in `s`, or 0 if there is none. -/
 def Bytes.rfind (s : ByteArray) (c : UInt8) : Nat := Id.run do
   let mut r := 0
-  for i in [0:s.size] do
-    if s[i]! == c then
+  for h : i in [0:s.size] do
+    have : i < s.size := h.upper
+    if s[i] == c then
       r := i + 1
   return r
 
 /-- `%u`: decimal. -/
-def Bytes.dec (b0 : ByteArray) (v : Nat) : ByteArray := Id.run do
-  let mut d := 1
+def Bytes.dec (b0 : ByteArray) (v0 : Nat) : ByteArray := Id.run do
+  let v := v0.toUInt64
+  let mut d : UInt64 := 1
   for _i in [0:19] do
     if v / d >= 10 then
       d := d * 10
@@ -134,26 +145,31 @@ def Names.hash (b : ByteArray) : UInt64 := Id.run do
   return h
 
 def Names.eqAt (nm : Names) (id : Nat) (b : ByteArray) : Bool := Id.run do
-  let lo := nm.offs[id]!
-  let hi := nm.offs[id + 1]!
-  if hi - lo != b.size then
-    return false
-  for i in [0:b.size] do
-    if nm.bytes[lo + i]! != b[i]! then
-      return false
-  return true
+  if h : id < nm.offs.size - 1 then
+    let lo := nm.offs[id]
+    let hi := nm.offs[id + 1]'(by omega)
+    if h2 : lo ≤ hi ∧ hi ≤ nm.bytes.size ∧ hi - lo = b.size then
+      for hj : i in [0:b.size] do
+        have : i < b.size := hj.upper
+        if nm.bytes[lo + i] != b[i] then
+          return false
+      return true
+  return false
 
 /-- The id of `b`, or 0 if it was never interned. Reads only. -/
 def Names.find (nm : Names) (b : ByteArray) : Nat := Id.run do
   let mask := nm.slots.size - 1
   let mut i := (Names.hash b).toNat % nm.slots.size
   for _k in [0:nm.slots.size] do
-    let v := nm.slots[i]!
-    if v == 0 then
+    if h : i < nm.slots.size then
+      let v := nm.slots[i]
+      if v == 0 then
+        return 0
+      if nm.eqAt (v - 1) b then
+        return v - 1
+      i := (i + 1) &&& mask
+    else
       return 0
-    if nm.eqAt (v - 1) b then
-      return v - 1
-    i := (i + 1) &&& mask
   return 0
 
 /-- A name that `find` did not find: the next id. -/
@@ -165,34 +181,39 @@ def Names.add (nm : Names) (b : ByteArray) : Names × Nat := Id.run do
     let n := 2 * slots.size
     let mut s2 : Array Nat := Array.replicate n 0
     for v in slots do
-      if v != 0 then
-        let lo := offs[v - 1]!
-        let hi := offs[v]!
+      if hv : v != 0 ∧ v < offs.size then
+        let lo := offs[v - 1]
+        let hi := offs[v]
         let mut h : UInt64 := 0xcbf29ce484222325
-        for j in [lo:hi] do
-          h := (h ^^^ bytes[j]!.toUInt64) * 0x100000001b3
+        if hb : hi ≤ bytes.size then
+          for hj : j in [lo:hi] do
+            have : j < hi := hj.upper
+            h := (h ^^^ bytes[j].toUInt64) * 0x100000001b3
         let mut i := h.toNat % n
         for _k in [0:n] do
-          if s2[i]! == 0 then
-            break
-          i := (i + 1) &&& (n - 1)
-        s2 := s2.set! i v
+          if hn : i < s2.size then
+            if s2[i] == 0 then
+              break
+            i := (i + 1) &&& (n - 1)
+        if hn : i < s2.size then
+          s2 := s2.set i v
     slots := s2
   let mut i := (Names.hash b).toNat % slots.size
   for _k in [0:slots.size] do
-    if slots[i]! == 0 then
-      break
-    i := (i + 1) &&& (slots.size - 1)
-  let stop := bytes.size + b.size   -- read before `bytes` is handed on: a later use would make the append a copy
-  return (⟨bytes ++ b, offs.push stop, slots.set! i (id + 1)⟩, id)
+    if hn : i < slots.size then
+      if slots[i] == 0 then
+        break
+      i := (i + 1) &&& (slots.size - 1)
+  let all := bytes ++ b
+  return (⟨all, offs.push all.size, if hn : i < slots.size then slots.set i (id + 1) else slots⟩, id)
 
 def Names.intern (nm : Names) (b : ByteArray) : Names × Nat :=
   let found := nm.find b
   if found != 0 then (nm, found) else nm.add b
 
 /-- The text of a name; of name 0, nothing. -/
-def Names.get (nm : Names) (id : Name) : ByteArray :=
-  nm.bytes.extract nm.offs[id]! nm.offs[id + 1]!
+def Names.get (nm : Names) (id : Nat) : ByteArray :=
+  if h : id < nm.offs.size - 1 then nm.bytes.extract (nm.offs[id]'(by omega)) (nm.offs[id + 1]'(by omega)) else ByteArray.empty
 
 /-- Interns the words of `s`, which one space separates. -/
 def Names.addWords (nm0 : Names) (s : ByteArray) : Names := Id.run do

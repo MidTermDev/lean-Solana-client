@@ -6,10 +6,15 @@ sources into executables.
 
 It is the compiler's Lean source (`../leanc/Leanc`, with the runtime
 `../rt/Rt.lean` and the host `../leanc/native`) compiled by itself: a
-805,295-byte static x86-64 Linux binary with no dynamic dependencies. Every
+850,351-byte static x86-64 Linux binary with no dynamic dependencies. Every
 build of the compiler uses one recipe, from the repository root:
 
-    COMPILER -I rt -I leanc/native -I leanc -o OUT leanc/native/LeancMain.lean
+    COMPILER --kernel Leanc.I64. --kernel Leanc.Lin. ... -I rt -I leanc/native -I leanc -o OUT leanc/native/LeancMain.lean
+
+with a `--kernel` for each namespace of `KERNEL_NS` in `../Makefile`: in those,
+every array index carries a proof that Lean's kernel checks and every Nat
+operation is proven within 64 bits, or the compiler does not build. The
+prefixes change no byte of the output.
 
 ## Trusting it
 

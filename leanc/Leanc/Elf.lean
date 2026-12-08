@@ -32,21 +32,24 @@ def Elf.image (code data : ByteArray) (nglobals : Nat) : ByteArray := Id.run do
 def Elf.map (g : Gen) (p : Prog) (emitted : ByteArray) : ByteArray := Id.run do
   let base : UInt64 := 0x401000
   let mut m := ByteArray.empty
-  for i in [0:p.work.size] do
-    if emitted[i]! != 0 then
-      let f := p.work[i]!
-      m := (Bytes.hex m (base + (g.labelPos[g.fnLabel[f]! - 1]! - 1).toUInt64)).push 32 ++ p.name p.funcs[f]!.name
+  for h : i in [0:p.work.size] do
+    have : i < p.work.size := h.upper
+    if Bytes.get0 emitted i != 0 then
+      let f := p.work[i]
+      let pos := Nats.get0 g.labelPos (Nats.get0 g.fnLabel f - 1)
+      m := (Bytes.hex m (base + (pos - 1).toUInt64)).push 32 ++ p.name (p.func f).name
       m := m.push 10
-  for i in [0:p.gwork.size] do
-    let l := g.globalLabel[p.globals[p.gwork[i]!]!.index]!
-    m := Bytes.dec (Bytes.hex m (base + (g.labelPos[l - 1]! - 1).toUInt64) ++ " (constant ".toUTF8) i
+  for h : i in [0:p.gwork.size] do
+    have : i < p.gwork.size := h.upper
+    let l := Nats.get0 g.globalLabel (p.glob p.gwork[i]).index
+    m := Bytes.dec (Bytes.hex m (base + (Nats.get0 g.labelPos (l - 1) - 1).toUInt64) ++ " (constant ".toUTF8) i
     m := m ++ ")\n".toUTF8
   return Bytes.hex m (base + g.code.size.toUInt64) ++ " (end)\n".toUTF8
 
 /-- A function marked @[inline] is emitted on its own only if a call to it remains somewhere. -/
 def Elf.isInline (p : Prog) (f : Nat) : Bool :=
-  let n := p.funcs[f]!.node
-  n != 0 && p.nodes[n]!.flag / 4 % 2 == 1
+  let n := (p.func f).node
+  n != 0 && (p.node n).flag / 4 % 2 == 1
 
 def Gen.program (p : Prog) (lv : LiveOut) (pr : ProveOut) (o : Options) (mainFn : Nat) : IO (ByteArray × ByteArray) := do
   let mut g := Gen.init p lv pr o
@@ -54,12 +57,12 @@ def Gen.program (p : Prog) (lv : LiveOut) (pr : ProveOut) (o : Options) (mainFn 
     let (q, l) := g.newLabel
     let ls := q.globalLabel
     g := { q with globalLabel := Array.empty }
-    g := { g with globalLabel := ls.set! p.globals[gl]!.index l }
+    g := { g with globalLabel := ls.set! (p.glob gl).index l }
   -- the entry point: the initial stack pointer (argc, argv, envp) for the runtime, main, exit_group
   g := (g.movRI R.rcx Gen.bssBase).movMR R.rcx 0 R.rsp
   let (q, ml) := g.fnLabelOf mainFn
   g := q.call ml
-  g := if p.tys[p.tyStrip p.funcs[mainFn]!.ret]!.kind == TK.unit then g.movRI R.rdi 0 else g.movRR R.rdi R.rax
+  g := if (p.ty (p.tyStrip (p.func mainFn).ret)).kind == TK.unit then g.movRI R.rdi 0 else g.movRR R.rdi R.rax
   g := ((g.movRI R.rax 231).b1 0x0F).b1 0x05
   let mut emitted := ByteArray.empty
   for _ in [0:p.work.size] do
@@ -68,11 +71,11 @@ def Gen.program (p : Prog) (lv : LiveOut) (pr : ProveOut) (o : Options) (mainFn 
     let f := p.work[i]!
     if !Elf.isInline p f then
       emitted := emitted.set! i 1
-      let fn := p.funcs[f]!
+      let fn := p.func f
       let (q, l) := g.fnLabelOf f
       g ← (q.place l).body p fn.body fn.vars lv.fnMoved[f]! fn.ptypes.size 0
   for gl in p.gwork do
-    let x := p.globals[gl]!
+    let x := p.glob gl
     let l := g.globalLabel[x.index]!
     g ← (g.place l).body p x.init x.vars lv.glMoved[gl]! 0 gl
   let mut again := true
@@ -84,7 +87,7 @@ def Gen.program (p : Prog) (lv : LiveOut) (pr : ProveOut) (o : Options) (mainFn 
       if emitted[i]! == 0 && l != 0 then
         emitted := emitted.set! i 1
         again := true
-        let fn := p.funcs[f]!
+        let fn := p.func f
         g ← (g.place l).body p fn.body fn.vars lv.fnMoved[f]! fn.ptypes.size 0
   let mut k := 0
   while k < g.dropQueue.size do   -- the queue grows while it is walked

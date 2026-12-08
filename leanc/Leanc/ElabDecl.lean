@@ -56,15 +56,15 @@ def Prog.addVar (p : Prog) (name : Name) (ty : Nat) (isMut : Bool) : Prog × Nat
   let id := p.vars.size
   (p.newVar name ty isMut, id)
 
-def Prog.isIo (p : Prog) (t : Nat) : Bool := p.tys[t]!.kind == TK.io
-def Prog.kindOf (p : Prog) (t : Nat) : TK := p.tys[p.tyStrip t]!.kind
-def Prog.exprTy (p : Prog) (e : Nat) : Nat := p.exprs[e]!.ty
+def Prog.isIo (p : Prog) (t : Nat) : Bool := (p.ty t).kind == TK.io
+def Prog.kindOf (p : Prog) (t : Nat) : TK := (p.ty (p.tyStrip t)).kind
+def Prog.exprTy (p : Prog) (e : Nat) : Nat := (p.expr e).ty
 /-- The kind of an expression's type, IO view taken off. -/
-def Prog.eKind (p : Prog) (e : Nat) : TK := p.kindOf p.exprs[e]!.ty
+def Prog.eKind (p : Prog) (e : Nat) : TK := p.kindOf (p.expr e).ty
 def Prog.is (p : Prog) (n : Name) (s : ByteArray) : Bool := p.names.eqAt n s
 
 def mkE (p : Prog) (kind : EK) (ty : Nat) (pos : Nat) : Expr :=
-  { noExpr with kind := kind, ty := ty, line := p.nodes[pos]!.line }
+  { noExpr with kind := kind, ty := ty, line := (p.node pos).line }
 
 def Prog.mkInt (p : Prog) (v : UInt64) (t : Nat) (pos : Nat) : Prog × Nat :=
   let bits := p.tyBits t
@@ -80,11 +80,11 @@ def Prog.mkOp (p : Prog) (op : Op) (t : Nat) (pos : Nat) (n : Nat) (a b c : Nat)
   p.addExpr { x with op := op, args := args }
 
 def Prog.mkLocal (p : Prog) (v : Nat) (pos : Nat) : Prog × Nat :=
-  let x := mkE p .loc p.vars[v]!.ty pos
+  let x := mkE p .loc (if h : v < p.vars.size then p.vars[v].ty else 0) pos
   p.addExpr { x with var := v }
 
 def Prog.mkLet (p : Prog) (v : Nat) (init body : Nat) (pos : Nat) : Prog × Nat :=
-  let x := mkE p .let_ p.exprs[body]!.ty pos
+  let x := mkE p .let_ (p.expr body).ty pos
   p.addExpr { x with var := v, a := init, b := body }
 
 /-- Puts a variable of the body in hand in scope. -/
@@ -133,7 +133,7 @@ def tryFull (p : Prog) (what : Nat) (full : ByteArray) : Ref :=
 /-- What `name` is, seen from declaration `ctx`: its namespaces innermost first, the name itself, then
 the namespaces opened, the last first. -/
 def resolveScoped (p : Prog) (name : ByteArray) (ctx : Nat) (what : Nat) : Ref := Id.run do
-  let d := p.nodes[ctx]!
+  let d := p.node ctx
   let nsName := p.name d.ns
   if ctx != 0 && nsName.size > 0 then
     let mut ns := nsName
@@ -172,35 +172,35 @@ def builtinType (p : Prog) (name : Name) : Nat :=
 mutual
 /-- The constructors of a declared type, its field types resolved, once. -/
 partial def resolveDecl (p0 : Prog) (td : Nat) : IO Prog := do
-  let d0 := p0.decls[td]!
+  let d0 := p0.decl td
   if d0.resolved || d0.resolving then
     return p0
   let mut p := p0.setDecl td { d0 with resolving := true }
-  let n := p.nodes[d0.node]!
+  let n := p.node d0.node
   let mut ctors : Array Ctor := Array.empty
   if n.kind == NK.structDecl then
     let mut fs : Array Field := Array.empty
     for f in n.list do
-      let (q, t) ← resolveType p p.nodes[f]!.ty d0.node false
+      let (q, t) ← resolveType p (p.node f).ty d0.node false
       p := q
-      fs := fs.push ⟨p.nodes[f]!.name, t, p.nodes[f]!.a⟩
+      fs := fs.push ⟨(p.node f).name, t, (p.node f).a⟩
     let (q, mk) := p.intern "mk".toUTF8
     p := q
     ctors := ctors.push ⟨mk, fs⟩
   else
     for c in [0:n.list.size] do
-      let cn := p.nodes[n.list[c]!]!
+      let cn := p.node n.list[c]!
       let mut fs : Array Field := Array.empty
       for f in cn.list do
-        let (q, t) ← resolveType p p.nodes[f]!.ty d0.node false
+        let (q, t) ← resolveType p (p.node f).ty d0.node false
         p := q
-        fs := fs.push ⟨p.nodes[f]!.name, t, 0⟩
-      ctors := ctors.push ⟨p.decls[td]!.ctors[c]!.name, fs⟩
-  return p.setDecl td { p.decls[td]! with ctors := ctors, resolved := true }
+        fs := fs.push ⟨(p.node f).name, t, 0⟩
+      ctors := ctors.push ⟨(p.decl td).ctors[c]!.name, fs⟩
+  return p.setDecl td { (p.decl td) with ctors := ctors, resolved := true }
 
 /-- The type a type expression names, seen from declaration `ctx`. -/
 partial def resolveType (p0 : Prog) (n : Nat) (ctx : Nat) (allowIo : Bool) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   if x.kind == NK.tyProd then
     -- order: the right side first
     let (p, b) ← resolveType p0 x.b ctx false
@@ -214,10 +214,10 @@ partial def resolveType (p0 : Prog) (n : Nat) (ctx : Nat) (allowIo : Bool) : IO 
   let r := resolveScoped p0 (p0.name x.name) ctx 0
   if r.kind != 0 then
     let p ← resolveDecl p0 r.id
-    return (p, p.decls[r.id]!.ty)
+    return (p, (p.decl r.id).ty)
   let al := resolveScoped p0 (p0.name x.name) ctx 1
   if al.kind != 0 then
-    let r ← resolveType p0 p0.nodes[al.id]!.ty al.id allowIo
+    let r ← resolveType p0 (p0.node al.id).ty al.id allowIo
     return r
   let t := builtinType p0 x.name
   if t == 0 then
@@ -226,7 +226,7 @@ partial def resolveType (p0 : Prog) (n : Nat) (ctx : Nat) (allowIo : Bool) : IO 
 
 /-- A type constructor applied to one type: Vector, Array, Option, IO. -/
 partial def resolveTypeApp (p0 : Prog) (n : Nat) (ctx : Nat) (allowIo : Bool) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let mut p := p0
   if p.is x.name "Vector".toUTF8 then
     -- a Vector is an array whose length the proofs know: at run time, just the array (of bytes: a ByteArray)
@@ -252,13 +252,13 @@ end
 /-- The type of a declaration, its constructors resolved. -/
 def declType (p0 : Prog) (td : Nat) : IO (Prog × Nat) := do
   let p ← resolveDecl p0 td
-  return (p, p.decls[td]!.ty)
+  return (p, (p.decl td).ty)
 
 /-- The namespace of a type's methods. -/
 def typeNs (p : Prog) (t0 : Nat) : ByteArray :=
   let t := p.tyStrip t0
-  match p.tys[t]!.kind with
-  | .struct_ | .ind | .enum => p.name p.decls[p.tys[t]!.decl]!.name
+  match (p.ty t).kind with
+  | .struct_ | .ind | .enum => p.name (p.decl ((p.ty t).decl)).name
   | .array => "Array".toUTF8
   | .option => "Option".toUTF8
   | .prod => "Prod".toUTF8
@@ -269,14 +269,14 @@ def tyEq (p : Prog) (a b : Nat) : Bool := p.tyStrip a == p.tyStrip b
 def checkType (p : Prog) (e : Nat) (expected : Nat) (pos : Nat) : IO Unit := do
   if expected == 0 || p.eKind e == TK.never then
     return
-  if !tyEq p p.exprs[e]!.ty expected then
+  if !tyEq p (p.expr e).ty expected then
     errorAt p pos ("type mismatch: expected ".toUTF8 ++ p.tyName (p.tyStrip expected) ++ ", got ".toUTF8 ++
-      p.tyName (p.tyStrip p.exprs[e]!.ty))
+      p.tyName (p.tyStrip (p.expr e).ty))
 
 -- ---------------------------------------------------------------- declarations
 /-- A structure or an inductive type. -/
 def addTypeDecl (p0 : Prog) (d : Nat) : IO Prog := do
-  let n := p0.nodes[d]!
+  let n := p0.node d
   if mapGet p0.declOf n.name != 0 then
     errorAt p0 d ("duplicate type '".toUTF8 ++ p0.name n.name ++ "'".toUTF8)
   let td := p0.decls.size
@@ -290,7 +290,7 @@ def addTypeDecl (p0 : Prog) (d : Nat) : IO Prog := do
   else
     let mut boxed := false
     for c in [0:n.list.size] do
-      let cn := p.nodes[n.list[c]!]!
+      let cn := p.node n.list[c]!
       ctors := ctors.push ⟨cn.name, Array.empty⟩
       if cn.list.size != 0 then
         boxed := true
@@ -303,8 +303,8 @@ def addTypeDecl (p0 : Prog) (d : Nat) : IO Prog := do
 
 /-- A function, or a constant (no parameters, not extern, not IO). -/
 def addDef (p : Prog) (d : Nat) : IO Prog := do
-  let n := p.nodes[d]!
-  let io := n.ty != 0 && p.nodes[n.ty]!.kind == NK.tyName && p.is p.nodes[n.ty]!.name "IO".toUTF8
+  let n := p.node d
+  let io := n.ty != 0 && (p.node n.ty).kind == NK.tyName && p.is (p.node n.ty).name "IO".toUTF8
   if n.list.size == 0 && n.ext == 0 && !io then
     if mapGet p.globalOf n.name != 0 then
       errorAt p d ("duplicate definition '".toUTF8 ++ p.name n.name ++ "'".toUTF8)
@@ -319,11 +319,11 @@ def addDef (p : Prog) (d : Nat) : IO Prog := do
 def addModule (p : Prog) (m : Module) : IO Prog := do
   let mut p := p
   for d in m.decls do
-    let k := p.nodes[d]!.kind
+    let k := (p.node d).kind
     if k == NK.structDecl || k == NK.indDecl then
       p ← addTypeDecl p d
     else if k == NK.alias then
-      p := p.putAlias p.nodes[d]!.name d
+      p := p.putAlias (p.node d).name d
     else if k == NK.def_ then
       p ← addDef p d
   return p
@@ -361,26 +361,26 @@ def intrinsicOf (s : ByteArray) : UInt64 :=
 
 /-- Parameter and result types of a function, once. -/
 def resolveSig (p0 : Prog) (f : Nat) : IO Prog := do
-  let f0 := p0.funcs[f]!
+  let f0 := p0.func f
   if f0.sigDone then
     return p0
   let mut p := p0.setFunc f { f0 with sigDone := true }
   let d := f0.node
   let mut ptypes : Array Nat := Array.empty
   let mut pnames : Array Name := Array.empty
-  for prm in p.nodes[d]!.list do
-    let (q, t) ← resolveType p p.nodes[prm]!.ty d false
+  for prm in (p.node d).list do
+    let (q, t) ← resolveType p (p.node prm).ty d false
     p := q
     ptypes := ptypes.push t
-    pnames := pnames.push p.nodes[prm]!.name
-  if p.nodes[d]!.ty == 0 then
+    pnames := pnames.push (p.node prm).name
+  if (p.node d).ty == 0 then
     errorAt p d ("'".toUTF8 ++ p.name f0.name ++ "' needs an explicit return type".toUTF8)
-  let (q, ret) ← resolveType p p.nodes[d]!.ty d true
+  let (q, ret) ← resolveType p (p.node d).ty d true
   p := q
   let intrin := if f0.ext != 0 then (intrinsicOf (p.name f0.ext)).toNat else 0
   if f0.ext != 0 && intrin == 0 then
     errorAt p d ("unknown extern \"".toUTF8 ++ p.name f0.ext ++ "\": leanc only links its own leanc_* intrinsics".toUTF8)
-  return p.setFunc f { p.funcs[f]! with ptypes := ptypes, pnames := pnames, ret := ret, intrin := intrin }
+  return p.setFunc f { (p.func f) with ptypes := ptypes, pnames := pnames, ret := ret, intrin := intrin }
 
 /-- The function of that name, or 0. -/
 def findFunc (p : Prog) (name : ByteArray) : Nat :=
@@ -388,10 +388,10 @@ def findFunc (p : Prog) (name : ByteArray) : Nat :=
 
 /-- Puts a function in the work queue, once (an intrinsic has no body to compile). -/
 def queue (p0 : Prog) (f : Nat) : IO Prog := do
-  if p0.funcs[f]!.queued then
+  if (p0.func f).queued then
     return p0
-  let p ← resolveSig (p0.setFunc f { p0.funcs[f]! with queued := true }) f
-  if p.funcs[f]!.intrin != 0 then
+  let p ← resolveSig (p0.setFunc f { (p0.func f) with queued := true }) f
+  if (p.func f).intrin != 0 then
     return p
   return p.pushWork f
 

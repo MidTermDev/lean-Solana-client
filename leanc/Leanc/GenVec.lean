@@ -7,13 +7,13 @@ namespace Leanc
 /-- The literal slot numbers of a vector operation (slot 0 the destination; eight, zeros after the last)
 and the highest slot. -/
 def Gen.vecSlots (p : Prog) (e : Nat) : IO (Array UInt64 × UInt64) := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let which := x.num2
   let n := x.args.size
   let scalar := which == V.set32   -- the last argument is a number computed at run time
   let mut slot := Array.replicate 8 (0 : UInt64)
   for i in [1:n - (if scalar then 1 else 0)] do
-    let a := p.exprs[x.argAt i]!
+    let a := p.expr (x.argAt i)
     if a.kind != EK.int then
       fatal (Bytes.dec "line ".toUTF8 x.line ++ ": the slots of a vector operation must be literal numbers".toUTF8)
     slot := slot.set! (i - 1) a.num

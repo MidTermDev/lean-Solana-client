@@ -25,7 +25,7 @@ def Gen.lineMsg (line : Nat) (msg : ByteArray) : ByteArray := Bytes.dec "line ".
 /-- A deferred operand, or a leaf of the tree, into rax: a literal, a string's object, a local (moved
 out of, or its count raised, when it is a pointer taken as owned), or a borrowed path. -/
 def Gen.leaf (g0 : Gen) (p : Prog) (a : Nat) (m : UInt8) : IO Gen := do
-  let x := p.exprs[a]!
+  let x := p.expr a
   if x.kind == EK.int then
     return g0.movRI R.rax x.num
   else if x.kind == EK.str then
@@ -56,17 +56,17 @@ def Gen.storeLe (g0 : Gen) (w : UInt64) : Gen :=
 
 /-- `(x >>> c) ||| (x <<< (w - c))` of one local: the `>>>` operand, or 0. Known fault: no test of Nat. -/
 def Gen.rotOf (p : Prog) (x : Expr) (bits : Nat) : Nat :=
-  let a := p.exprs[x.argAt 0]!
-  let b := p.exprs[x.argAt 1]!
+  let a := p.expr (x.argAt 0)
+  let b := p.expr (x.argAt 1)
   if !((x.op == Op.or || x.op == Op.xor) && (bits == 32 || bits == 64) && a.kind == EK.op && b.kind == EK.op) then 0
   else
     let rid := if a.op == Op.shr then x.argAt 0 else x.argAt 1
-    let r := p.exprs[rid]!
-    let l := p.exprs[if a.op == Op.shr then x.argAt 1 else x.argAt 0]!
-    let rc := p.exprs[r.argAt 1]!
-    let lc := p.exprs[l.argAt 1]!
-    let rv := p.exprs[r.argAt 0]!
-    let lv := p.exprs[l.argAt 0]!
+    let r := p.expr rid
+    let l := p.expr (if a.op == Op.shr then x.argAt 1 else x.argAt 0)
+    let rc := p.expr (r.argAt 1)
+    let lc := p.expr (l.argAt 1)
+    let rv := p.expr (r.argAt 0)
+    let lv := p.expr (l.argAt 0)
     if r.op == Op.shr && l.op == Op.shl && rc.kind == EK.int && lc.kind == EK.int && rv.kind == EK.loc
         && lv.kind == EK.loc && rv.var == lv.var && rc.num > 0 && rc.num < bits.toUInt64
         && rc.num + lc.num == bits.toUInt64 then rid else 0
@@ -143,7 +143,7 @@ def Gen.patLoad (g0 : Gen) (root : Nat) (path : Array UInt64) (reg : UInt64) : G
   return g
 
 partial def Gen.patTest (g0 : Gen) (p : Prog) (q : Nat) (root : Nat) (path : Array UInt64) (fail : Nat) : Gen := Id.run do
-  let pt := p.pats[q]!
+  let pt := p.pat q
   if pt.kind == PK.int then
     let g := g0.patLoad root path R.rax
     let g := if pt.num <= 0x7fffffff then g.aluRI ALU.cmp R.rax pt.num else (g.movRI R.rcx pt.num).aluRR ALU.cmp R.rax R.rcx
@@ -159,7 +159,7 @@ partial def Gen.patTest (g0 : Gen) (p : Prog) (q : Nat) (root : Nat) (path : Arr
     return g0
 
 partial def Gen.patBind (g0 : Gen) (p : Prog) (q : Nat) (root : Nat) (path : Array UInt64) : IO Gen := do
-  let pt := p.pats[q]!
+  let pt := p.pat q
   if pt.kind == PK.var then
     let g := (g0.bindSlot pt.var).patLoad root path R.rax
     let g := if p.tyIsPtr pt.ty then g.incMem R.rax else g
@@ -175,11 +175,11 @@ partial def Gen.patBind (g0 : Gen) (p : Prog) (q : Nat) (root : Nat) (path : Arr
 /-- A constructor pattern whose fields are all bound directly can take the fields out of a uniquely
 referenced scrutinee instead of copying them. -/
 def Gen.patCanSteal (p : Prog) (q : Nat) : Bool := Id.run do
-  let pt := p.pats[q]!
+  let pt := p.pat q
   if pt.kind != PK.ctor || pt.sub.size == 0 then
     return false
   for s in pt.sub do
-    let x := p.pats[s]!
+    let x := p.pat s
     if !(x.kind == PK.var || (x.kind == PK.wild && !p.tyIsPtr x.ty)) then
       return false
   return true
@@ -188,7 +188,7 @@ def Gen.patCanSteal (p : Prog) (q : Nat) : Bool := Id.run do
 scrutinee is marked moved here, while code is generated (order: releases emitted before see it
 unmarked). -/
 def Gen.steal (g0 : Gen) (p : Prog) (q : Nat) (root : Nat) : IO Gen := do
-  let pt := p.pats[q]!
+  let pt := p.pat q
   let mv := g0.moved
   let g := { g0 with moved := ByteArray.empty }
   let g := { g with moved := mv.set! root 1 }
@@ -198,14 +198,14 @@ def Gen.steal (g0 : Gen) (p : Prog) (q : Nat) (root : Nat) : IO Gen := do
   let (g, bound) := g.newLabel
   let mut h := g.jcc CC.ne shared
   for k in [0:pt.sub.size] do
-    let s := p.pats[pt.sub[k]!]!
+    let s := p.pat pt.sub[k]!
     if s.kind == PK.var then
       h := ((h.bindSlot s.var).movRM R.rcx R.rax (16 + 8 * k).toUInt64).storeVar s.var R.rcx
   h := (h.pushImm (16 + 8 * pt.sub.size).toUInt64).pushR R.rax
   let (q2, l) ← h.rtLabel p "Rt.free".toUTF8
   h := ((((q2.call l).aluRI ALU.add R.rsp 16).storeImm R.rbp d 0).jmp bound).place shared
   for k in [0:pt.sub.size] do
-    let s := p.pats[pt.sub[k]!]!
+    let s := p.pat pt.sub[k]!
     if s.kind == PK.var then
       h := h.movRM R.rcx R.rax (16 + 8 * k).toUInt64
       if p.tyIsPtr s.ty then
@@ -213,7 +213,7 @@ def Gen.steal (g0 : Gen) (p : Prog) (q : Nat) (root : Nat) : IO Gen := do
       h := h.storeVar s.var R.rcx
   h := h.place bound
   for k in [0:pt.sub.size] do
-    let s := p.pats[pt.sub[k]!]!
+    let s := p.pat pt.sub[k]!
     if s.kind == PK.var then
       h ← h.scopePush p s.var
   return h
@@ -235,7 +235,7 @@ mutual
 
 /-- a in rax, b in rcx. -/
 partial def Gen.two (g0 : Gen) (p : Prog) (a b : Nat) : IO Gen := do
-  let y := p.exprs[b]!
+  let y := p.expr b
   let g ← g0.gen p a
   if Gen.isSimple p b then
     return if y.kind == EK.int then g.movRI R.rcx y.num else g.loadVar R.rcx y.var
@@ -262,7 +262,7 @@ partial def Gen.aluOperands (g0 : Gen) (p : Prog) (op : UInt64) (a b : Nat) : IO
 
 /-- Jumps to `l` when `e` evaluates to `wh`; falls through otherwise. -/
 partial def Gen.branch (g0 : Gen) (p : Prog) (e : Nat) (l : Nat) (wh : Bool) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let isBool := x.kind == EK.ite && p.tyStrip x.ty == T.bool
   if x.kind == EK.op && x.op.isCmp then
     let g ← g0.aluTwo p ALU.cmp (x.argAt 0) (x.argAt 1)
@@ -272,7 +272,7 @@ partial def Gen.branch (g0 : Gen) (p : Prog) (e : Nat) (l : Nat) (wh : Bool) : I
     g0.branch p (x.argAt 0) l (!wh)
   else if x.kind == EK.int then
     return if (x.num != 0) == wh then g0.jmp l else g0
-  else if isBool && p.exprs[x.c]!.kind == EK.int && p.exprs[x.c]!.num == 0 then   -- a && b
+  else if isBool && (p.expr x.c).kind == EK.int && (p.expr x.c).num == 0 then   -- a && b
     if !wh then
       let g ← g0.branch p x.a l false
       g.branch p x.b l false
@@ -281,7 +281,7 @@ partial def Gen.branch (g0 : Gen) (p : Prog) (e : Nat) (l : Nat) (wh : Bool) : I
       let g ← g.branch p x.a skip false
       let g ← g.branch p x.b l true
       return g.place skip
-  else if isBool && p.exprs[x.b]!.kind == EK.int && p.exprs[x.b]!.num == 1 then   -- a || b
+  else if isBool && (p.expr x.b).kind == EK.int && (p.expr x.b).num == 1 then   -- a || b
     if wh then
       let g ← g0.branch p x.a l true
       g.branch p x.c l true
@@ -310,10 +310,10 @@ partial def Gen.operands (g0 : Gen) (p : Prog) (args : Array Nat) (modes : ByteA
     else
       g ← g.gen p a
       g := g.movMR R.rsp (8 * i).toUInt64 R.rax
-      temps := temps.push (if m == 98 && p.tyIsPtr p.exprs[a]!.ty then 1 else 0)
+      temps := temps.push (if m == 98 && p.tyIsPtr (p.expr a).ty then 1 else 0)
   for i in [0:n] do
     let a := args[i]!
-    let x := p.exprs[a]!
+    let x := p.expr a
     let m := (Bytes.get0 modes i).toUInt8
     if Live.operandDeferred p a m then
       if x.kind == EK.int && x.num <= 0x7fffffff then
@@ -346,16 +346,16 @@ partial def Gen.borrowIdx (g0 : Gen) (p : Prog) (obj idx : Nat) : IO (Gen × Boo
 -- ---------------------------------------------------------------- arithmetic
 
 partial def Gen.arith (g0 : Gen) (p : Prog) (e : Nat) : IO Gen :=
-  match p.exprs[e]!.op with
+  match (p.expr e).op with
   | .add | .and | .or | .xor => g0.arithAlu p e
   | .sub => g0.arithSub p e
   | .mul => g0.arithMul p e
   | .div | .mod => g0.arithDiv p e
   | .shl | .shr => g0.arithShift p e
-  | _ => g0.bad (Bytes.dec "internal: gen_arith op ".toUTF8 (Op.code p.exprs[e]!.op))
+  | _ => g0.bad (Bytes.dec "internal: gen_arith op ".toUTF8 (Op.code (p.expr e).op))
 
 partial def Gen.arithAlu (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let a := x.argAt 0
   let b := x.argAt 1
   let t := p.tyStrip x.ty
@@ -363,40 +363,40 @@ partial def Gen.arithAlu (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   let alu := if x.op == Op.add then ALU.add else if x.op == Op.and then ALU.and else if x.op == Op.or then ALU.or else ALU.xor
   let rid := Gen.rotOf p x bits
   if rid != 0 then   -- a single rotate instruction
-    let r := p.exprs[rid]!
-    let g := g0.loadVar R.rax p.exprs[r.argAt 0]!.var
-    return (g.insRR (Gen.flag (bits == 64)) 0xC1 Enc.no 1 R.rax).b1 p.exprs[r.argAt 1]!.num   -- ror
+    let r := p.expr rid
+    let g := g0.loadVar R.rax (p.expr (r.argAt 0)).var
+    return (g.insRR (Gen.flag (bits == 64)) 0xC1 Enc.no 1 R.rax).b1 (p.expr (r.argAt 1)).num   -- ror
   else
     let g ← g0.aluOperands p alu a b
     if x.op != Op.add then
       return g
-    else if p.tys[t]!.kind == TK.nat then
+    else if (p.ty t).kind == TK.nat then
       g.checkIf p e CC.b Pn.natOverflow
     else
       g.truncate R.rax bits.toUInt64
 
 partial def Gen.arithSub (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let t := p.tyStrip x.ty
   let g ← g0.aluTwo p ALU.sub (x.argAt 0) (x.argAt 1)
-  if p.tys[t]!.kind == TK.nat then   -- truncated subtraction: a - b = 0 when b > a
+  if (p.ty t).kind == TK.nat then   -- truncated subtraction: a - b = 0 when b > a
     return (g.movRI R.rcx 0).cmov CC.b R.rax R.rcx
   else
     g.truncate R.rax (p.tyBits t).toUInt64
 
 partial def Gen.arithMul (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let t := p.tyStrip x.ty
   let g ← g0.two p (x.argAt 0) (x.argAt 1)
-  if p.tys[t]!.kind == TK.nat then
+  if (p.ty t).kind == TK.nat then
     (g.insRR 1 0xF7 Enc.no 4 R.rcx).checkIf p e CC.b Pn.natOverflow   -- mul rcx
   else
     (g.insRR 1 0x0F 0xAF R.rax R.rcx).truncate R.rax (p.tyBits t).toUInt64   -- imul rax, rcx
 
 /-- Lean: x / 0 = 0 and x % 0 = x. -/
 partial def Gen.arithDiv (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
-  let y := p.exprs[x.argAt 1]!
+  let x := p.expr e
+  let y := p.expr (x.argAt 1)
   let k := Gen.log2 y.num
   if y.kind == EK.int && k != 0 then
     let g ← g0.gen p (x.argAt 0)
@@ -424,10 +424,10 @@ partial def Gen.arithDiv (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
       g.patch8 zr
 
 partial def Gen.arithShift (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
-  let y := p.exprs[x.argAt 1]!
+  let x := p.expr e
+  let y := p.expr (x.argAt 1)
   let t := p.tyStrip x.ty
-  let nat := p.tys[t]!.kind == TK.nat
+  let nat := (p.ty t).kind == TK.nat
   let bits := (p.tyBits t).toUInt64
   let kind : UInt64 := if x.op == Op.shl then 4 else 5
   let shl := x.op == Op.shl
@@ -463,7 +463,7 @@ partial def Gen.arithShift (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
 -- ---------------------------------------------------------------- intrinsics
 
 partial def Gen.intrin (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let which := x.num2
   if which == IN.ptr then
     -- the address of a heap object, meaningful while a variable keeps the object alive
@@ -480,13 +480,13 @@ partial def Gen.intrin (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
 -- ---------------------------------------------------------------- operations
 
 partial def Gen.op (g0 : Gen) (p : Prog) (e : Nat) : IO Gen :=
-  match p.exprs[e]!.op with
+  match (p.expr e).op with
   | .add | .sub | .mul | .div | .mod | .and | .or | .xor | .shl | .shr => g0.arith p e
   | .not => g0.opNot p e
   | .eq | .ne | .lt | .le | .gt | .ge => g0.opCmp p e
   | .lnot => g0.opLnot p e
   | .conv => g0.opConv p e
-  | .cast | .hot => g0.gen p (p.exprs[e]!.argAt 0)
+  | .cast | .hot => g0.gen p ((p.expr e).argAt 0)
   | .arrGet | .baGet => g0.opGet p e
   | .arrSize | .baSize | .tag => g0.opSize p e
   | .optGet => g0.opOptGet p e
@@ -503,31 +503,31 @@ partial def Gen.op (g0 : Gen) (p : Prog) (e : Nat) : IO Gen :=
   | .vec => g0.opVec p e
   | .rtcall => g0.opRtcall p e
   | .intrin => g0.intrin p e
-  | _ => g0.bad (Bytes.dec "internal: gen_op ".toUTF8 (Op.code p.exprs[e]!.op))
+  | _ => g0.bad (Bytes.dec "internal: gen_op ".toUTF8 (Op.code (p.expr e).op))
 
 partial def Gen.opNot (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let g ← g0.gen p (x.argAt 0)
   (g.insRR 1 0xF7 Enc.no 2 R.rax).truncate R.rax (p.tyBits x.ty).toUInt64
 
 partial def Gen.opCmp (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let g ← g0.aluTwo p ALU.cmp (x.argAt 0) (x.argAt 1)
   return g.setccMovzx (Gen.cmpCC x.op)
 
 partial def Gen.opLnot (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let g ← g0.gen p (p.exprs[e]!.argAt 0)
+  let g ← g0.gen p ((p.expr e).argAt 0)
   return g.aluRI ALU.xor R.rax 1
 
 partial def Gen.opConv (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let g ← g0.gen p (x.argAt 0)
-  let src := p.tyBits p.exprs[x.argAt 0]!.ty
+  let src := p.tyBits (p.expr (x.argAt 0)).ty
   let dst := p.tyBits x.ty
   if dst < src then g.truncate R.rax dst.toUInt64 else return g
 
 partial def Gen.opGet (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let (g, temp) ← g0.borrowIdx p (x.argAt 0) (x.argAt 1)
   -- the one place where a proven check loses its compare too
   let unproven := Bytes.get0 g.safe e != 1 && Bytes.get0 g.kern e == 0
@@ -535,26 +535,26 @@ partial def Gen.opGet (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   let g ← g.checkIf p e CC.ae Pn.bounds
   let g := if x.op == Op.baGet then g.insIdx 0 0x0F 0xB6 R.rax R.rcx R.rax 0 else g.insIdx 1 0x8B Enc.no R.rax R.rcx R.rax 3
   let g := if x.op != Op.baGet && p.tyIsPtr x.ty then g.incMem R.rax else g
-  if temp then g.release p R.rcx p.exprs[x.argAt 0]!.ty true else return g
+  if temp then g.release p R.rcx (p.expr (x.argAt 0)).ty true else return g
 
 partial def Gen.opSize (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let (g, temp) ← g0.borrowIdx p (x.argAt 0) 0
   let g := g.movRM R.rax R.rcx 8
-  if temp then g.release p R.rcx p.exprs[x.argAt 0]!.ty true else return g
+  if temp then g.release p R.rcx (p.expr (x.argAt 0)).ty true else return g
 
 partial def Gen.opOptGet (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let (g, temp) ← g0.borrowIdx p (x.argAt 0) 0
   let g ← (g.cmpMemImm8 R.rcx 8 0).checkIf p e CC.e Pn.option
   let g := g.movRM R.rax R.rcx 16
   let g := if p.tyIsPtr x.ty then g.incMem R.rax else g
-  if temp then g.release p R.rcx p.exprs[x.argAt 0]!.ty true else return g
+  if temp then g.release p R.rcx (p.expr (x.argAt 0)).ty true else return g
 
 partial def Gen.opSet (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let ba := x.op == Op.baSet
-  let et := if ba then T.u8 else p.tys[p.tyStrip x.ty]!.elem
+  let et := if ba then T.u8 else (p.ty (p.tyStrip x.ty)).elem
   let ptrEt := p.tyIsPtr et
   let (g, _temps) ← g0.operands p x.args (Live.opModes p e)   -- [rsp] array, [rsp+8] index, [rsp+16] value
   let g ← (g.movRM R.rax R.rsp 0).unique p ba ptrEt
@@ -567,9 +567,9 @@ partial def Gen.opSet (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   if !ba && ptrEt then g.release p R.rsi et true else return g
 
 partial def Gen.opPush (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let ba := x.op == Op.baPush
-  let et := if ba then T.u8 else p.tys[p.tyStrip x.ty]!.elem
+  let et := if ba then T.u8 else (p.ty (p.tyStrip x.ty)).elem
   let g := g0.aluRI ALU.sub R.rsp 8   -- a third slot for the flag of the slow path
   let (g, _temps) ← g.operands p x.args (Live.opModes p e)   -- [rsp] array, [rsp+8] value
   let g := (((g.storeImm R.rsp 16 (Gen.flag (p.tyIsPtr et))).movRM R.rax R.rsp 0).cmpMemImm8 R.rax 0 1).jcc8 CC.ne
@@ -587,8 +587,8 @@ partial def Gen.opPush (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   return g.aluRI ALU.add R.rsp 24
 
 partial def Gen.opPop (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
-  let et := p.tys[p.tyStrip x.ty]!.elem
+  let x := p.expr e
+  let et := (p.ty (p.tyStrip x.ty)).elem
   let g ← g0.gen p (x.argAt 0)
   let g ← g.unique p false (p.tyIsPtr et)
   let g := ((g.movRM R.rdx R.rax 8).testRR R.rdx R.rdx).jcc8 CC.e
@@ -598,8 +598,8 @@ partial def Gen.opPop (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   g.patch8 empty
 
 partial def Gen.opReplicate (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
-  let et := p.tys[p.tyStrip x.ty]!.elem
+  let x := p.expr e
+  let et := (p.ty (p.tyStrip x.ty)).elem
   let g := g0.aluRI ALU.sub R.rsp 8
   let (g, temps) ← g.operands p x.args (Live.opModes p e)
   let g := g.storeImm R.rsp 16 (Gen.flag (p.tyIsPtr et))
@@ -608,13 +608,13 @@ partial def Gen.opReplicate (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   return g.aluRI ALU.add R.rsp 24
 
 partial def Gen.opEmpty (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let g ← g0.gen p (p.exprs[e]!.argAt 0)
+  let g ← g0.gen p ((p.expr e).argAt 0)
   let (g, l) ← (g.pushR R.rax).rtLabel p "Rt.arrNew".toUTF8
   return (g.call l).popR R.rcx
 
 /-- The message is evaluated as owned although liveness reads it borrowed: the call does not return. -/
 partial def Gen.opPanic (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let g ← g0.gen p (x.argAt 0)
   let g := (g.pushImm x.line.toUInt64).pushR R.rax
   let (g, l) := g.fnLabelOf x.fn
@@ -622,7 +622,7 @@ partial def Gen.opPanic (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
 
 /-- rcx = the array, rax = the index; in range: one load. Otherwise the runtime reads what bytes there are. -/
 partial def Gen.opBaLe (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let w := x.num2
   let (g, temp) ← g0.borrowIdx p (x.argAt 0) (x.argAt 1)
   let g := ((g.movRM R.rdx R.rcx 8).aluRI ALU.sub R.rdx w).jcc8 CC.b
@@ -639,10 +639,10 @@ partial def Gen.opBaLe (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   let g := (((g.pushR R.rcx).pushImm w).pushR R.rax).pushR R.rcx
   let (g, l) ← g.rtLabel p "Rt.baLe".toUTF8
   let g ← (((g.call l).aluRI ALU.add R.rsp 24).popR R.rcx).patch8 done
-  if temp then g.release p R.rcx p.exprs[x.argAt 0]!.ty true else return g
+  if temp then g.release p R.rcx (p.expr (x.argAt 0)).ty true else return g
 
 partial def Gen.opPutLe (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let w := x.num2
   let (g, _temps) ← g0.operands p x.args (Live.opModes p e)   -- [rsp] array, [rsp+8] index, [rsp+16] value
   let g ← (g.movRM R.rax R.rsp 0).unique p true false
@@ -650,13 +650,13 @@ partial def Gen.opPutLe (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   return ((g.movRM R.rcx R.rsp 16).storeLe w).aluRI ALU.add R.rsp 24
 
 partial def Gen.opMulHi (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let g ← g0.two p (x.argAt 0) (x.argAt 1)
   return (g.insRR 1 0xF7 Enc.no 4 R.rcx).movRR R.rax R.rdx   -- mul rcx: rdx:rax = rax * rcx
 
 /-- d = a (op) b on 64-byte slots of a byte array, in place (the instructions: GenVec.lean). -/
 partial def Gen.opVec (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let (slots, top) ← Gen.vecSlots p e
   let scalar := x.num2 == V.set32   -- the last argument is a number computed at run time: first
   let g ← if scalar then g0.gen p (x.argAt 2) else pure g0
@@ -668,7 +668,7 @@ partial def Gen.opVec (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   g.vecOps x.num2 slots
 
 partial def Gen.opRtcall (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let (g, temps) ← g0.operands p x.args (Live.opModes p e)
   let (g, l) := g.fnLabelOf x.fn
   let g ← (g.call l).releaseTemps p x.args temps
@@ -678,7 +678,7 @@ partial def Gen.opRtcall (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
 
 /-- Every arm's tests first, then its bindings, its body, the release of what it bound. -/
 partial def Gen.genMatch (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let (g1, fin) := g0.newLabel
   let value := Gen.hasValue p x.ty
   let mut g := g1
@@ -687,9 +687,9 @@ partial def Gen.genMatch (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
     g := q
     let depth := g.scope.size
     for i in [0:arm.pats.size] do
-      g := g.patTest p arm.pats[i]! p.exprs[x.args[i]!]!.var Array.empty next
+      g := g.patTest p arm.pats[i]! (p.expr x.args[i]!).var Array.empty next
     for i in [0:arm.pats.size] do
-      g ← g.armBind p arm.pats[i]! p.exprs[x.args[i]!]!.var
+      g ← g.armBind p arm.pats[i]! (p.expr x.args[i]!).var
     g ← g.gen p arm.body
     g ← g.scopePopTo p depth value
     g := (g.jmp fin).place next   -- also after the last arm, and after a body that never returns
@@ -699,7 +699,7 @@ partial def Gen.genMatch (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
 -- ---------------------------------------------------------------- expressions
 
 partial def Gen.gen (g0 : Gen) (p : Prog) (e : Nat) : IO Gen :=
-  match p.exprs[e]!.kind with
+  match (p.expr e).kind with
   | .int | .str | .loc => g0.leaf p e 111
   | .unit => pure g0
   | .glob => g0.genGlobal p e
@@ -719,16 +719,16 @@ partial def Gen.gen (g0 : Gen) (p : Prog) (e : Nat) : IO Gen :=
   | .ret => g0.genReturn p e
   | .block => g0.genBlock p e
   | .mtch => g0.genMatch p e
-  | _ => g0.bad (Bytes.dec "internal: gen: unknown node ".toUTF8 (EK.code p.exprs[e]!.kind))
+  | _ => g0.bad (Bytes.dec "internal: gen: unknown node ".toUTF8 (EK.code (p.expr e).kind))
 
 partial def Gen.genGlobal (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let g ← g0.globalReady p x.glob
   let g := g.movRM R.rax R.rcx 8
   return if p.tyIsPtr x.ty then g.incMem R.rax else g
 
 partial def Gen.genCall (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let n := x.args.size
   if n > 60 then
     fatal (Gen.lineMsg x.line ": too many arguments".toUTF8)
@@ -738,7 +738,7 @@ partial def Gen.genCall (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   return if n != 0 then g.aluRI ALU.add R.rsp (8 * n).toUInt64 else g
 
 partial def Gen.genCtor (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let n := x.args.size
   if n == 0 then
     let (g, a) ← g0.tagAt x.num
@@ -755,7 +755,7 @@ partial def Gen.genCtor (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
 /-- A long literal is filled in place, in the order the operand contract prescribes: compound elements
 first, then plain ones. -/
 partial def Gen.arrLitLong (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let n := x.args.size
   let (g1, l) ← (g0.pushImm n.toUInt64).rtLabel p "Rt.arrNew".toUTF8
   let mut g := (((g1.call l).popR R.rcx).storeImm R.rax 8 n.toUInt64).pushR R.rax
@@ -768,7 +768,7 @@ partial def Gen.arrLitLong (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   return g.popR R.rax
 
 partial def Gen.genArrLit (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let n := x.args.size
   if n > 60 then
     g0.arrLitLong p e
@@ -781,7 +781,7 @@ partial def Gen.genArrLit (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
     return if n != 0 then g.aluRI ALU.add R.rsp (8 * n).toUInt64 else g
 
 partial def Gen.genProj (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let off := 16 + 8 * x.num
   if Live.isPath p x.a then
     let g ← g0.path p x.a R.rax
@@ -791,11 +791,11 @@ partial def Gen.genProj (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
     let g ← g0.gen p x.a
     let g := (g.movRR R.rcx R.rax).movRM R.rax R.rcx off
     let g := if p.tyIsPtr x.ty then g.incMem R.rax else g
-    g.release p R.rcx p.exprs[x.a]!.ty true
+    g.release p R.rcx (p.expr x.a).ty true
 
 /-- `{ base with f1 := v1, ... }`: the values, then the base, into the area; a shared base is copied. -/
 partial def Gen.genUpdate (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let n := x.args.size
   let t := p.tyStrip x.ty
   let nf := p.tyCtorNfields t 0
@@ -814,23 +814,23 @@ partial def Gen.genUpdate (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   for i in [0:n] do
     let off := (16 + 8 * x.fields[i]!).toUInt64
     h := h.movRM R.rcx R.rsp (8 * i).toUInt64
-    if p.tyIsPtr p.exprs[x.args[i]!]!.ty then   -- keep the old value for release
+    if p.tyIsPtr (p.expr x.args[i]!).ty then   -- keep the old value for release
       h := (h.movRM R.rdx R.rax off).movMR R.rsp (8 * i).toUInt64 R.rdx
     h := h.movMR R.rax off R.rcx
   for i in [0:n] do
-    let at_ := p.exprs[x.args[i]!]!.ty
+    let at_ := (p.expr x.args[i]!).ty
     if p.tyIsPtr at_ then
       h := h.movRM R.rcx R.rsp (8 * i).toUInt64
       h ← h.release p R.rcx at_ false
   return (h.movRM R.rax R.rsp (8 * n).toUInt64).aluRI ALU.add R.rsp (8 * (n + 1)).toUInt64
 
 partial def Gen.genIf (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let (g, els) := g0.newLabel
   let (g, fin) := g.newLabel
   let g ← g.branch p x.a els false
   let g ← g.gen p x.b
-  if p.exprs[x.c]!.kind == EK.unit then
+  if (p.expr x.c).kind == EK.unit then
     return g.place els
   else
     let g ← ((g.jmp fin).place els).gen p x.c
@@ -838,7 +838,7 @@ partial def Gen.genIf (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
 
 /-- The slot is taken after the initialiser: slots are numbered in order of completion. -/
 partial def Gen.genLet (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let g ← g0.gen p x.a
   let g := (g.bindSlot x.var).storeVar x.var R.rax
   let depth := g.scope.size
@@ -847,20 +847,20 @@ partial def Gen.genLet (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   g.scopePopTo p depth (Gen.hasValue p x.ty)
 
 partial def Gen.genSeq (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let n := x.args.size
   let mut g := g0
   for i in [0:n] do
     let a := x.args[i]!
     g ← g.gen p a
-    let t := p.exprs[a]!.ty
+    let t := (p.expr a).ty
     if i + 1 < n && p.tyIsPtr t then
       g ← g.release p R.rax t false
   return g
 
 /-- The value in rcx, the index in rdx. -/
 partial def Gen.valIdx (g0 : Gen) (p : Prog) (idx v : Nat) : IO Gen := do
-  let y := p.exprs[idx]!
+  let y := p.expr idx
   if Gen.isSimple p idx then
     let g ← g0.gen p v
     let g := g.movRR R.rcx R.rax
@@ -873,9 +873,9 @@ partial def Gen.valIdx (g0 : Gen) (p : Prog) (idx v : Nat) : IO Gen := do
 /-- `x := x.set! i v` (or a wider store) with this the last use of the old x: if nobody else holds the
 array, the element is stored where it is and x is not touched. -/
 partial def Gen.assignInPlace (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let ue := x.a
-  let u := p.exprs[ue]!
+  let u := p.expr ue
   let ba := u.op != Op.arrSet
   let w : UInt64 := if u.op == Op.baPutLe then u.num2 else if u.op == Op.baSet then 1 else 8
   let g ← g0.valIdx p (u.argAt 1) (u.argAt 2)
@@ -893,12 +893,12 @@ partial def Gen.assignInPlace (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   else return g.storeLe w
 
 partial def Gen.genAssign (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
-  let u := p.exprs[x.a]!
-  let a0 := p.exprs[u.argAt 0]!
+  let x := p.expr e
+  let u := p.expr x.a
+  let a0 := p.expr (u.argAt 0)
   if u.kind == EK.op && (u.op == Op.arrSet || u.op == Op.baSet || u.op == Op.baPutLe) && a0.kind == EK.loc
       && a0.var == x.var && Bytes.get0 g0.move (u.argAt 0) != 0
-      && !(u.op == Op.arrSet && p.tyIsPtr p.tys[p.tyStrip u.ty]!.elem) then
+      && !(u.op == Op.arrSet && p.tyIsPtr (p.ty (p.tyStrip u.ty)).elem) then
     g0.assignInPlace p e
   else
     let g ← g0.gen p x.a
@@ -915,7 +915,7 @@ partial def Gen.genAssign (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
       return g.storeVar x.var R.rax
 
 partial def Gen.genLoop (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let (g, brk) := g0.newLabel
   let (g, cont) := g.newLabel
   let depth := g.scope.size
@@ -941,10 +941,10 @@ partial def Gen.genJump (g0 : Gen) (p : Prog) (brk : Bool) : IO Gen := do
 
 /-- The block left is the innermost one being generated; its label and depth by id. -/
 partial def Gen.genReturn (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   let g ← g0.gen p x.a
   let depth := g.blkDepth[x.block]!
-  let g ← g.cleanupTo p depth (Gen.hasValue p p.exprs[x.block]!.ty)
+  let g ← g.cleanupTo p depth (Gen.hasValue p (p.expr x.block).ty)
   let l := g.blkLabel[x.block]!
   return g.jmp l
 
@@ -958,7 +958,7 @@ partial def Gen.genBlock (g0 : Gen) (p : Prog) (e : Nat) : IO Gen := do
   let ds := g.blkDepth
   let g := { g with blkLabel := Array.empty, blkDepth := Array.empty, lpBrk := 0 }
   let g := { g with blkLabel := ls.set! e l, blkDepth := ds.set! e depth }
-  let g ← g.gen p p.exprs[e]!.a
+  let g ← g.gen p (p.expr e).a
   let g := g.place l
   return { g with lpBrk := sb, lpCont := sc, lpDepth := sd }
 
@@ -990,7 +990,7 @@ def Gen.body (g0 : Gen) (p : Prog) (body : Nat) (vars : Array Var) (moved0 : Byt
   for i in [0:nparams] do
     g ← g.scopePush p i
   g ← g.gen p body
-  g ← g.scopePopTo p 0 (Gen.hasValue p p.exprs[body]!.ty)
+  g ← g.scopePopTo p 0 (Gen.hasValue p (p.expr body).ty)
   if store != 0 then
     g := ((g.movRI R.rcx (Gen.globalAddr p store)).movMR R.rcx 8 R.rax).storeImm R.rcx 0 1
   for i in [0:nkept] do

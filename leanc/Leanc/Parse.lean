@@ -25,11 +25,14 @@ structure Pcx where
   noDo : Bool            -- `do` may not start a trailing argument (for/while/unless headers)
   deriving Inhabited
 
-def Ps.peek (s : Ps) (cx : Pcx) : Token := cx.toks[s.pos]!
+/-- The token list ends with one of these. -/
+def eofTok : Token := ⟨.eof, 0, 0, ByteArray.empty, 0, 0, false⟩
+def Ps.peek (s : Ps) (cx : Pcx) : Token := if h : s.pos < cx.toks.size then cx.toks[s.pos] else eofTok
 def Ps.peek2 (s : Ps) (cx : Pcx) : Token :=
-  if (s.peek cx).kind == Tok.eof then s.peek cx else cx.toks[s.pos + 1]!
+  if (s.peek cx).kind == Tok.eof then s.peek cx
+  else if h : s.pos < cx.toks.size - 1 then cx.toks[s.pos + 1] else eofTok
 def Ps.next (s : Ps) (cx : Pcx) : Ps :=
-  if (s.peek cx).kind == Tok.eof then s else { s with pos := s.pos + 1 }
+  if (s.peek cx).kind == Tok.eof || s.pos >= cx.toks.size then s else { s with pos := s.pos + 1 }
 def tokIs (t : Token) (k : Tok) (id : Name) : Bool := t.kind == k && t.text == id
 def Ps.isSym (s : Ps) (cx : Pcx) (id : Name) : Bool := tokIs (s.peek cx) .sym id
 def Ps.isKw (s : Ps) (cx : Pcx) (id : Name) : Bool := tokIs (s.peek cx) .kw id
@@ -48,7 +51,7 @@ def Ps.push (s : Ps) (n : Node) : Ps × Nat :=
 
 def Ps.set (s : Ps) (i : Nat) (n : Node) : Ps :=
   let ⟨nodes, names, pos, file, ns, opens⟩ := s
-  ⟨nodes.set! i n, names, pos, file, ns, opens⟩
+  ⟨if h : i < nodes.size then nodes.set i n else nodes, names, pos, file, ns, opens⟩
 
 def Ps.intern (s : Ps) (b : ByteArray) : Ps × Nat :=
   let ⟨nodes, names, pos, file, ns, opens⟩ := s

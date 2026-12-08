@@ -22,20 +22,20 @@ def foldOp (op : Op) (nat : Bool) (bits a b : UInt64) : Bool × UInt64 :=
 
 def allInt (p : Prog) (args : Array Nat) : Bool := Id.run do
   for a in args do
-    if p.exprs[a]!.kind != EK.int then
+    if (p.expr a).kind != EK.int then
       return false
   return true
 
 /-- An operation with one or two constant operands as a constant. -/
 def fold (p : Prog) (e : Nat) : Prog × Nat :=
-  let x := p.exprs[e]!
+  let x := p.expr e
   if x.kind != EK.op || x.args.size < 1 || x.args.size > 2 || !allInt p x.args then (p, e)
   else
     let t := p.tyStrip x.ty
-    let ta := p.tyStrip p.exprs[x.args[0]!]!.ty
-    let a := p.exprs[x.args[0]!]!.num
-    let b := if x.args.size == 2 then p.exprs[x.args[1]!]!.num else 0
-    let (ok, r) := foldOp x.op (p.tys[ta]!.kind == TK.nat) (p.tyBits ta).toUInt64 a b
+    let ta := p.tyStrip (p.expr x.args[0]!).ty
+    let a := (p.expr x.args[0]!).num
+    let b := if x.args.size == 2 then (p.expr x.args[1]!).num else 0
+    let (ok, r) := foldOp x.op ((p.ty ta).kind == TK.nat) (p.tyBits ta).toUInt64 a b
     if !ok then (p, e)
     else
       let rb := p.tyBits t
@@ -50,7 +50,7 @@ def inlineKind (k : EK) : Bool :=
 partial def inlineOk (p : Prog) (e : Nat) : Bool := Id.run do
   if e == 0 then
     return true
-  let x := p.exprs[e]!
+  let x := p.expr e
   if !inlineKind x.kind || !inlineOk p x.a || !inlineOk p x.b || !inlineOk p x.c then
     return false
   for a in x.args do
@@ -70,7 +70,7 @@ def lastIndex (xs : Array Nat) (v : Nat) : Nat := Id.run do
 
 /-- A copy of row `src` with its kernel byte. -/
 def Prog.copyRow (p0 : Prog) (src : Nat) (x : Expr) : Prog × Nat :=
-  let k := p0.kernel[src]!
+  let k := (Bytes.get0 p0.kernel src).toUInt8
   let id := p0.exprs.size
   let p := p0.pushExpr x
   (if k != 0 then p.setKernel id k else p, id)
@@ -80,12 +80,12 @@ of `subTo[i]`, searched from the top; each `let` gets a new variable of the body
 partial def clone (p0 : Prog) (fv : Array Var) (e : Nat) (subFrom subTo : Array Nat) : IO (Prog × Nat) := do
   if e == 0 then
     return (p0, 0)
-  let x := p0.exprs[e]!
+  let x := p0.expr e
   if x.kind == EK.loc then
     let i := lastIndex subFrom x.var
     if i == 0 then
       fatal "internal: inliner met a free variable".toUTF8
-    return p0.copyRow subTo[i - 1]! p0.exprs[subTo[i - 1]!]!
+    return p0.copyRow subTo[i - 1]! (p0.expr subTo[i - 1]!)
   if x.kind == EK.let_ then
     let (p, a) ← clone p0 fv x.a subFrom subTo
     let v := fv[x.var]!
@@ -112,10 +112,10 @@ mutual
 32 parameters: the callee's body, its parameters bound to the arguments (literals and scalar locals
 are copied where they are used, other arguments go to temporaries bound in order). -/
 partial def inlineCall (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Prog × Nat) := do
-  let x := p0.exprs[e]!
+  let x := p0.expr e
   let f := x.fn
-  let fr := p0.funcs[f]!
-  if (p0.nodes[fr.node]!.flag &&& 4) == 0 || fr.body == 0 || !inlineOk p0 fr.body then
+  let fr := p0.func f
+  if ((p0.node fr.node).flag &&& 4) == 0 || fr.body == 0 || !inlineOk p0 fr.body then
     return (p0, e)
   if fr.ptypes.size > 32 then
     return (p0, e)
@@ -126,7 +126,7 @@ partial def inlineCall (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Pro
   let mut inits : Array Nat := Array.empty
   for i in [0:fr.ptypes.size] do
     let a := x.args[i]!
-    let ax := p.exprs[a]!
+    let ax := p.expr a
     subFrom := subFrom.push i
     if ax.kind == EK.int || (ax.kind == EK.loc && !p.tyIsPtr ax.ty) then
       subTo := subTo.push a
@@ -146,7 +146,7 @@ partial def inlineCall (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Pro
   let mut i := temps.size
   while i > 0 do
     i := i - 1
-    let l := mkE p .let_ p.exprs[body]!.ty 0
+    let l := mkE p .let_ (p.expr body).ty 0
     let (q2, r) := p.addExpr { l with line := x.line, var := temps[i]!, a := inits[i]!, b := body }
     p := q2
     body := r
@@ -156,22 +156,22 @@ partial def inlineCall (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Pro
 partial def inlineExpr (p0 : Prog) (cur : Nat) (e : Nat) (depth : Nat) : IO (Prog × Nat) := do
   if e == 0 then
     return (p0, 0)
-  let x0 := p0.exprs[e]!
+  let x0 := p0.expr e
   let mut p := p0
   let (q, a) ← inlineExpr p cur x0.a depth
-  p := if a != x0.a then q.setExpr e { q.exprs[e]! with a := a } else q
+  p := if a != x0.a then q.setExpr e { (q.expr e) with a := a } else q
   let (q, b) ← inlineExpr p cur x0.b depth
-  p := if b != x0.b then q.setExpr e { q.exprs[e]! with b := b } else q
+  p := if b != x0.b then q.setExpr e { (q.expr e) with b := b } else q
   let (q, c) ← inlineExpr p cur x0.c depth
-  p := if c != x0.c then q.setExpr e { q.exprs[e]! with c := c } else q
+  p := if c != x0.c then q.setExpr e { (q.expr e) with c := c } else q
   for i in [0:x0.args.size] do
-    let y := p.exprs[e]!.args[i]!
+    let y := (p.expr e).args[i]!
     let (q2, r) ← inlineExpr p cur y depth
-    p := if r != y then q2.setExpr e { q2.exprs[e]! with args := q2.exprs[e]!.args.set! i r } else q2
+    p := if r != y then q2.setExpr e { (q2.expr e) with args := (q2.expr e).args.set! i r } else q2
   for i in [0:x0.arms.size] do
-    let y := p.exprs[e]!.arms[i]!
+    let y := (p.expr e).arms[i]!
     let (q2, r) ← inlineExpr p cur y.body depth
-    p := if r != y.body then q2.setExpr e { q2.exprs[e]! with arms := q2.exprs[e]!.arms.set! i ⟨y.pats, r⟩ } else q2
+    p := if r != y.body then q2.setExpr e { (q2.expr e) with arms := (q2.expr e).arms.set! i ⟨y.pats, r⟩ } else q2
   if x0.kind != EK.call || depth >= 6 then
     return fold p e
   let r ← inlineCall p cur e depth
@@ -180,24 +180,24 @@ end
 
 /-- One function's body, its new variables appended to its own. -/
 def inlineFunc (p0 : Prog) (f : Nat) : IO Prog := do
-  let fr := p0.funcs[f]!
+  let fr := p0.func f
   let body := fr.body
   let vs := fr.vars
   let p := p0.setFunc f { fr with vars := Array.empty }
   let (p, b) ← inlineExpr { p with vars := vs } f body 0
   let vs := p.vars
   let p := { p with vars := Array.empty }
-  return p.setFunc f { p.funcs[f]! with body := b, vars := vs }
+  return p.setFunc f { (p.func f) with body := b, vars := vs }
 
 def inlineGlobal (p0 : Prog) (g : Nat) : IO Prog := do
-  let gr := p0.globals[g]!
+  let gr := p0.glob g
   let init := gr.init
   let vs := gr.vars
   let p := p0.setGlobal g { gr with vars := Array.empty }
   let (p, b) ← inlineExpr { p with vars := vs } 0 init 0
   let vs := p.vars
   let p := { p with vars := Array.empty }
-  return p.setGlobal g { p.globals[g]! with init := b, vars := vs }
+  return p.setGlobal g { (p.glob g) with init := b, vars := vs }
 
 def finishDecls (p : Prog) : IO Prog := do
   let nw := p.work.size

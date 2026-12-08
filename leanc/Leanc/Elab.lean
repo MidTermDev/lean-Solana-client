@@ -20,13 +20,13 @@ def rtcall (p0 : Prog) (rt : ByteArray) (own : ByteArray) (ret : Nat) (pos : Nat
   return p.addExpr { x with op := .rtcall, args := opArgs n a b c, fn := f, own := own }
 
 def conv (p : Prog) (e : Nat) (to : Nat) (pos : Nat) : Prog × Nat :=
-  let x := p.exprs[e]!
+  let x := p.expr e
   if tyEq p x.ty to then (p, e)
   else if x.kind == EK.int && p.tyBits to >= p.tyBits x.ty then p.mkInt x.num to pos
   else p.mkOp .conv to pos 1 e 0 0
 
 def toStr (p0 : Prog) (e : Nat) (pos : Nat) : IO (Prog × Nat) := do
-  let t := p0.tyStrip p0.exprs[e]!.ty
+  let t := p0.tyStrip (p0.expr e).ty
   if t == T.str then
     return (p0, e)
   if p0.tyIsInt t then
@@ -42,14 +42,14 @@ def toStr (p0 : Prog) (e : Nat) (pos : Nat) : IO (Prog × Nat) := do
   elabErr p0 pos ("no string conversion for type ".toUTF8 ++ p0.tyName t)
 
 def strAppend (p : Prog) (a b : Nat) (pos : Nat) : IO (Prog × Nat) :=
-  rtcall p "Rt.baAppend".toUTF8 "ob".toUTF8 p.exprs[a]!.ty pos 2 a b 0
+  rtcall p "Rt.baAppend".toUTF8 "ob".toUTF8 (p.expr a).ty pos 2 a b 0
 
 def isArithSym (o : Name) : Bool :=
   o == K.plus || o == K.minus || o == K.star || o == K.slash || o == K.percent || o == K.shl || o == K.shr ||
     o == K.band || o == K.bor || o == K.bxor
 
 partial def isLiteralish (p : Prog) (n : Nat) : Bool :=
-  let x := p.nodes[n]!
+  let x := p.node n
   if x.kind == NK.num then true
   else if x.kind == NK.unop && x.name != K.bang then isLiteralish p x.a
   else if x.kind == NK.binop && isArithSym x.name then isLiteralish p x.a && isLiteralish p x.b
@@ -88,8 +88,8 @@ def appendAll (a0 : Array Nat) (b : Array Nat) : Array Nat := Id.run do
   return a
 
 def seq2 (p : Prog) (a b : Nat) (pos : Nat) : Prog × Nat :=
-  let xa := p.exprs[a]!
-  let xb := p.exprs[b]!
+  let xa := p.expr a
+  let xb := p.expr b
   let la := if xa.kind == EK.seq then xa.args else #[a]
   let lb := if xb.kind == EK.seq then xb.args else #[b]
   let x := mkE p .seq xb.ty pos
@@ -138,7 +138,7 @@ def firstField (fs : Array Field) (name : Name) : Nat := Id.run do
 /-- The constructor of that name of a type: its tag + 1, or 0. -/
 def findCtor (p0 : Prog) (t0 : Nat) (name : Name) : IO (Prog × Nat) := do
   let t := p0.tyStrip t0
-  let k := p0.tys[t]!.kind
+  let k := (p0.ty t).kind
   if k == TK.option then
     return (p0, if p0.is name "none".toUTF8 then 1 else if p0.is name "some".toUTF8 then 2 else 0)
   if k == TK.bool then
@@ -146,9 +146,9 @@ def findCtor (p0 : Prog) (t0 : Nat) (name : Name) : IO (Prog × Nat) := do
   if k == TK.prod then
     return (p0, if p0.is name "mk".toUTF8 then 1 else 0)
   if k == TK.struct_ || k == TK.ind || k == TK.enum then
-    let d := p0.tys[t]!.decl
+    let d := (p0.ty t).decl
     let p ← resolveDecl p0 d
-    return (p, ctorIndex p.decls[d]!.ctors name)
+    return (p, ctorIndex (p.decl d).ctors name)
   return (p0, 0)
 
 /-- An identifier in pattern position as a constructor of `t` (stripped): its tag + 1, or 0. -/
@@ -161,17 +161,17 @@ def patCtor (p0 : Prog) (name : Name) (t : Nat) : IO (Prog × Nat) := do
     return (p, 0)
   if dot == 0 then
     -- a bare name: it must resolve to this constructor in scope
-    let k := p.tys[t]!.kind
+    let k := (p.ty t).kind
     if k == TK.option || k == TK.bool then
       return (p, tag)
     let r := resolveRef p s p.cxDecl
-    if r.kind == R.ctor && p.decls[r.id]!.ty == t && r.tag + 1 == tag then
+    if r.kind == R.ctor && (p.decl r.id).ty == t && r.tag + 1 == tag then
       return (p, tag)
     return (p, 0)
   return (p, tag)
 
 partial def patIrrefutable (p : Prog) (x : Nat) : Bool := Id.run do
-  let pt := p.pats[x]!
+  let pt := p.pat x
   if pt.kind == PK.int then
     return false
   if pt.kind == PK.ctor then
@@ -204,14 +204,14 @@ partial def tuplePat (p0 : Prog) (items : Array Nat) (start : Nat) (t0 : Nat) (p
   if items.size - start == 1 then
     let r ← elabPat p0 items[start]! t
     return r
-  if p0.tys[t]!.kind != TK.prod then
+  if (p0.ty t).kind != TK.prod then
     errorAt p0 pos ("tuple pattern used with non-tuple type ".toUTF8 ++ p0.tyName t)
-  let (p, a) ← elabPat p0 items[start]! p0.tys[t]!.a
-  let (p, b) ← tuplePat p items (start + 1) p.tys[t]!.b pos
+  let (p, a) ← elabPat p0 items[start]! (p0.ty t).a
+  let (p, b) ← tuplePat p items (start + 1) (p.ty t).b pos
   return p.addPat ⟨.ctor, 0, 0, t, #[a, b]⟩
 
 partial def elabPatIdent (p0 : Prog) (n : Nat) (t : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   if p0.is x.name "_".toUTF8 then
     return p0.addPat ⟨.wild, 0, 0, t, Array.empty⟩
   let (p, tag) ← patCtor p0 x.name t
@@ -225,7 +225,7 @@ partial def elabPatIdent (p0 : Prog) (n : Nat) (t : Nat) : IO (Prog × Nat) := d
   return p.addPat ⟨.var, v, 0, t, Array.empty⟩
 
 partial def elabPatDot (p0 : Prog) (n : Nat) (t : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let (p, tag) ← findCtor p0 t x.name
   if tag == 0 then
     errorAt p n ("type ".toUTF8 ++ p.tyName t ++ " has no constructor '".toUTF8 ++ p.name x.name ++ "'".toUTF8)
@@ -233,8 +233,8 @@ partial def elabPatDot (p0 : Prog) (n : Nat) (t : Nat) : IO (Prog × Nat) := do
   return r
 
 partial def elabPatApp (p0 : Prog) (n : Nat) (t : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
-  let h := p0.nodes[x.a]!
+  let x := p0.node n
+  let h := p0.node x.a
   let (p, tag) ← if h.kind == NK.ident then patCtor p0 h.name t
     else if h.kind == NK.dotid then findCtor p0 t h.name else pure (p0, 0)
   if tag == 0 then
@@ -245,28 +245,28 @@ partial def elabPatApp (p0 : Prog) (n : Nat) (t : Nat) : IO (Prog × Nat) := do
 partial def elabPatLit (p : Prog) (n : Nat) (t : Nat) : IO (Prog × Nat) := do
   if !p.tyIsInt t && t != T.chr then
     errorAt p n ("literal pattern used with type ".toUTF8 ++ p.tyName t)
-  return p.addPat ⟨.int, 0, p.nodes[n]!.num, t, Array.empty⟩
+  return p.addPat ⟨.int, 0, (p.node n).num, t, Array.empty⟩
 
 partial def elabPatAnon (p0 : Prog) (n : Nat) (t : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
-  let k := p0.tys[t]!.kind
+  let x := p0.node n
+  let k := (p0.ty t).kind
   if k == TK.prod then
     let r ← tuplePat p0 x.list 0 t n
     return r
   if k != TK.struct_ then
     errorAt p0 n ("anonymous constructor pattern needs a structure type, got ".toUTF8 ++ p0.tyName t)
-  let p ← resolveDecl p0 p0.tys[t]!.decl
+  let p ← resolveDecl p0 (p0.ty t).decl
   let r ← ctorPat p t 0 x.list n
   return r
 
 partial def elabPat (p : Prog) (n : Nat) (t0 : Nat) : IO (Prog × Nat) := do
   let t := p.tyStrip t0
-  match p.nodes[n]!.kind with
+  match (p.node n).kind with
   | .ident => elabPatIdent p n t
   | .dotid => elabPatDot p n t
   | .app => elabPatApp p n t
   | .num | .chr => elabPatLit p n t
-  | .tuple => tuplePat p p.nodes[n]!.list 0 t n
+  | .tuple => tuplePat p (p.node n).list 0 t n
   | .anon => elabPatAnon p n t
   | _ => elabErr p n "unsupported pattern".toUTF8
 end
@@ -283,7 +283,7 @@ mutual
 partial def elabArg (p0 : Prog) (n : Nat) (want : Nat) : IO (Prog × Nat) := do
   let (p, e) ← elabExpr p0 n want
   checkType p e want n
-  if p.isIo p.exprs[e]!.ty then
+  if p.isIo (p.expr e).ty then
     errorAt p n "an IO action cannot be passed as a value here; bind its result with ← first".toUTF8
   return (p, e)
 
@@ -304,13 +304,13 @@ partial def elabTuple (p0 : Prog) (items : Array Nat) (start : Nat) (expected : 
     let r ← elabExpr p0 items[start]! expected
     return r
   let t := if expected != 0 then p0.tyStrip expected else 0
-  if t != 0 && p0.tys[t]!.kind != TK.prod then
+  if t != 0 && (p0.ty t).kind != TK.prod then
     errorAt p0 pos ("tuple used where ".toUTF8 ++ p0.tyName t ++ " is expected".toUTF8)
-  let (p, a) ← elabArg p0 items[start]! (if t != 0 then p0.tys[t]!.a else 0)
-  let (p, b) ← elabTuple p items (start + 1) (if t != 0 then p.tys[t]!.b else 0) pos
+  let (p, a) ← elabArg p0 items[start]! (if t != 0 then (p0.ty t).a else 0)
+  let (p, b) ← elabTuple p items (start + 1) (if t != 0 then (p.ty t).b else 0) pos
   if t != 0 then
-    checkType p b p.tys[t]!.b pos
-  let (p, pt) := p.tyProd (p.tyStrip p.exprs[a]!.ty) (p.tyStrip p.exprs[b]!.ty)
+    checkType p b (p.ty t).b pos
+  let (p, pt) := p.tyProd (p.tyStrip (p.expr a).ty) (p.tyStrip (p.expr b).ty)
   return mkCtor p pt 0 #[a, b] pos
 
 /-- A field default, in the context of the structure's declaration: its namespace, and (by
@@ -323,7 +323,7 @@ partial def elabInDecl (p0 : Prog) (expr : Nat) (want : Nat) (decl : Nat) : IO (
   return ({ p with cxDecl := save, nscope := nscope }, e)
 
 partial def elabStruct (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let mut p := p0
   let mut t := if expected != 0 then p.tyStrip expected else 0
   let mut base := 0
@@ -331,22 +331,22 @@ partial def elabStruct (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat)
     let (q, b) ← elabExpr p x.a t
     p := q
     base := b
-    t := p.tyStrip p.exprs[b]!.ty
-  if t == 0 || p.tys[t]!.kind != TK.struct_ then
+    t := p.tyStrip (p.expr b).ty
+  if t == 0 || (p.ty t).kind != TK.struct_ then
     errorAt p n ("structure instance needs a known structure type".toUTF8 ++
       (if t != 0 then ", got ".toUTF8 ++ p.tyName t else ByteArray.empty))
-  let d := p.tys[t]!.decl
+  let d := (p.ty t).decl
   p ← resolveDecl p d
-  let c := p.decls[d]!.ctors[0]!
+  let c := (p.decl d).ctors[0]!
   let mut vals : Array Nat := Array.replicate c.fields.size 0
   for f in x.list do
-    let fname := p.nodes[f]!.name
+    let fname := (p.node f).name
     let idx := fieldIndex c.fields fname - 1
     if fieldIndex c.fields fname == 0 then
-      errorAt p f ("structure ".toUTF8 ++ p.name p.decls[d]!.name ++ " has no field '".toUTF8 ++ p.name fname ++ "'".toUTF8)
+      errorAt p f ("structure ".toUTF8 ++ p.name (p.decl d).name ++ " has no field '".toUTF8 ++ p.name fname ++ "'".toUTF8)
     if vals[idx]! != 0 then
       errorAt p f ("field '".toUTF8 ++ p.name fname ++ "' given twice".toUTF8)
-    let (q, v) ← elabArg p p.nodes[f]!.a c.fields[idx]!.ty
+    let (q, v) ← elabArg p (p.node f).a c.fields[idx]!.ty
     p := q
     vals := vals.set! idx v
   if base != 0 then
@@ -361,8 +361,8 @@ partial def elabStruct (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat)
   for k in [0:vals.size] do
     if vals[k]! == 0 then
       if c.fields[k]!.dflt == 0 then
-        errorAt p n ("missing field '".toUTF8 ++ p.name c.fields[k]!.name ++ "' of structure ".toUTF8 ++ p.name p.decls[d]!.name)
-      let (q, v) ← elabInDecl p c.fields[k]!.dflt c.fields[k]!.ty p.decls[d]!.node
+        errorAt p n ("missing field '".toUTF8 ++ p.name c.fields[k]!.name ++ "' of structure ".toUTF8 ++ p.name (p.decl d).name)
+      let (q, v) ← elabInDecl p c.fields[k]!.dflt c.fields[k]!.ty (p.decl d).node
       p := q
       vals := vals.set! k v
   return mkCtor p t 0 vals n
@@ -370,7 +370,7 @@ partial def elabStruct (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat)
 partial def callFunc (p0 : Prog) (f : Nat) (first : Nat) (args : Array Nat) (pos : Nat) : IO (Prog × Nat) := do
   let mut p := p0
   p ← resolveSig p f
-  let fr := p.funcs[f]!
+  let fr := p.func f
   let total := args.size + (if first != 0 then 1 else 0)
   if total != fr.ptypes.size then
     errorAt p pos (Bytes.dec (Bytes.dec ("'".toUTF8 ++ p.name fr.name ++ "' expects ".toUTF8) fr.ptypes.size ++
@@ -393,7 +393,7 @@ partial def callFunc (p0 : Prog) (f : Nat) (first : Nat) (args : Array Nat) (pos
 partial def arrayStatic (p0 : Prog) (which : ByteArray) (args : Array Nat) (expected : Nat) (pos : Nat) : IO (Prog × Nat) := do
   let t := if expected != 0 then p0.tyStrip expected else 0
   if which == "replicate".toUTF8 && t == T.bytes then   -- Vector.replicate n 0 as bytes
-    if args.size != 2 || p0.nodes[args[1]!]!.kind != NK.num || p0.nodes[args[1]!]!.num != 0 then
+    if args.size != 2 || (p0.node args[1]!).kind != NK.num || (p0.node args[1]!).num != 0 then
       errorAt p0 pos "a Vector of bytes can only be made of zeros here".toUTF8
     let r ← applyBuiltin p0 (lookupBuiltin "Fast.zeroed".toUTF8) 0 #[args[0]!, args[0]!] t pos
     return r
@@ -401,10 +401,10 @@ partial def arrayStatic (p0 : Prog) (which : ByteArray) (args : Array Nat) (expe
     if args.size != 2 then
       errorAt p0 pos "Array.replicate expects 2 arguments".toUTF8
     let (p, n) ← elabArg p0 args[0]! T.nat
-    let (p, v) ← elabArg p args[1]! (if t != 0 && p.tys[t]!.kind == TK.array then p.tys[t]!.elem else 0)
-    let (p, ta) := p.tyArray (p.tyStrip p.exprs[v]!.ty)
+    let (p, v) ← elabArg p args[1]! (if t != 0 && (p.ty t).kind == TK.array then (p.ty t).elem else 0)
+    let (p, ta) := p.tyArray (p.tyStrip (p.expr v).ty)
     return p.mkOp .arrReplicate ta pos 2 n v 0
-  if t == 0 || p0.tys[t]!.kind != TK.array then
+  if t == 0 || (p0.ty t).kind != TK.array then
     errorAt p0 pos "cannot infer the element type of this empty array; add a type annotation".toUTF8
   let (p, cap) ← if which == "cap".toUTF8 then (if args.size == 1 then elabArg p0 args[0]! T.nat else pure (p0, 0))
     else pure (p0.mkInt 0 T.nat pos)
@@ -425,20 +425,20 @@ partial def specialMinMax (p0 : Prog) (b : Builtin) (first : Nat) (args : Array 
   if args.size != 2 || first != 0 then
     errorAt p0 pos ("'".toUTF8 ++ b.name ++ "' expects 2 arguments".toUTF8)
   let (p, x) ← elabExpr p0 args[0]! expected
-  let (p, y) ← elabExpr p args[1]! p.exprs[x]!.ty
-  checkType p y p.exprs[x]!.ty pos
-  if !p.tyIsInt p.exprs[x]!.ty then
+  let (p, y) ← elabExpr p args[1]! (p.expr x).ty
+  checkType p y (p.expr x).ty pos
+  if !p.tyIsInt (p.expr x).ty then
     errorAt p pos "min/max need integer arguments".toUTF8
   -- bind both to temporaries so each is evaluated once
-  let (p, vx) := p.addVar 0 p.exprs[x]!.ty false
-  let (p, vy) := p.addVar 0 p.exprs[y]!.ty false
+  let (p, vx) := p.addVar 0 (p.expr x).ty false
+  let (p, vy) := p.addVar 0 (p.expr y).ty false
   let (p, lx) := p.mkLocal vx pos
   let (p, ly) := p.mkLocal vy pos
   let (p, c) := p.mkOp .le T.bool pos 2 lx ly 0
   let isMin := b.arg == SP.min
   let (p, s1) := p.mkLocal (if isMin then vx else vy) pos
   let (p, s2) := p.mkLocal (if isMin then vy else vx) pos
-  let sel := mkE p .ite (p.tyStrip p.exprs[x]!.ty) pos
+  let sel := mkE p .ite (p.tyStrip (p.expr x).ty) pos
   let (p, s) := p.addExpr { sel with a := c, b := s1, c := s2 }
   let (p, inner) := p.mkLet vy y s pos
   return p.mkLet vx x inner pos
@@ -493,12 +493,12 @@ partial def applySpecial (p0 : Prog) (b : Builtin) (first : Nat) (args : Array N
     return r
   if sp == SP.some then
     let t := if expected != 0 then p0.tyStrip expected else 0
-    let (p, one) ← specialOne p0 b first args (if t != 0 && p0.tys[t]!.kind == TK.option then p0.tys[t]!.elem else 0) pos
-    let (p, ot) := p.tyOption (p.tyStrip p.exprs[one]!.ty)
+    let (p, one) ← specialOne p0 b first args (if t != 0 && (p0.ty t).kind == TK.option then (p0.ty t).elem else 0) pos
+    let (p, ot) := p.tyOption (p.tyStrip (p.expr one).ty)
     return mkCtor p ot 1 #[one] pos
   if sp == SP.none then
     let t := if expected != 0 then p0.tyStrip expected else 0
-    if t == 0 || p0.tys[t]!.kind != TK.option then
+    if t == 0 || (p0.ty t).kind != TK.option then
       errorAt p0 pos "cannot infer the type of 'none'; add a type annotation".toUTF8
     return mkCtor p0 t 0 Array.empty pos
   if sp == SP.min || sp == SP.max then
@@ -572,15 +572,15 @@ partial def applyBuiltin (p : Prog) (b : Builtin) (first : Nat) (args : Array Na
 
 partial def applyRef (p0 : Prog) (r : Ref) (name : ByteArray) (first : Nat) (args0 : Array Nat) (expected : Nat) (pos : Nat) : IO (Prog × Nat) := do
   -- proofs have no run-time content: `by ...` arguments go, and so does whatever is passed for a proof parameter
-  let mut mask : UInt64 := if r.kind == R.func then p0.nodes[p0.funcs[r.id]!.node]!.num else 0
+  let mut mask : UInt64 := if r.kind == R.func then (p0.node ((p0.func r.id).node)).num else 0
   if r.kind == R.builtin then   -- a builtin that takes the place of a Lean definition takes its proofs too
     let lf := mapGet p0.funcOf (p0.names.find r.bi.name)
-    if lf != 0 && p0.funcs[lf]!.node != 0 then
-      mask := p0.nodes[p0.funcs[lf]!.node]!.num
+    if lf != 0 && (p0.func lf).node != 0 then
+      mask := (p0.node ((p0.func lf).node)).num
   let mut args : Array Nat := Array.empty
   for i in [0:args0.size] do
     let place := i + (if first != 0 then 1 else 0)
-    if !(p0.nodes[args0[i]!]!.kind == NK.proof || (place < 64 && ((mask >>> place.toUInt64) &&& 1) == 1)) then
+    if !((p0.node args0[i]!).kind == NK.proof || (place < 64 && ((mask >>> place.toUInt64) &&& 1) == 1)) then
       args := args.push args0[i]!
   if r.kind == R.builtin && r.bi.name == "ByteArray.set".toUTF8 && args.size == (if first != 0 then 3 else 4) then
     args := args.pop   -- b.set i v h
@@ -590,7 +590,7 @@ partial def applyRef (p0 : Prog) (r : Ref) (name : ByteArray) (first : Nat) (arg
   if r.kind == R.builtin then
     let (p, e) ← applyBuiltin p0 r.bi first args expected pos
     -- a store or a vector operation whose definition asks for a proof of its bounds: checked by Lean's kernel
-    let x := p.exprs[e]!
+    let x := p.expr e
     if mask != 0 && x.kind == EK.op && (x.op == Op.vec || x.op == Op.baPutLe) then
       return (p.setKernel e 1, e)
     return (p, e)
@@ -604,19 +604,19 @@ partial def applyRef (p0 : Prog) (r : Ref) (name : ByteArray) (first : Nat) (arg
     if args.size != 0 || first != 0 then
       errorAt p0 pos ("'".toUTF8 ++ name ++ "' is a constant and cannot be applied".toUTF8)
     let p ← elabGlobal p0 r.id
-    let g := p.globals[r.id]!
-    if p.exprs[g.init]!.kind == EK.int then
-      return p.mkInt p.exprs[g.init]!.num g.ty pos
+    let g := p.glob r.id
+    if (p.expr g.init).kind == EK.int then
+      return p.mkInt (p.expr g.init).num g.ty pos
     let x := mkE p .glob g.ty pos
     return p.addExpr { x with glob := r.id }
   elabErr p0 pos ("unknown identifier '".toUTF8 ++ name ++ "'".toUTF8)
 
 partial def proj (p : Prog) (base : Nat) (idx : Nat) (pos : Nat) : IO (Prog × Nat) := do
-  let x := mkE p .proj (p.tyCtorField p.exprs[base]!.ty 0 idx) pos
+  let x := mkE p .proj (p.tyCtorField (p.expr base).ty 0 idx) pos
   return p.addExpr { x with a := base, num := idx.toUInt64 }
 
 partial def arrayMethod (p0 : Prog) (recv : Nat) (t : Nat) (name : ByteArray) (args : Array Nat) (pos : Nat) : IO (Prog × Nat) := do
-  let elem := p0.tys[t]!.elem
+  let elem := (p0.ty t).elem
   let nargs := args.size
   if name == "size".toUTF8 && nargs == 0 then
     return p0.mkOp .arrSize T.nat pos 1 recv 0 0
@@ -643,10 +643,10 @@ partial def arrayMethod (p0 : Prog) (recv : Nat) (t : Nat) (name : ByteArray) (a
   elabErr p0 pos (Bytes.dec ("unsupported Array method '".toUTF8 ++ name ++ "' (with ".toUTF8) nargs ++ " arguments)".toUTF8)
 
 partial def applyMethod (p0 : Prog) (recv : Nat) (name : ByteArray) (args : Array Nat) (expected : Nat) (pos : Nat) : IO (Prog × Nat) := do
-  let t := p0.tyStrip p0.exprs[recv]!.ty
-  if p0.isIo p0.exprs[recv]!.ty then
+  let t := p0.tyStrip (p0.expr recv).ty
+  if p0.isIo (p0.expr recv).ty then
     errorAt p0 pos "cannot use the result of an IO action directly; bind it with ← first".toUTF8
-  let k := p0.tys[t]!.kind
+  let k := (p0.ty t).kind
   if k == TK.prod then
     let idx := if name == "1".toUTF8 || name == "fst".toUTF8 then 0 else if name == "2".toUTF8 || name == "snd".toUTF8 then 1 else 2
     if idx == 2 || args.size != 0 then
@@ -655,8 +655,8 @@ partial def applyMethod (p0 : Prog) (recv : Nat) (name : ByteArray) (args : Arra
     return r
   let mut p := p0
   if k == TK.struct_ then
-    p ← resolveDecl p p.tys[t]!.decl
-    let fs := p.decls[p.tys[t]!.decl]!.ctors[0]!.fields
+    p ← resolveDecl p (p.ty t).decl
+    let fs := (p.decl ((p.ty t).decl)).ctors[0]!.fields
     -- the first field of that name
     let i := firstField fs (p.names.find name)
     if i != 0 then
@@ -673,7 +673,7 @@ partial def applyMethod (p0 : Prog) (recv : Nat) (name : ByteArray) (args : Arra
       let (q, v) := q.mkInt (if name == "isSome".toUTF8 then 1 else 0) T.nat pos
       return q.mkOp .eq T.bool pos 2 tag v 0
     if name == "get!".toUTF8 && args.size == 0 then
-      return p.mkOp .optGet p.tys[t]!.elem pos 1 recv 0 0
+      return p.mkOp .optGet (p.ty t).elem pos 1 recv 0 0
     errorAt p pos ("unsupported Option method '".toUTF8 ++ name ++ "'".toUTF8)
   let full := (typeNs p t).push 46 ++ name
   let f := mapGet p.funcOf (p.names.find full)
@@ -686,7 +686,7 @@ partial def applyMethod (p0 : Prog) (recv : Nat) (name : ByteArray) (args : Arra
 /-- A dotted identifier: a local and its fields, or the longest pre that names something, then
 methods on it; `args` go to the last component. -/
 partial def elabIdentApp (p0 : Prog) (id : Nat) (args : Array Nat) (expected : Nat) (pos : Nat) : IO (Prog × Nat) := do
-  let name := p0.name p0.nodes[id]!.name
+  let name := p0.name (p0.node id).name
   -- split into components
   let mut comps : Array ByteArray := Array.empty
   let mut ends : Array Nat := Array.empty
@@ -732,7 +732,7 @@ partial def elabIdentApp (p0 : Prog) (id : Nat) (args : Array Nat) (expected : N
   return (p, e)
 
 partial def elabDotApp (p0 : Prog) (head : Nat) (args : Array Nat) (expected : Nat) (pos : Nat) : IO (Prog × Nat) := do
-  let h := p0.nodes[head]!
+  let h := p0.node head
   let t := if expected != 0 then p0.tyStrip expected else 0
   if t == 0 then
     errorAt p0 head ("cannot resolve '.".toUTF8 ++ p0.name h.name ++ "' without an expected type".toUTF8)
@@ -752,7 +752,7 @@ partial def elabDotApp (p0 : Prog) (head : Nat) (args : Array Nat) (expected : N
   return x
 
 partial def elabApp (p0 : Prog) (head : Nat) (args : Array Nat) (expected : Nat) (pos : Nat) : IO (Prog × Nat) := do
-  let h := p0.nodes[head]!
+  let h := p0.node head
   if h.kind == NK.ident then
     let r ← elabIdentApp p0 head args expected pos
     return r
@@ -766,7 +766,7 @@ partial def elabApp (p0 : Prog) (head : Nat) (args : Array Nat) (expected : Nat)
   elabErr p0 pos "this expression cannot be applied to arguments".toUTF8
 
 partial def elabBinop (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let o := x.name
   if o == K.and || o == K.uAnd || o == K.or || o == K.uOr then
     let (p, a) ← elabExpr p0 x.a T.bool
@@ -786,17 +786,17 @@ partial def elabBinop (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) 
   let mut b := 0
   if isLiteralish p x.a && want == 0 then
     let (q, eb) ← elabExpr p x.b 0
-    let (q, ea) ← elabExpr q x.a q.exprs[eb]!.ty
+    let (q, ea) ← elabExpr q x.a (q.expr eb).ty
     p := q
     a := ea
     b := eb
   else
     let (q, ea) ← elabExpr p x.a want
-    let (q, eb) ← elabExpr q x.b q.exprs[ea]!.ty
+    let (q, eb) ← elabExpr q x.b (q.expr ea).ty
     p := q
     a := ea
     b := eb
-  let t := if p.eKind a == TK.never then p.tyStrip p.exprs[b]!.ty else p.tyStrip p.exprs[a]!.ty
+  let t := if p.eKind a == TK.never then p.tyStrip (p.expr b).ty else p.tyStrip (p.expr a).ty
   checkType p b t x.b
   if o == K.append then
     if t != T.str && t != T.bytes then
@@ -810,7 +810,7 @@ partial def elabBinop (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) 
     if eq && (t == T.str || t == T.bytes) then
       let (q, e) ← rtcall p "Rt.baEq".toUTF8 "bb".toUTF8 T.bool n 2 a b 0
       return if op == Op.eq then (q, e) else q.mkOp .lnot T.bool n 1 e 0 0
-    let scalar := !p.tyIsPtr t && p.tys[t]!.kind != TK.never
+    let scalar := !p.tyIsPtr t && (p.ty t).kind != TK.never
     if !scalar || (!eq && !p.tyIsInt t && t != T.chr) then
       errorAt p n ("operator '".toUTF8 ++ p.name o ++ "' is not supported on type ".toUTF8 ++ p.tyName t)
     return p.mkOp op T.bool n 2 a b 0
@@ -828,7 +828,7 @@ partial def elabMatchCore (p0 : Prog) (pos : Nat) (scruts : Array Nat) (arms : A
   let mut hv : Array Nat := Array.empty
   let mut margs : Array Nat := Array.empty
   for i in [0:ns] do
-    let (q, v) := p.addVar 0 p.exprs[scruts[i]!]!.ty false
+    let (q, v) := p.addVar 0 (p.expr scruts[i]!).ty false
     let (q, l) := q.mkLocal v pos
     p := q
     hv := hv.push v
@@ -836,24 +836,24 @@ partial def elabMatchCore (p0 : Prog) (pos : Nat) (scruts : Array Nat) (arms : A
   let mut result := if expected != 0 then p.tyStrip expected else 0
   let mut out : Array Arm := Array.empty
   for an in arms do
-    let ar := p.nodes[an]!
+    let ar := p.node an
     if ar.list.size != ns then
       errorAt p an (Bytes.dec (Bytes.dec "match arm has ".toUTF8 ar.list.size ++ " patterns but there are ".toUTF8) ns ++
         " scrutinees".toUTF8)
     let mark := p.nscope
     let mut pats : Array Nat := Array.empty
     for i in [0:ns] do
-      let (q, pt) ← elabPat p ar.list[i]! p.exprs[scruts[i]!]!.ty
+      let (q, pt) ← elabPat p ar.list[i]! (p.expr scruts[i]!).ty
       p := q
       pats := pats.push pt
-    if stmt || p.nodes[pos]!.flag == 2 then
+    if stmt || (p.node pos).flag == 2 then
       noMutShadow p mark an
-    let (q, body) ← if stmt && p.nodes[ar.a]!.kind == NK.do_ then
-        elabStmts p p.nodes[ar.a]!.list 0 result tail ar.a
+    let (q, body) ← if stmt && (p.node ar.a).kind == NK.do_ then
+        elabStmts p (p.node ar.a).list 0 result tail ar.a
       else elabExpr p ar.a result
     p := q
     if result == 0 && p.eKind body != TK.never then
-      result := p.tyStrip p.exprs[body]!.ty
+      result := p.tyStrip (p.expr body).ty
     checkType p body result ar.a
     out := out.push ⟨pats, body⟩
     p := { p with nscope := mark }
@@ -870,7 +870,7 @@ partial def elabMatchCore (p0 : Prog) (pos : Nat) (scruts : Array Nat) (arms : A
   return (p, e)
 
 partial def elabMatch (p0 : Prog) (n : Nat) (expected : Nat) (stmt tail : Bool) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let mut p := p0
   let mut scruts : Array Nat := Array.empty
   for s in x.list do
@@ -882,50 +882,50 @@ partial def elabMatch (p0 : Prog) (n : Nat) (expected : Nat) (stmt tail : Bool) 
 
 -- ---- do blocks
 partial def elabLetInit (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let (p, want) ← if x.ty != 0 then resolveType p0 x.ty p0.cxDecl false else pure (p0, 0)
   let (p, init) ← elabExpr p x.b want
   checkType p init want x.b
-  if p.isIo p.exprs[init]!.ty && (x.flag &&& 2) == 0 then
+  if p.isIo (p.expr init).ty && (x.flag &&& 2) == 0 then
     errorAt p n "this is an IO action; use `let x ← ...` to run it and bind its result".toUTF8
   let never := p.eKind init == TK.never
   if never && want == 0 then
     errorAt p n "cannot infer the type of this binding".toUTF8
   if want != 0 && never then
-    return (p.setExpr init { p.exprs[init]! with ty := want }, init)
+    return (p.setExpr init { (p.expr init) with ty := want }, init)
   return (p, init)
 
 /-- A `let` with a destructuring pattern: its body (`termBody`, or the rest of the block) is
 elaborated while the pattern's variables are bound. -/
 partial def elabLetPat (p0 : Prog) (n : Nat) (init : Nat) (rest : Array Nat) (start : Nat) (expected : Nat) (tail : Bool) (termBody : Nat) : IO (Prog × Nat) := do
   let mark := p0.nscope
-  let (p, pt) ← elabPat p0 p0.nodes[n]!.a p0.exprs[init]!.ty
+  let (p, pt) ← elabPat p0 (p0.node n).a (p0.expr init).ty
   if !patIrrefutable p pt then
     errorAt p n "this pattern can fail; use match instead".toUTF8
   if termBody == 0 then
     noMutShadow p mark n
   let (p, body) ← if termBody != 0 then elabExpr p termBody expected else elabStmts p rest start expected tail n
   let p := { p with nscope := mark }
-  let (p, hv) := p.addVar 0 p.exprs[init]!.ty false
+  let (p, hv) := p.addVar 0 (p.expr init).ty false
   let (p, l) := p.mkLocal hv n
-  let m := mkE p .mtch p.exprs[body]!.ty n
+  let m := mkE p .mtch (p.expr body).ty n
   let (p, e) := p.addExpr { m with args := #[l], arms := #[⟨#[pt], body⟩] }
   return p.mkLet hv init e n
 
 partial def elabForRange (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
-  let it := p0.nodes[x.a]!
+  let x := p0.node n
+  let it := p0.node x.a
   let (p, lo) ← if it.a != 0 then elabArg p0 it.a T.nat else pure (p0.mkInt 0 T.nat n)
   let (p, hi) ← elabArg p it.b T.nat
   let (p, step) ← if it.c != 0 then elabArg p it.c T.nat else pure (p.mkInt 1 T.nat n)
   let (p, vhi) := p.addVar 0 T.nat false
   let (p, vi) := p.addVar 0 T.nat true
-  let hasStep := p.exprs[step]!.kind != EK.int
+  let hasStep := (p.expr step).kind != EK.int
   let (p, vstep) := if hasStep then p.addVar 0 T.nat false else (p, 0)
   let (p, v) := p.addVar x.name T.nat false
   let p ← bindVar p v n
   noMutShadow p (p.nscope - 1) n
-  let bd := p.nodes[x.b]!
+  let bd := p.node x.b
   let (p, body) ← elabStmts p bd.list 0 T.unit false x.b
   let (p, l1) := p.mkLocal vi n
   let (p, l2) := p.mkLocal vhi n
@@ -941,20 +941,20 @@ partial def elabForRange (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
   return p.mkLet vhi hi r n
 
 partial def elabForIn (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let (p, coll) ← elabExpr p0 x.a 0
-  let ct := p.tyStrip p.exprs[coll]!.ty
+  let ct := p.tyStrip (p.expr coll).ty
   let bytes := ct == T.bytes
-  if p.tys[ct]!.kind != TK.array && !bytes then
+  if (p.ty ct).kind != TK.array && !bytes then
     errorAt p x.a ("cannot iterate over ".toUTF8 ++ p.tyName ct ++ " (supported: ranges, Array, ByteArray)".toUTF8)
-  let et := if bytes then T.u8 else p.tys[ct]!.elem
+  let et := if bytes then T.u8 else (p.ty ct).elem
   let (p, vc) := p.addVar 0 ct false
   let (p, vi) := p.addVar 0 T.nat true
   let (p, vn) := p.addVar 0 T.nat false
   let (p, v) := p.addVar x.name et false
   let p ← bindVar p v n
   noMutShadow p (p.nscope - 1) n
-  let bd := p.nodes[x.b]!
+  let bd := p.node x.b
   let (p, body) ← elabStmts p bd.list 0 T.unit false x.b
   let (p, l1) := p.mkLocal vi n
   let (p, l2) := p.mkLocal vn n
@@ -980,17 +980,17 @@ partial def elabFor (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
   let mark := p0.nscope
   let depth := p0.loopDepth
   let p := { p0 with loopDepth := depth + 1 }
-  let (p, r) ← if p.nodes[p.nodes[n]!.a]!.kind == NK.range then elabForRange p n else elabForIn p n
+  let (p, r) ← if (p.node ((p.node n).a)).kind == NK.range then elabForRange p n else elabForIn p n
   return ({ p with loopDepth := p.loopDepth - 1, nscope := mark }, r)
 
 partial def elabBlockSeq (p0 : Prog) (n : Nat) (expected : Nat) (tail : Bool) : IO (Prog × Nat) := do
   let mark := p0.nscope
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let (p, e) ← if x.kind == NK.do_ then elabStmts p0 x.list 0 expected tail n else elabExpr p0 n expected
   return ({ p with nscope := mark }, e)
 
 partial def elabAssign (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let v1 := findLocal p0 x.name
   if v1 == 0 then
     errorAt p0 n ("unknown variable '".toUTF8 ++ p0.name x.name ++ "'".toUTF8)
@@ -999,13 +999,13 @@ partial def elabAssign (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
     errorAt p0 n ("'".toUTF8 ++ p0.name x.name ++ "' is not mutable; declare it with `let mut`".toUTF8)
   let (p, rhs) ← elabExpr p0 x.a p0.vars[v]!.ty
   checkType p rhs p.vars[v]!.ty x.a
-  if p.isIo p.exprs[rhs]!.ty && (x.flag &&& 2) == 0 then
+  if p.isIo (p.expr rhs).ty && (x.flag &&& 2) == 0 then
     errorAt p n ("this is an IO action; use `".toUTF8 ++ p.name x.name ++ " ← ...`".toUTF8)
   let e := mkE p .assign T.unit n
   return p.addExpr { e with var := v, a := rhs }
 
 partial def elabWhile (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let (p, cond) ← if x.a != 0 then elabExpr p0 x.a T.bool else pure (p0, 0)
   if x.a != 0 then
     checkType p cond T.bool x.a
@@ -1016,7 +1016,7 @@ partial def elabWhile (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
   return p.addExpr { lp with a := cond, b := body }
 
 partial def elabUnless (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let (p, cond) ← elabExpr p0 x.a T.bool
   checkType p cond T.bool x.a
   let (p, u) := p.mkUnit n
@@ -1025,17 +1025,17 @@ partial def elabUnless (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
   return p.addExpr { e with a := cond, b := u, c := c }
 
 partial def elabIfStmt (p0 : Prog) (n : Nat) (expected : Nat) (tail : Bool) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let (p, cond) ← elabExpr p0 x.a T.bool
   checkType p cond T.bool x.a
   let tl := tail && x.c != 0
   let mut want := if tl then expected else T.unit
   let (p, b) ← elabBlockSeq p x.b want tl
   if want == 0 && p.eKind b != TK.never then
-    want := p.tyStrip p.exprs[b]!.ty
+    want := p.tyStrip (p.expr b).ty
   let (p, c) ← if x.c != 0 then elabBlockSeq p x.c want tail else pure (p.mkUnit n)
   if want == 0 && p.eKind c != TK.never then
-    want := p.tyStrip p.exprs[c]!.ty
+    want := p.tyStrip (p.expr c).ty
   let bn := p.eKind b == TK.never
   let cn := p.eKind c == TK.never
   let mut ty := T.unit
@@ -1058,16 +1058,16 @@ partial def elabReturn (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
     errorAt p0 n "'return' outside of a do block".toUTF8
   if p0.action != 0 then
     errorAt p0 n "leanc does not support 'return' inside a nested action `(← ...)`".toUTF8
-  let x := p0.nodes[n]!
-  let (p, a) ← if x.a != 0 then elabExpr p0 x.a p0.exprs[blk]!.ty else pure (p0.mkUnit n)
-  let bx := p.exprs[blk]!
-  let p := if bx.ty == 0 && p.eKind a != TK.never then p.setExpr blk { bx with ty := p.tyStrip p.exprs[a]!.ty } else p
-  checkType p a p.exprs[blk]!.ty n
+  let x := p0.node n
+  let (p, a) ← if x.a != 0 then elabExpr p0 x.a (p0.expr blk).ty else pure (p0.mkUnit n)
+  let bx := p.expr blk
+  let p := if bx.ty == 0 && p.eKind a != TK.never then p.setExpr blk { bx with ty := p.tyStrip (p.expr a).ty } else p
+  checkType p a (p.expr blk).ty n
   let e := mkE p .ret T.never n
   return p.addExpr { e with block := blk, a := a }
 
 partial def elabBreak (p : Prog) (n : Nat) : IO (Prog × Nat) := do
-  let brk := p.nodes[n]!.kind == NK.brk
+  let brk := (p.node n).kind == NK.brk
   if p.loopDepth == 0 then
     errorAt p n ("'".toUTF8 ++ (if brk then "break".toUTF8 else "continue".toUTF8) ++ "' outside of a loop".toUTF8)
   if p.loopDepth < p.action then   -- a loop outside the action
@@ -1077,7 +1077,7 @@ partial def elabBreak (p : Prog) (n : Nat) : IO (Prog × Nat) := do
 
 /-- One statement that is not a `let` (those scope over the rest of the block). -/
 partial def elabStmt (p : Prog) (n : Nat) (expected : Nat) (tail : Bool) : IO (Prog × Nat) := do
-  let x := p.nodes[n]!
+  let x := p.node n
   match x.kind with
   | .assign => elabAssign p n
   | .for_ => elabFor p n
@@ -1093,13 +1093,13 @@ partial def elabStmt (p : Prog) (n : Nat) (expected : Nat) (tail : Bool) : IO (P
 /-- A `let` statement: the rest of the block is its body. -/
 partial def elabStmtsLet (p0 : Prog) (list : Array Nat) (start : Nat) (expected : Nat) (tail : Bool) : IO (Prog × Nat) := do
   let s := list[start]!
-  let x := p0.nodes[s]!
+  let x := p0.node s
   let (p, init) ← elabLetInit p0 s
   if x.a != 0 then
     let r ← elabLetPat p s init list (start + 1) expected tail 0
     return r
   let mark := p.nscope
-  let (p, v) := p.addVar x.name p.exprs[init]!.ty ((x.flag &&& 1) != 0)
+  let (p, v) := p.addVar x.name (p.expr init).ty ((x.flag &&& 1) != 0)
   let p ← if p.is x.name "_".toUTF8 then pure p else bindVar p v s
   noMutShadow p mark s
   let (p, body) ← elabStmts p list (start + 1) expected tail s
@@ -1111,7 +1111,7 @@ partial def elabStmts (p0 : Prog) (list : Array Nat) (start : Nat) (expected : N
     return p0.mkUnit pos
   let s := list[start]!
   let last := start + 1 == list.size
-  if p0.nodes[s]!.kind == NK.let_ && p0.nodes[s]!.c == 0 then
+  if (p0.node s).kind == NK.let_ && (p0.node s).c == 0 then
     let r ← elabStmtsLet p0 list start expected tail
     return r
   let (p, e) ← elabStmt p0 s expected (tail && last)
@@ -1119,8 +1119,8 @@ partial def elabStmts (p0 : Prog) (list : Array Nat) (start : Nat) (expected : N
     if !tail && p.eKind e != TK.never then
       checkType p e T.unit s
     return (p, e)
-  let t := p.tyStrip p.exprs[e]!.ty
-  if p.tys[t]!.kind != TK.unit && p.tys[t]!.kind != TK.never then
+  let t := p.tyStrip (p.expr e).ty
+  if (p.ty t).kind != TK.unit && (p.ty t).kind != TK.never then
     errorAt p s ("this statement produces a ".toUTF8 ++ p.tyName t ++ " that is discarded; bind it with `let _ ← ...`".toUTF8)
   let (p, rest) ← elabStmts p list (start + 1) expected tail s
   return seq2 p e rest s
@@ -1133,32 +1133,32 @@ partial def elabDo (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := 
   let saveDepth := p.loopDepth
   let saveVars := p.doVars
   let mark := p.nscope
-  let list := p.nodes[n]!.list
+  let list := (p.node n).list
   let (p, a) ← elabStmts { p with block := blk, loopDepth := 0, doVars := p.vars.size, action := 0 } list 0 bt true n
-  let mut ty := p.exprs[blk]!.ty
+  let mut ty := (p.expr blk).ty
   if ty == 0 then
-    ty := p.tyStrip p.exprs[a]!.ty
+    ty := p.tyStrip (p.expr a).ty
   if p.eKind a != TK.never && p.kindOf ty != TK.unit then
     checkType p a ty n
-  if p.tys[ty]!.kind == TK.never then
+  if (p.ty ty).kind == TK.never then
     ty := T.unit
-  let p := p.setExpr blk { p.exprs[blk]! with ty := ty, a := a }
+  let p := p.setExpr blk { (p.expr blk) with ty := ty, a := a }
   return ({ p with block := saveBlock, loopDepth := saveDepth, doVars := saveVars, action := p0.action, nscope := mark }, blk)
 
 -- ---- expressions
 partial def elabNum (p : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
   let t := if expected != 0 && (p.tyIsInt expected || p.tyStrip expected == T.chr) then p.tyStrip expected else T.nat
-  return p.mkInt p.nodes[n]!.num (if t == T.chr then T.nat else t) n
+  return p.mkInt (p.node n).num (if t == T.chr then T.nat else t) n
 
 partial def elabStr (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
-  let (p, id) := p0.internStr p0.nodes[n]!.str
+  let (p, id) := p0.internStr (p0.node n).str
   let e := mkE p .str T.str n
   return p.addExpr { e with num := id.toUInt64 }
 
 partial def elabInterp (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
   let mut p := p0
   let mut acc := 0
-  for part in p0.nodes[n]!.list do
+  for part in (p0.node n).list do
     let (q, e) ← elabExpr p part 0
     let (q, s) ← toStr q e part
     let (q, a) ← if acc != 0 then strAppend q acc s n else pure (q, s)
@@ -1171,27 +1171,27 @@ partial def elabInterp (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
   return (p, acc)
 
 partial def elabIndex (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let (p, a) ← elabExpr p0 x.a 0
-  let t := p.tyStrip p.exprs[a]!.ty
+  let t := p.tyStrip (p.expr a).ty
   let (p, i0) ← elabExpr p x.b T.nat
-  if !p.tyIsInt p.exprs[i0]!.ty then
-    errorAt p x.b ("index must be a Nat or USize, got ".toUTF8 ++ p.tyName p.exprs[i0]!.ty)
+  if !p.tyIsInt (p.expr i0).ty then
+    errorAt p x.b ("index must be a Nat or USize, got ".toUTF8 ++ p.tyName (p.expr i0).ty)
   let (p, i) := conv p i0 T.nat n
-  if p.tys[t]!.kind != TK.array && t != T.bytes then
+  if (p.ty t).kind != TK.array && t != T.bytes then
     errorAt p n ("cannot index into ".toUTF8 ++ p.tyName t)
-  let (p, e) := if p.tys[t]!.kind == TK.array then p.mkOp .arrGet p.tys[t]!.elem n 2 a i 0 else p.mkOp .baGet T.u8 n 2 a i 0
+  let (p, e) := if (p.ty t).kind == TK.array then p.mkOp .arrGet (p.ty t).elem n 2 a i 0 else p.mkOp .baGet T.u8 n 2 a i 0
   -- a[i] and a[i]'h: the source proves the index in range
   return (if x.flag == 107 then p.setKernel e 1 else p, e)
 
 partial def elabUnop (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   if x.name == K.bang then
     let (p, a) ← elabExpr p0 x.a T.bool
     checkType p a T.bool x.a
     return p.mkOp .lnot T.bool n 1 a 0 0
   let (p, a) ← elabExpr p0 x.a (if expected != 0 && p0.tyIsInt expected then p0.tyStrip expected else 0)
-  let t := p.tyStrip p.exprs[a]!.ty
+  let t := p.tyStrip (p.expr a).ty
   if !p.tyIsInt t then
     errorAt p n ("operator '".toUTF8 ++ p.name x.name ++ "' needs an integer type".toUTF8)
   if x.name == K.bnot then
@@ -1204,7 +1204,7 @@ partial def elabUnop (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) :
   return p.mkOp .sub t n 2 z a 0
 
 partial def elabIf (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   if x.flag == 1 then
     let r ← elabStmt p0 n expected true
     return r
@@ -1213,22 +1213,22 @@ partial def elabIf (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := 
   let e := mkE p .ite 0 n
   if expected == 0 && isLiteralish p x.b then
     let (p, c) ← elabExpr p x.c 0
-    let (p, b) ← elabExpr p x.b p.exprs[c]!.ty
-    return p.addExpr { e with ty := p.exprs[c]!.ty, a := a, b := b, c := c }
+    let (p, b) ← elabExpr p x.b (p.expr c).ty
+    return p.addExpr { e with ty := (p.expr c).ty, a := a, b := b, c := c }
   let (p, b) ← elabExpr p x.b expected
   let bn := p.eKind b == TK.never
-  let (p, c) ← elabExpr p x.c (if bn then expected else p.exprs[b]!.ty)
+  let (p, c) ← elabExpr p x.c (if bn then expected else (p.expr b).ty)
   if !bn then
-    checkType p c p.exprs[b]!.ty x.c
-  return p.addExpr { e with ty := if bn then p.exprs[c]!.ty else p.exprs[b]!.ty, a := a, b := b, c := c }
+    checkType p c (p.expr b).ty x.c
+  return p.addExpr { e with ty := if bn then (p.expr c).ty else (p.expr b).ty, a := a, b := b, c := c }
 
 partial def elabMatchExpr (p : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
-  let stmt := p.nodes[n]!.flag == 1
+  let stmt := (p.node n).flag == 1
   let r ← elabMatch p n expected stmt stmt
   return r
 
 partial def elabLet (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let (p, init) ← elabLetInit p0 n
   if x.c == 0 then
     errorAt p n "'let' without a body is only allowed inside a do block".toUTF8
@@ -1236,18 +1236,18 @@ partial def elabLet (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) :=
     let r ← elabLetPat p n init Array.empty 0 expected false x.c
     return r
   let mark := p.nscope
-  let (p, v) := p.addVar x.name p.exprs[init]!.ty false
+  let (p, v) := p.addVar x.name (p.expr init).ty false
   let p ← if p.is x.name "_".toUTF8 then pure p else bindVar p v n
   let (p, body) ← elabExpr p x.c expected
   let p := { p with nscope := mark }
   return p.mkLet v init body n
 
 partial def elabAnon (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let t := if expected != 0 then p0.tyStrip expected else 0
   if t == 0 then
     errorAt p0 n "anonymous constructor ⟨...⟩ needs a known expected type".toUTF8
-  let k := p0.tys[t]!.kind
+  let k := (p0.ty t).kind
   if k == TK.prod then
     let r ← elabTuple p0 x.list 0 t n
     return r
@@ -1256,21 +1256,21 @@ partial def elabAnon (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) :
     return r
   if k != TK.struct_ then
     errorAt p0 n ("anonymous constructor used where ".toUTF8 ++ p0.tyName t ++ " is expected".toUTF8)
-  let p ← resolveDecl p0 p0.tys[t]!.decl
+  let p ← resolveDecl p0 (p0.ty t).decl
   let r ← elabCtorApp p t 0 x.list n
   return r
 
 partial def elabArrLit (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
   let t := if expected != 0 then p0.tyStrip expected else 0
-  let mut et := if t != 0 && p0.tys[t]!.kind == TK.array then p0.tys[t]!.elem else 0
+  let mut et := if t != 0 && (p0.ty t).kind == TK.array then (p0.ty t).elem else 0
   let mut p := p0
   let mut args : Array Nat := Array.empty
-  for item in p0.nodes[n]!.list do
+  for item in (p0.node n).list do
     let (q, e) ← elabArg p item et
     p := q
     args := args.push e
     if et == 0 then
-      et := p.tyStrip p.exprs[e]!.ty
+      et := p.tyStrip (p.expr e).ty
   if et == 0 then
     errorAt p n "cannot infer the element type of #[]; add a type annotation".toUTF8
   let (q, ta) := p.tyArray et
@@ -1278,19 +1278,19 @@ partial def elabArrLit (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat)
   return q.addExpr { e with args := args }
 
 partial def elabAscribe (p0 : Prog) (n : Nat) : IO (Prog × Nat) := do
-  let x := p0.nodes[n]!
+  let x := p0.node n
   let (p, t) ← resolveType p0 x.ty p0.cxDecl true
   let (p, e) ← elabExpr p x.a t
   checkType p e t n
   return (p, e)
 
 partial def elabNested (p0 : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
-  let (p, e) ← elabExpr { p0 with action := p0.loopDepth + 1 } p0.nodes[n]!.a expected
+  let (p, e) ← elabExpr { p0 with action := p0.loopDepth + 1 } (p0.node n).a expected
   let p := { p with action := p0.action }
-  if !p.isIo p.exprs[e]!.ty then
+  if !p.isIo (p.expr e).ty then
     return (p, e)
   -- running the action here yields its plain result
-  let (p, v) := p.addVar 0 p.exprs[e]!.ty false
+  let (p, v) := p.addVar 0 (p.expr e).ty false
   let (p, l) := p.mkLocal v n
   return p.mkLet v e l n
 
@@ -1301,7 +1301,7 @@ partial def elabStmtExpr (p : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat
   return r
 
 partial def elabExpr (p : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) := do
-  let x := p.nodes[n]!
+  let x := p.node n
   match x.kind with
   | .num => elabNum p n expected
   | .chr => return p.mkInt x.num T.chr n
@@ -1330,35 +1330,35 @@ partial def elabExpr (p : Prog) (n : Nat) (expected : Nat) : IO (Prog × Nat) :=
 
 /-- A constant's initialiser, once, at its first reference (inside the body that refers to it). -/
 partial def elabGlobal (p0 : Prog) (g : Nat) : IO Prog := do
-  let g0 := p0.globals[g]!
+  let g0 := p0.glob g
   if g0.compiled then
     if g0.ty == 0 then
       errorAt p0 g0.node ("constant '".toUTF8 ++ p0.name g0.name ++ "' is defined in terms of itself".toUTF8)
     return p0
   let p := p0.setGlobal g { g0 with compiled := true }
   let (p, c) := p.enterCx g0.node
-  let d := p.nodes[g0.node]!
+  let d := p.node g0.node
   if d.ty == 0 then
     errorAt p g0.node ("'".toUTF8 ++ p.name g0.name ++ "' needs an explicit type".toUTF8)
   let (p, t) ← resolveType p d.ty g0.node false
   let (p, init) ← elabExpr p d.a t
   checkType p init t d.a
   let (p, vs) := p.leaveCx c
-  let p := p.setGlobal g { p.globals[g]! with init := init, ty := t, vars := vs }
-  if p.exprs[init]!.kind == EK.int then   -- inlined at every use: no storage, no initialiser
+  let p := p.setGlobal g { (p.glob g) with init := init, ty := t, vars := vs }
+  if (p.expr init).kind == EK.int then   -- inlined at every use: no storage, no initialiser
     return p
   let n := p.nglobals
-  let p := p.setGlobal g { p.globals[g]! with stored := true, index := n }
+  let p := p.setGlobal g { (p.glob g) with stored := true, index := n }
   let p := { p with nglobals := n + 1 }
   return p.pushGwork g
 end
 
 /-- Elaborates the body of a queued function; what it calls joins `Prog.work`. -/
 def elabFunc (p : Prog) (f : Nat) : IO Prog := do
-  if p.funcs[f]!.compiled then
+  if (p.func f).compiled then
     return p
-  let p ← resolveSig (p.setFunc f { p.funcs[f]! with compiled := true }) f
-  let fr := p.funcs[f]!
+  let p ← resolveSig (p.setFunc f { (p.func f) with compiled := true }) f
+  let fr := p.func f
   let (q, c) := p.enterCx fr.node
   let mut p := q
   for i in [0:fr.ptypes.size] do
@@ -1366,12 +1366,12 @@ def elabFunc (p : Prog) (f : Nat) : IO Prog := do
     p := q2.setVar v { q2.vars[v]! with isParam := true, slot := i }
     p ← bindVar p v fr.node
   let ret := p.tyStrip fr.ret
-  let a := p.nodes[fr.node]!.a
+  let a := (p.node fr.node).a
   let (q, body) ← elabExpr p a ret
   p := q
-  if p.tys[ret]!.kind != TK.unit || p.eKind body != TK.never then
+  if (p.ty ret).kind != TK.unit || p.eKind body != TK.never then
     checkType p body ret a
   let (q, vs) := p.leaveCx c
-  return q.setFunc f { q.funcs[f]! with body := body, vars := vs }
+  return q.setFunc f { (q.func f) with body := body, vars := vs }
 
 end Leanc

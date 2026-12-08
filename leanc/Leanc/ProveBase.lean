@@ -27,19 +27,19 @@ def A.ite : UInt64 := 11
 /-- The number of an operation, as an `A.op` atom keeps it. -/
 def Op.n (o : Op) : UInt64 := (Op.code o).toUInt64
 
-def Lin.no : Array UInt64 := (Lin.const 0).set! 1 10
-def Lin.isNo (l : Array UInt64) : Bool := l[1]! == 10
+def Lin.no : Array UInt64 := (Array.replicate 18 (0 : UInt64)).set 1 10
+def Lin.isNo (l : Array UInt64) : Bool := if h : 1 < l.size then l[1] == 10 else true
 /-- A single atom with coefficient 1 and no constant. -/
-def Lin.plain (l : Array UInt64) : Bool := l[1]! == 1 && l[10]! == 1 && l[0]! == 0
+def Lin.plain (l : Array UInt64) : Bool := if h : 10 < l.size then l[1] == 1 && l[10] == 1 && l[0] == 0 else false
 
 /-- The form at word `off` of a table, as a value of its own. -/
 def Lin.getAt (a : Array UInt64) (off : Nat) : Array UInt64 := Lin.copy (Array.replicate 18 (0 : UInt64)) 0 a off
-def Lin.get (a : Array UInt64) (i : Nat) : Array UInt64 := Lin.getAt a (i * 18)
+def Lin.get (a : Array UInt64) (i : Nat) : Array UInt64 := if i < a.size / 18 then Lin.getAt a (i * 18) else Lin.no
 
 /-- The form `l` written at `18 · i` of a table, which grows to hold it. -/
 def Lin.put (a0 : Array UInt64) (i : Nat) (l : Array UInt64) : Array UInt64 := Id.run do
   let mut a := a0
-  while a.size < i * 18 + 18 do
+  while a.size / 18 ≤ i do
     a := a.push (0 : UInt64)
   return Lin.copy a (i * 18) l 0
 
@@ -229,7 +229,7 @@ def Pv.defLe (pv : Pv) (t : UInt64) (a b : Array UInt64) (c : UInt64) : Pv :=
 
 def Pv.typeUb (p : Prog) (t0 : Nat) : UInt64 :=
   let t := p.tyStrip t0
-  let k := p.tys[t]!.kind
+  let k := (p.ty t).kind
   if k.isPtr || k == TK.nat || k == TK.enum then Lin.inf
   else
     let b := p.tyBits t
@@ -253,8 +253,8 @@ def Pv.opTerm (pv : Pv) (p : Prog) (op : UInt64) (t : Nat) (args : Array UInt64)
 
 /-- The element count of the array a constant holds when its initialiser is an array literal; else 0. -/
 def Pv.globLit (p : Prog) (ptr : UInt64) : Nat :=
-  let init := p.globals[(ptr - 0x100000000).toNat]!.init
-  if init != 0 && p.exprs[init]!.kind == EK.arrLit then p.exprs[init]!.args.size + 1 else 0
+  let init := (p.glob ((ptr - 0x100000000).toNat)).init
+  if init != 0 && (p.expr init).kind == EK.arrLit then (p.expr init).args.size + 1 else 0
 
 /-- The size of the array atom `a` stands for. -/
 partial def Pv.sizeOf (pv0 : Pv) (p : Prog) (a : UInt64) : Pv × Array UInt64 :=
@@ -429,7 +429,8 @@ def Pv.prove (pv0 : Pv) (goal : Array UInt64) : Pv × Bool := Id.run do
   else
     let r := pv.r0
     pv := { pv with r0 := Array.empty }
-    let r2 := Lin.addTo r 0 goal 0 0xffffffffffffffff (Lin.const 0xffffffffffffffff) 0 1
+    let rv : Vector UInt64 r.size := ⟨r, rfl⟩
+    let r2 := (Lin.addTo rv 0 goal 0 0xffffffffffffffff (Lin.const 0xffffffffffffffff) 0 1).toArray
     let made := r2[1]! <= 8   -- read before r2 goes back, which must leave it unshared for gather
     pv := { pv with r0 := r2 }
     if made then
@@ -514,7 +515,7 @@ partial def Pv.assume (pv0 : Pv) (v : Array UInt64) (truth : Bool) : Pv :=
 
 -- ---------------------------------------------------------------- measures, marks
 def Pv.isArr (p : Prog) (t : Nat) : Bool :=
-  let k := p.tys[p.tyStrip t]!.kind
+  let k := (p.ty (p.tyStrip t)).kind
   k == TK.array || k == TK.bytes
 
 /-- What is compared of a value where two paths meet: the number, or an array's size; `Lin.no` for
@@ -707,7 +708,7 @@ def Pv.fieldClaims (pv0 : Pv) (p : Prog) (t0 tag field : UInt64) (ft : Nat) : Pv
 /-- Values of type `t` also come from outside the program: nothing is claimed of their fields. -/
 partial def Pv.openType (pv0 : Pv) (p : Prog) (t0 : Nat) : Pv := Id.run do
   let t := p.tyStrip t0
-  let x := p.tys[t]!
+  let x := p.ty t
   if !pv0.whole || !x.kind.isPtr || x.kind == TK.str || x.kind == TK.bytes || pv0.opened.size == 512 then
     return pv0
   for o in pv0.opened do
@@ -742,16 +743,16 @@ def Pv.fieldCheck (pv0 : Pv) (p : Prog) (t tag field : UInt64) (ft : Nat) (v : A
 /-- The body returns `v`. -/
 def Pv.leave (pv0 : Pv) (p : Prog) (v : Array UInt64) : Pv :=
   let g := pv0.curg
-  let pv := if g != 0 then pv0.fieldCheck p (g + 0x100000000).toUInt64 0xffffffffffffffff 0 p.globals[g]!.ty v else pv0
+  let pv := if g != 0 then pv0.fieldCheck p (g + 0x100000000).toUInt64 0xffffffffffffffff 0 (p.glob g).ty v else pv0
   let f := pv.curf
   if f == 0 || pv.ctw f 0 == 0 || pv.ctw f 4 == 0 then pv
   else
-    let (q, m) := pv.measure p p.funcs[f]!.ret v
+    let (q, m) := pv.measure p (p.func f).ret v
     if !Lin.ok m 0 then q
     else
       let ms := q.pm
       let q := { q with pm := Array.empty }
-      let q := { q with pm := Lin.put ms p.funcs[f]!.ptypes.size m }
+      let q := { q with pm := Lin.put ms (p.func f).ptypes.size m }
       let (q2, cnt) := q.claimsCheck (q.ctw f 3).toNat (q.ctw f 4).toNat q.pm
       q2.ctset f 6 (q2.ctw f 6 + cnt)
 
@@ -797,7 +798,7 @@ def Pv.proj (pv0 : Pv) (a0 : UInt64) (field tag : UInt64) (p : Prog) (t of : Nat
   return (q.keep p x f, Lin.atom x)
 
 partial def Pv.bind (pv0 : Pv) (p : Prog) (pat : Nat) (v : Array UInt64) : Pv := Id.run do
-  let x := p.pats[pat]!
+  let x := p.pat pat
   let mut pv := pv0
   if x.kind == PK.var then
     pv := pv.curSet x.var v
@@ -806,12 +807,12 @@ partial def Pv.bind (pv0 : Pv) (p : Prog) (pat : Nat) (v : Array UInt64) : Pv :=
   else if x.kind == PK.ctor then
     for k in [0:x.sub.size] do
       let (q, a) := pv.atomOf v
-      let (q2, f) := q.proj a k.toUInt64 x.num p p.pats[x.sub[k]!]!.ty x.ty
+      let (q2, f) := q.proj a k.toUInt64 x.num p (p.pat x.sub[k]!).ty x.ty
       pv := q2.bind p x.sub[k]! f
   return pv
 
 partial def Pv.unbind (pv0 : Pv) (p : Prog) (pat : Nat) : Pv := Id.run do
-  let x := p.pats[pat]!
+  let x := p.pat pat
   let mut pv := pv0
   if x.kind == PK.var then
     pv := pv.curSet x.var (Lin.const 0)
@@ -820,7 +821,7 @@ partial def Pv.unbind (pv0 : Pv) (p : Prog) (pat : Nat) : Pv := Id.run do
   return pv
 
 partial def Pv.irrefutable (p : Prog) (pat : Nat) : Bool := Id.run do
-  let x := p.pats[pat]!
+  let x := p.pat pat
   if x.kind == PK.int then
     return false
   if x.kind == PK.ctor && p.tyNctors x.ty > 1 then
@@ -946,8 +947,8 @@ def Pv.arithBits (pv0 : Pv) (p : Prog) (t : Nat) (op : UInt64) (a b : Array UInt
 
 /-- The value of an operation on numbers; `e` is marked where it is on Nat and can leave 64 bits. -/
 def Pv.arith (pv0 : Pv) (p : Prog) (e : Nat) (op0 : UInt64) (a : Array UInt64) (b0 : Array UInt64) : Pv × Array UInt64 := Id.run do
-  let t := p.tyStrip p.exprs[e]!.ty
-  let nat := p.tys[t]!.kind == TK.nat
+  let t := p.tyStrip (p.expr e).ty
+  let nat := (p.ty t).kind == TK.nat
   let bits := p.tyBits t
   let max : UInt64 := if bits >= 63 then Lin.big else ((1 : UInt64) <<< bits.toUInt64) - 1
   let mut op := op0
@@ -1111,21 +1112,21 @@ structure Sc where
   brk : Bool
   deriving Inhabited
 
-partial def Sc.walk (s0 : Sc) (p : Prog) (blk : Nat) (e : Nat) (depth : Nat) : Sc := Id.run do
+partial def Sc.walk (s0 : Sc) (p : Prog) (blk : Nat) (e : Nat) (inLoop : Bool) : Sc := Id.run do
   if e == 0 then
     return s0
-  let x := p.exprs[e]!
+  let x := p.expr e
   let mut s := s0
-  if x.kind == EK.assign && s.seen[x.var]! == 0 then
+  if x.kind == EK.assign && Bytes.get0 s.seen x.var == 0 then
     let sn := s.seen
     let vs := s.vars
     s := { s with seen := ByteArray.empty, vars := Array.empty }
-    s := { s with seen := sn.set! x.var 1, vars := vs.push x.var }
+    s := { s with seen := if h : x.var < sn.size then sn.set x.var 1 else sn, vars := vs.push x.var }
   if x.kind == EK.ret && x.block == blk then
     s := { s with ret := true }
-  if x.kind == EK.brk && depth == 0 then
+  if x.kind == EK.brk && !inLoop then
     s := { s with brk := true }
-  let d := if x.kind == EK.loop then depth + 1 else depth
+  let d := inLoop || x.kind == EK.loop
   s := ((s.walk p blk x.a d).walk p blk x.b d).walk p blk x.c d
   for a in x.args do
     s := s.walk p blk a d
@@ -1136,6 +1137,6 @@ partial def Sc.walk (s0 : Sc) (p : Prog) (blk : Nat) (e : Nat) (depth : Nat) : S
 /-- The variables `a`, `b` and `c` assign; whether they return to `blk`, whether they break. -/
 def Sc.of (p : Prog) (nvars : Nat) (blk a b c : Nat) : Sc :=
   let s : Sc := ⟨Array.empty, Live.zeros nvars, false, false⟩
-  ((s.walk p blk a 0).walk p blk b 0).walk p blk c 0
+  ((s.walk p blk a false).walk p blk b false).walk p blk c false
 
 end Leanc

@@ -314,7 +314,7 @@ def Gen.fnLabelOf (g0 : Gen) (f : Nat) : Gen × Nat :=
 
 def Gen.rtLabel (g : Gen) (p : Prog) (name : ByteArray) : IO (Gen × Nat) := do
   let f := mapGet p.funcOf (p.names.find name)   -- findFunc (ElabDecl.lean), which this file does not import
-  if f == 0 || !p.funcs[f]!.queued then
+  if f == 0 || !(p.func f).queued then
     fatal ("internal: runtime function ".toUTF8 ++ name ++ " not available".toUTF8)
   return g.fnLabelOf f
 
@@ -342,9 +342,9 @@ def Gen.panicIf (g0 : Gen) (cc kind : UInt64) (line : Nat) : IO Gen := do
 Only the jump goes: the compare before it is the caller's. -/
 def Gen.checkIf (g : Gen) (p : Prog) (e : Nat) (cc kind : UInt64) : IO Gen := do
   if Bytes.get0 g.safe e != 1 && Bytes.get0 g.kern e == 0 then
-    g.panicIf cc kind p.exprs[e]!.line
+    g.panicIf cc kind (p.expr e).line
   else if g.keep then
-    g.panicIf cc Pn.proof p.exprs[e]!.line
+    g.panicIf cc Pn.proof (p.expr e).line
   else
     return g
 
@@ -401,13 +401,13 @@ def Gen.scopePopTo (g0 : Gen) (p : Prog) (depth : Nat) (keepRax : Bool) : IO Gen
   return { g with scope := a }
 
 def Gen.hasValue (p : Prog) (t : Nat) : Bool :=
-  let k := p.tys[p.tyStrip t]!.kind
+  let k := (p.ty (p.tyStrip t)).kind
   k != TK.unit && k != TK.never
 
 -- ---------------------------------------------------------------- constants and paths
 
 def Gen.globalAddr (p : Prog) (gl : Nat) : UInt64 :=
-  Gen.bssBase + 0x1000 + 16 * p.globals[gl]!.index.toUInt64
+  Gen.bssBase + 0x1000 + 16 * (p.glob gl).index.toUInt64
 
 /-- Makes sure the constant is initialised; leaves its slot's address in rcx. -/
 def Gen.globalReady (g0 : Gen) (p : Prog) (gl : Nat) : IO Gen := do
@@ -415,13 +415,13 @@ def Gen.globalReady (g0 : Gen) (p : Prog) (gl : Nat) : IO Gen := do
   let g := ((g0.movRI R.rcx a).insMem 0 0x80 Enc.no 7 R.rcx 0).b1 0   -- cmp byte [rcx], 0
   let g := g.jcc8 CC.ne
   let ok := g.code.size
-  let l := g.globalLabel[p.globals[gl]!.index]!
+  let l := g.globalLabel[(p.glob gl).index]!
   let g := (g.call l).movRI R.rcx a
   g.patch8 ok
 
 /-- A borrowed read of a path (a local, a constant, fields of either) into `reg`. -/
 partial def Gen.path (g0 : Gen) (p : Prog) (e : Nat) (reg : UInt64) : IO Gen := do
-  let x := p.exprs[e]!
+  let x := p.expr e
   if x.kind == EK.loc then
     return g0.loadVar reg x.var
   else if x.kind == EK.glob then
@@ -432,12 +432,12 @@ partial def Gen.path (g0 : Gen) (p : Prog) (e : Nat) (reg : UInt64) : IO Gen := 
     return g.movRM reg reg (16 + 8 * x.num)
 
 def Gen.isSimple (p : Prog) (e : Nat) : Bool :=
-  let x := p.exprs[e]!
+  let x := p.expr e
   if x.kind == EK.int then x.num <= 0x7fffffff else x.kind == EK.loc && !p.tyIsPtr x.ty
 
 /-- `op rax, <simple>`. -/
 def Gen.aluSimple (g : Gen) (p : Prog) (op : UInt64) (e : Nat) : Gen :=
-  let x := p.exprs[e]!
+  let x := p.expr e
   if x.kind == EK.int then g.aluRI op R.rax x.num
   else
     let r := g.reg[x.var]!
@@ -469,7 +469,7 @@ def Gen.releaseTemps (g0 : Gen) (p : Prog) (args : Array Nat) (temps : ByteArray
   for i in [0:temps.size] do
     if temps[i]! != 0 then
       g := g.movRM R.rcx R.rsp (8 * i).toUInt64
-      g ← g.release p R.rcx p.exprs[args[i]!]!.ty true
+      g ← g.release p R.rcx (p.expr args[i]!).ty true
   return g
 
 def Gen.allocObj (g0 : Gen) (p : Prog) (nfields : Nat) (tag : UInt64) : IO Gen := do
@@ -479,7 +479,7 @@ def Gen.allocObj (g0 : Gen) (p : Prog) (nfields : Nat) (tag : UInt64) : IO Gen :
   return g.storeImm R.rax 8 tag
 
 def Gen.pathHasGlobal (p : Prog) (e : Nat) : Bool :=
-  p.exprs[Live.leaf p e]!.kind == EK.glob
+  (p.expr (Live.leaf p e)).kind == EK.glob
 
 -- ---------------------------------------------------------------- registers
 
@@ -487,13 +487,13 @@ def Gen.pathHasGlobal (p : Prog) (e : Nat) : Bool :=
 partial def Gen.countUses (g0 : Gen) (p : Prog) (e : Nat) (w : UInt64) : Gen := Id.run do
   if e == 0 then
     return g0
-  let x := p.exprs[e]!
+  let x := p.expr e
   let mut g := g0
   let mut add : UInt64 := 0
   if x.kind == EK.loc || x.kind == EK.let_ || x.kind == EK.assign then
     add := w
   -- `let x := Fast.hot ...`: the program says this one is worth a register
-  if x.kind == EK.let_ && x.a != 0 && p.exprs[x.a]!.kind == EK.op && p.exprs[x.a]!.op == Op.hot then
+  if x.kind == EK.let_ && x.a != 0 && (p.expr x.a).kind == EK.op && (p.expr x.a).op == Op.hot then
     add := add + 0x10000000000
   if add != 0 then
     let u := g.uses
@@ -536,7 +536,7 @@ def Gen.assignRegs (g0 : Gen) (p : Prog) (body : Nat) : Gen × Nat := Id.run do
 
 /-- Strings, byte arrays and arrays: release the elements of an array of pointers, then free. -/
 def Gen.dropArray (g0 : Gen) (p : Prog) (t : Nat) (freeFn : Nat) : IO Gen := do
-  let x := p.tys[t]!
+  let x := p.ty t
   let mut g := g0
   if x.kind == TK.array && p.tyIsPtr x.elem then
     g := g.pushImm 0   -- [rbp-8] = index
@@ -579,7 +579,7 @@ def Gen.drop (g0 : Gen) (p : Prog) (t : Nat) : IO Gen := do
   let l := g0.dropLabel[t]!
   let g := ((g0.place l).b1 0x55).movRR R.rbp R.rsp
   let (g, freeFn) ← g.rtLabel p "Rt.free".toUTF8
-  let k := p.tys[t]!.kind
+  let k := (p.ty t).kind
   let g ← if k == TK.str || k == TK.bytes || k == TK.array then g.dropArray p t freeFn else g.dropObj p t freeFn
   return (g.b1 0xC9).b1 0xC3
 

@@ -156,7 +156,7 @@ def run (args : Array ByteArray) : IO UInt32 := do
     fatal (o.input ++ ": no 'main' definition (expected `def main : IO Unit`)".toUTF8)
   let (q, _f) ← require p "main".toUTF8
   p := q
-  if p.funcs[mainFn]!.ptypes.size != 0 then
+  if (p.func mainFn).ptypes.size != 0 then
     fatal (o.input ++ ": main must take no parameters (use Sys.args for the command line)".toUTF8)
 
   let mut i := 0

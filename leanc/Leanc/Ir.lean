@@ -319,6 +319,15 @@ def noVar : Var := ⟨0, 0, false, false, 0⟩
 def noFunc : Func := ⟨0, 0, 0, Array.empty, Array.empty, 0, 0, false, false, false, 0, Array.empty⟩
 def noGlobal : Global := ⟨0, 0, 0, 0, Array.empty, false, false, 0⟩
 
+-- Row `i` of a table; past its end, row 0, which means none.
+@[inline] def Prog.node (p : Prog) (i : Nat) : Node := if h : i < p.nodes.size then p.nodes[i] else noNode
+@[inline] def Prog.ty (p : Prog) (i : Nat) : Ty := if h : i < p.tys.size then p.tys[i] else noTy
+@[inline] def Prog.decl (p : Prog) (i : Nat) : TypeDecl := if h : i < p.decls.size then p.decls[i] else noDecl
+@[inline] def Prog.func (p : Prog) (i : Nat) : Func := if h : i < p.funcs.size then p.funcs[i] else noFunc
+@[inline] def Prog.glob (p : Prog) (i : Nat) : Global := if h : i < p.globals.size then p.globals[i] else noGlobal
+@[inline] def Prog.expr (p : Prog) (i : Nat) : Expr := if h : i < p.exprs.size then p.exprs[i] else noExpr
+@[inline] def Prog.pat (p : Prog) (i : Nat) : Pat := if h : i < p.pats.size then p.pats[i] else noPat
+
 /-- The program before the first module: the names of `Names.init`, row 0 of every table, the twelve
 primitive types. -/
 def Prog.init : Prog :=
@@ -359,7 +368,7 @@ def Prog.pushTy (p : Prog) (t : Ty) : Prog :=
 def Prog.setTy (p : Prog) (i : Nat) (t : Ty) : Prog :=
   let xs := p.tys
   let p := { p with tys := Array.empty }
-  { p with tys := xs.set! i t }
+  { p with tys := if h : i < xs.size then xs.set i t else xs }
 
 def Prog.pushDecl (p : Prog) (d : TypeDecl) : Prog :=
   let xs := p.decls
@@ -369,7 +378,7 @@ def Prog.pushDecl (p : Prog) (d : TypeDecl) : Prog :=
 def Prog.setDecl (p : Prog) (i : Nat) (d : TypeDecl) : Prog :=
   let xs := p.decls
   let p := { p with decls := Array.empty }
-  { p with decls := xs.set! i d }
+  { p with decls := if h : i < xs.size then xs.set i d else xs }
 
 def Prog.pushFunc (p : Prog) (f : Func) : Prog :=
   let xs := p.funcs
@@ -379,7 +388,7 @@ def Prog.pushFunc (p : Prog) (f : Func) : Prog :=
 def Prog.setFunc (p : Prog) (i : Nat) (f : Func) : Prog :=
   let xs := p.funcs
   let p := { p with funcs := Array.empty }
-  { p with funcs := xs.set! i f }
+  { p with funcs := if h : i < xs.size then xs.set i f else xs }
 
 def Prog.pushGlobal (p : Prog) (g : Global) : Prog :=
   let xs := p.globals
@@ -389,7 +398,7 @@ def Prog.pushGlobal (p : Prog) (g : Global) : Prog :=
 def Prog.setGlobal (p : Prog) (i : Nat) (g : Global) : Prog :=
   let xs := p.globals
   let p := { p with globals := Array.empty }
-  { p with globals := xs.set! i g }
+  { p with globals := if h : i < xs.size then xs.set i g else xs }
 
 /-- A new expression, and its `kernel` byte. -/
 def Prog.pushExpr (p : Prog) (e : Expr) : Prog :=
@@ -401,12 +410,12 @@ def Prog.pushExpr (p : Prog) (e : Expr) : Prog :=
 def Prog.setExpr (p : Prog) (i : Nat) (e : Expr) : Prog :=
   let xs := p.exprs
   let p := { p with exprs := Array.empty }
-  { p with exprs := xs.set! i e }
+  { p with exprs := if h : i < xs.size then xs.set i e else xs }
 
 def Prog.setKernel (p : Prog) (i : Nat) (v : UInt8) : Prog :=
   let ks := p.kernel
   let p := { p with kernel := ByteArray.empty }
-  { p with kernel := ks.set! i v }
+  { p with kernel := if h : i < ks.size then ks.set i v else ks }
 
 def Prog.pushPat (p : Prog) (x : Pat) : Prog :=
   let xs := p.pats
@@ -430,8 +439,9 @@ def Prog.pushDyn (p : Prog) (b : Builtin) : Prog :=
 
 /-- The id of a string literal: that of an equal one, or a new one. -/
 def Prog.internStr (p : Prog) (s : ByteArray) : Prog × Nat := Id.run do
-  for i in [0:p.strs.size] do
-    if p.strs[i]! == s then
+  for h : i in [0:p.strs.size] do
+    have : i < p.strs.size := h.upper
+    if p.strs[i] == s then
       return (p, i)
   let id := p.strs.size
   let xs := p.strs
@@ -441,7 +451,7 @@ def Prog.internStr (p : Prog) (s : ByteArray) : Prog × Nat := Id.run do
 -- ---------------------------------------------------------------- the body in hand
 /-- A new variable of the body in hand; `name` 0 for a temporary. -/
 def Prog.newVar (p : Prog) (name : Name) (ty : Nat) (isMut : Bool) : Prog :=
-  let x := p.tys[ty]!
+  let x := p.ty ty
   let v : Var := ⟨name, if x.kind == TK.io then x.elem else ty, false, isMut, 0⟩
   let xs := p.vars
   let p := { p with vars := Array.empty }
@@ -450,7 +460,7 @@ def Prog.newVar (p : Prog) (name : Name) (ty : Nat) (isMut : Bool) : Prog :=
 def Prog.setVar (p : Prog) (i : Nat) (v : Var) : Prog :=
   let xs := p.vars
   let p := { p with vars := Array.empty }
-  { p with vars := xs.set! i v }
+  { p with vars := if h : i < xs.size then xs.set i v else xs }
 
 /-- Puts a variable in scope. The caller has tested the limit of 1,024. -/
 def Prog.bind (p : Prog) (name : Name) (v : Nat) : Prog :=
@@ -458,8 +468,8 @@ def Prog.bind (p : Prog) (name : Name) (v : Nat) : Prog :=
   let ns := p.scopeName
   let vs := p.scopeVar
   let p := { p with scopeName := Array.empty, scopeVar := Array.empty }
-  if n < ns.size then { p with scopeName := ns.set! n name, scopeVar := vs.set! n v, nscope := n + 1 }
-  else { p with scopeName := ns.push name, scopeVar := vs.push v, nscope := n + 1 }
+  if h : n < ns.size ∧ n < vs.size then { p with scopeName := ns.set n name, scopeVar := vs.set n v, nscope := n + 1 }
+  else { p with scopeName := ns.push name, scopeVar := vs.push v, nscope := ns.size + 1 }
 
 -- ---------------------------------------------------------------- the name tables
 /-- A table indexed by name: grows with zeros; a put overwrites. -/
@@ -518,7 +528,7 @@ def Expr.argAt (x : Expr) (i : Nat) : Nat :=
 -- ---------------------------------------------------------------- the type table
 def Prog.derive (p : Prog) (kind : TK) (elem a b : Nat) : Prog × Nat := Id.run do
   for i in [13:p.tys.size] do
-    let t := p.tys[i]!
+    let t := p.ty i
     if t.kind == kind && t.elem == elem && t.a == a && t.b == b then
       return (p, i)
   let id := p.tys.size
@@ -530,7 +540,7 @@ def Prog.tyProd (p : Prog) (a b : Nat) : Prog × Nat := p.derive TK.prod 0 a b
 
 /-- The IO view of a type: a row of its own, made once. Never assume one cannot sit inside another type. -/
 def Prog.tyIo (p : Prog) (t : Nat) : Prog × Nat :=
-  let x := p.tys[t]!
+  let x := p.ty t
   if x.kind == TK.io then (p, t)
   else if x.ioTy != 0 then (p, x.ioTy)
   else
@@ -540,14 +550,14 @@ def Prog.tyIo (p : Prog) (t : Nat) : Prog × Nat :=
 
 /-- The type without its IO view. -/
 def Prog.tyStrip (p : Prog) (t : Nat) : Nat :=
-  let x := p.tys[t]!
+  let x := p.ty t
   if x.kind == TK.io then x.elem else t
 
-def Prog.tyIsPtr (p : Prog) (t : Nat) : Bool := p.tys[p.tyStrip t]!.kind.isPtr
-def Prog.tyIsInt (p : Prog) (t : Nat) : Bool := p.tys[p.tyStrip t]!.kind.isInt
+def Prog.tyIsPtr (p : Prog) (t : Nat) : Bool := (p.ty (p.tyStrip t)).kind.isPtr
+def Prog.tyIsInt (p : Prog) (t : Nat) : Bool := (p.ty (p.tyStrip t)).kind.isInt
 
 def Prog.tyBits (p : Prog) (t : Nat) : Nat :=
-  match p.tys[p.tyStrip t]!.kind with
+  match (p.ty (p.tyStrip t)).kind with
   | .u8 => 8
   | .u16 => 16
   | .u32 | .chr => 32
@@ -555,14 +565,14 @@ def Prog.tyBits (p : Prog) (t : Nat) : Nat :=
   | _ => 64
 
 partial def Prog.tyName (p : Prog) (t : Nat) : ByteArray :=
-  let x := p.tys[t]!
+  let x := p.ty t
   match x.kind with
   | .nil => "?".toUTF8
   | .io => "IO ".toUTF8 ++ p.tyName x.elem
   | .array => "Array ".toUTF8 ++ p.tyName x.elem
   | .option => "Option ".toUTF8 ++ p.tyName x.elem
   | .prod => "(".toUTF8 ++ p.tyName x.a ++ " × ".toUTF8 ++ p.tyName x.b ++ ")".toUTF8
-  | .struct_ | .ind | .enum => p.names.get p.decls[x.decl]!.name
+  | .struct_ | .ind | .enum => p.names.get (p.decl x.decl).name
   | .nat => "Nat".toUTF8
   | .u8 => "UInt8".toUTF8
   | .u16 => "UInt16".toUTF8
@@ -577,32 +587,39 @@ partial def Prog.tyName (p : Prog) (t : Nat) : ByteArray :=
   | .never => "<never>".toUTF8
 
 def Prog.tyNctors (p : Prog) (t : Nat) : Nat :=
-  let x := p.tys[p.tyStrip t]!
+  let x := p.ty (p.tyStrip t)
   match x.kind with
   | .option | .bool => 2
   | .prod => 1
-  | .struct_ | .ind | .enum => p.decls[x.decl]!.ctors.size
+  | .struct_ | .ind | .enum => (p.decl x.decl).ctors.size
   | _ => 0
 
 def Prog.tyCtorNfields (p : Prog) (t : Nat) (tag : Nat) : Nat :=
-  let x := p.tys[p.tyStrip t]!
+  let x := p.ty (p.tyStrip t)
   match x.kind with
   | .option => tag
   | .prod => 2
-  | .struct_ | .ind => p.decls[x.decl]!.ctors[tag]!.fields.size
+  | .struct_ | .ind =>
+    let cs := (p.decl x.decl).ctors
+    if h : tag < cs.size then cs[tag].fields.size else 0
   | _ => 0
 
 def Prog.tyCtorField (p : Prog) (t : Nat) (tag : Nat) (i : Nat) : Nat :=
-  let x := p.tys[p.tyStrip t]!
+  let x := p.ty (p.tyStrip t)
   match x.kind with
   | .option => x.elem
   | .prod => if i == 0 then x.a else x.b
-  | .struct_ | .ind => p.decls[x.decl]!.ctors[tag]!.fields[i]!.ty
+  | .struct_ | .ind =>
+    let cs := (p.decl x.decl).ctors
+    if h : tag < cs.size then
+      let fs := cs[tag].fields
+      if h2 : i < fs.size then fs[i].ty else 0
+    else 0
   | _ => 0
 
 -- ---------------------------------------------------------------- errors at a node
 def errorAt (p : Prog) (node : Nat) (msg : ByteArray) : IO Unit := do
-  let n := p.nodes[node]!
+  let n := p.node node
   fatalAt (if n.file == 0 then "?".toUTF8 else p.names.get n.file) n.line n.col msg
 
 end Leanc
