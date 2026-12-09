@@ -261,3 +261,15 @@ def main : IO Unit := do
     #[w programData2, w program2, w third, w payer, r rent, r clock, rs payer]]
   showAccount bank "program data" programData2
   showAccount bank "the payer" payer
+  -- a version 3 program names its system calls in the calls themselves: it is deployed whatever it calls
+  let stranger := Hex.decode ("7f454c46020101000000000000000000" ++ "0300f70001000000" ++ "0000000001000000" ++
+    "4000000000000000" ++ "0000000000000000" ++ "03000000" ++ "400038000100400000000000" ++
+    "0100000001000000" ++ "7800000000000000" ++ "0000000001000000" ++ "0000000001000000" ++
+    "1000000000000000" ++ "1000000000000000" ++ "0000000000000000" ++
+    "8500000078563412" ++ "9500000000000000")      -- call (a system call no machine has); exit
+  let fifth := Ed25519.publicKey (key "a fifth buffer")
+  bank ← upload bank "a fifth buffer" stranger
+  let program3 := Ed25519.publicKey (key "a third program")
+  let (programData3, _) := Sbpf.findProgramAddress #[program3] loader
+  bank ← signed "deploy a version 3 program that makes an unknown call" bank #[key "a third program"] #[createAccount payer program3 1141440 36 loader,
+    tagged loader 2 (u64le stranger.size.toUInt64) #[ws payer, w programData3, w program3, w fifth, r rent, r clock, r system, rs payer]]

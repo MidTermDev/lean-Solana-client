@@ -221,3 +221,13 @@ upgrade it, sized to its code: success, fee 5000, 2370 units
   payer 4893626512, alice 2750100007
   program data: 3654000 lamports, 397 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data FFri6p16KbTKRyHZEMbhj7Ba9tbezUC9y9SMMyknbSY5
   the payer: 4893626512 lamports, 0 bytes, owner 11111111111111111111111111111111, data GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn
+create a fifth buffer: success, fee 10000, 2520 units
+  signature 5HWgrtDgLDTPHDS3Qy6Skkq34X2By51JMXF6TDfCamyZ9UGSqnidvu5Hiupq9f585xHhdtDP2h81r3q9ZGaPstrs
+  payer 4891521552, alice 2750100007
+write piece 0 into a fifth buffer: success, fee 5000, 2370 units
+  signature WT5Cz5zAGZFvcK7xBS1iiET731ksbVabfXGezeM8tJHTP2Srz8wBesmZWUsgfirTxgSRH8EVjwdH1BiqC2YJjYa
+  payer 4891516552, alice 2750100007
+  a fifth buffer: 2094960 lamports, 173 bytes, owner BPFLoaderUpgradeab1e11111111111111111111111, data GgtHqFW7kYpYF38fHajcrkqXBj3gJ5LxktrDgNrhXAv7
+deploy a version 3 program that makes an unknown call: success, fee 10000, 2670 units
+  signature 5jwpDKKfQCkQhfaxGafLSitsfSi9pYLu3ze9BxnfURmoRMiaTLzrHzj5z8CUmEqx9voGfA583WbS9dQKjWoRf5qa
+  payer 4890309432, alice 2750100007

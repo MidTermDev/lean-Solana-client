@@ -53,14 +53,17 @@ def setAccount (st : State) (mt : Meta) (a : Account) : State :=
 
 /-- Can `code` be deployed (or be what an upgrade or an extension leaves)? It must load, as Agave's stricter
 deployment loader loads it: no system call it does not know or the features do not offer, none of `sol_alloc_free_` (which programs may
-no longer be deployed with), and, once only version 3 is deployed (`Features.onlyV3Deployed`), version 3. -/
+no longer be deployed with), and, once only version 3 is deployed (`Features.onlyV3Deployed`), version 3.
+A version 3 program names its system calls by hash in the calls themselves, and nothing looks them up
+until one is made: it is deployed whatever it calls. -/
 def deployable (m : Machine) (code : ByteArray) : Bool := Id.run do
   let p := load code
   if p.error != "" || (Features.has m.features Features.onlyV3Deployed && p.version < 3) then
     return false
-  for id in p.syscalls do
-    if id != 0 && (id == sysAllocFree || id == sysUnknown || id >= 0x100000000 || !(Features.offered m.features id)) then
-      return false
+  if p.version < 3 then
+    for id in p.syscalls do
+      if id != 0 && (id == sysAllocFree || id == sysUnknown || id >= 0x100000000 || !(Features.offered m.features id)) then
+        return false
   return true
 
 /-- `amount` more lamports for the account `mt` refers to, or ArithmeticOverflow if its balance would pass
