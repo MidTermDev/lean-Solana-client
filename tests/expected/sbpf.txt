@@ -32,6 +32,8 @@ mover, own purse: success, 8 units
   purse 499, destination 101
 mover, someone's wallet: account rule violated: lamports were taken from an account the program does not own, 8 units
   wallet 500, destination 100
+mover, to a program's account: success, 8 units
+  purse 499, destination 101
 asker: success, 1177 units
   return data left after the call: 0 bytes
 measurer: success, 213 units

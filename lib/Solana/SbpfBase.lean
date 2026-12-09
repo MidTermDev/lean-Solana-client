@@ -1201,7 +1201,6 @@ def State.stop (st : State) (status : UInt64) (detail : String) : State :=
 def State.charge (st : State) (units : UInt64) : State :=
   { st with units := st.units + units }
 
-def ruleExecutable : String := "an executable account was modified"
 def ruleSpend : String := "lamports were taken from an account the program does not own"
 def ruleReadOnlyBalance : String := "the balance of an account that was not passed as writable was changed"
 def ruleReadOnly : String := "an account that was not passed as writable was modified"
@@ -1213,14 +1212,14 @@ def zeroed (b : ByteArray) : Bool := Fast.zeroRun b 0 b.size == b.size
 
 /-- Why `program` may not turn `old` into the given balance, owner and data,
 or `""` if it may. These are the runtime's ownership rules, checked in the
-order Agave checks them: balance, then data, then owner. -/
+order Agave checks them: balance, then data, then owner. (That an account is
+executable forbids nothing: a program's account can be paid like any other.) -/
 def changeError (program : ByteArray) (mayWrite : Bool) (old : Account) (lamports : UInt64)
     (owner data : ByteArray) : String :=
   let dataChanged := data != old.data
   let ownerChanged := owner != old.owner
   let owns := old.owner == program
   if lamports == old.lamports && !dataChanged && !ownerChanged then ""
-  else if old.executable then ruleExecutable
   else if lamports < old.lamports && !owns then ruleSpend
   else if lamports != old.lamports && !mayWrite then ruleReadOnlyBalance
   else if dataChanged && !mayWrite then ruleReadOnly

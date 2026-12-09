@@ -387,6 +387,10 @@ def main : IO Unit := do
   let st := Sbpf.process m wallet programId both ByteArray.empty
   report "mover, someone's wallet" st
   IO.println s!"  wallet {st.accounts[0]!.lamports}, destination {st.accounts[1]!.lamports}"
+  -- an executable account, passed as writable, can be paid like any other
+  let st := Sbpf.process m #[purse[0]!, ⟨key "a program", key "a loader", 100, le64 0, true⟩] programId both ByteArray.empty
+  report "mover, to a program's account" st
+  IO.println s!"  purse {st.accounts[0]!.lamports}, destination {st.accounts[1]!.lamports}"
 
   -- return data: what a called program did not set is not there, and its length can be asked alone
   let noopId := key "noop"

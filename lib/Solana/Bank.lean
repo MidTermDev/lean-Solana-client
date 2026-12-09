@@ -298,8 +298,7 @@ def instructionError (st : Sbpf.State) : String :=
   else if s == Sbpf.invalidRealloc then "InvalidRealloc"
   else if s == Sbpf.callDepthExceeded && st.detail != "" then "CallDepth"
   else if s == Sbpf.accountRule then
-    if st.detail == Sbpf.ruleExecutable then "ExecutableDataModified"
-    else if st.detail == Sbpf.ruleSpend then "ExternalAccountLamportSpend"
+    if st.detail == Sbpf.ruleSpend then "ExternalAccountLamportSpend"
     else if st.detail == Sbpf.ruleReadOnlyBalance then "ReadonlyLamportChange"
     else if st.detail == Sbpf.ruleReadOnly then "ReadonlyDataModified"
     else if st.detail == Sbpf.ruleData then "ExternalAccountDataModified"
