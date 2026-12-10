@@ -36,7 +36,7 @@ globs = ["Proofs.+"]
 [[lean_lib]]
 name = "LeancProofs"
 srcDir = "proofs"
-roots = ["Leanc.Signed", "Leanc.Linear", "Leanc.Decode"]
+roots = ["Leanc.Signed", "Leanc.Linear", "Leanc.Refute", "Leanc.Decode"]
 
 [[lean_lib]]
 name = "Conformance"
